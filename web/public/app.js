@@ -667,6 +667,7 @@ async function runCombineCodes(create = false) {
 /* ------------------------------------------------------------------ ask */
 
 let latestAskRequest = 0;
+const ASK_REQUEST_BODY_BUDGET = 3500;
 
 function renderAskThread() {
   const thread = $('#ask-thread');
@@ -691,23 +692,37 @@ function renderAskThread() {
   thread.scrollTop = thread.scrollHeight;
 }
 
+function askRequestBody(question) {
+  const history = state.askMessages.slice(0, -1).slice(-4)
+    .filter((message) => message && ['user', 'assistant'].includes(message.role) && typeof message.content === 'string')
+    .map(({ role, content }) => ({ role, content: content.slice(0, 800) }));
+  const payload = {
+    question,
+    sport: $('#ask-sport').value,
+    day: state.day,
+    eventId: state.askEvent?.id,
+    history,
+  };
+  let body = JSON.stringify(payload);
+  while (body.length > ASK_REQUEST_BODY_BUDGET && payload.history.length) {
+    payload.history.shift();
+    body = JSON.stringify(payload);
+  }
+  return body;
+}
+
 async function runAsk(question) {
   const requestId = ++latestAskRequest;
+  const askQuestion = String(question || '').slice(0, 400);
   const submit = $('#ask-form button[type="submit"]');
   setBusy(submit, true, 'Asking…');
-  state.askMessages.push({ role: 'user', content: question });
+  state.askMessages.push({ role: 'user', content: askQuestion });
   renderAskThread();
   try {
     const data = await api('/api/ask', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        question,
-        sport: $('#ask-sport').value,
-        day: state.day,
-        eventId: state.askEvent?.id,
-        history: state.askMessages.slice(0, -1).slice(-8),
-      }),
+      body: askRequestBody(askQuestion),
     });
     if (requestId !== latestAskRequest) return;
     if (!data.answer) {
