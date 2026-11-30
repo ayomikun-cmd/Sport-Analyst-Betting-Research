@@ -12,6 +12,57 @@ const jsonResponse = (value, status = 200) => new Response(JSON.stringify(value)
   headers: { 'content-type': 'application/json' },
 });
 
+async function oddsWithTeamCatalog({ sport, homeTeamName, awayTeamName, catalogs }) {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.pathname.endsWith('/pcUpcomingEvents')) {
+      return jsonResponse({
+        data: {
+          tournaments: [{
+            events: [{
+              eventId: `sr:match:${sport === 'ukraine' ? 990101 : 990102}`,
+              homeTeamName,
+              awayTeamName,
+              estimateStartTime: Date.now() + 86_400_000,
+              markets: [{
+                id: '1',
+                outcomes: [
+                  { desc: 'home', odds: '1.50' },
+                  { desc: 'draw', odds: '3.50' },
+                  { desc: 'away', odds: '5.00' },
+                ],
+              }],
+            }],
+          }],
+        },
+      });
+    }
+    if (url.pathname.endsWith('/ukr.1/teams')) return new Response(null, { status: 404 });
+    const catalog = Object.entries(catalogs).find(([league]) => url.pathname.endsWith(`/${league}/teams`));
+    if (catalog) {
+      return jsonResponse({
+        sports: [{
+          leagues: [{
+            teams: catalog[1].map((team) => ({ team })),
+          }],
+        }],
+      });
+    }
+    return jsonResponse({});
+  };
+
+  try {
+    const response = await worker.fetch(new Request(
+      `https://sport-analyst.example/api/odds?sport=${sport}`,
+    ), {});
+    assert.equal(response.status, 200);
+    return response.json();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
 test('head-to-head record counts wins, draws and losses only for the matched team id', () => {
   const record = h2hRecordForTeam([
     { homeId: '10', awayId: '20', homeScore: 2, awayScore: 0 },
@@ -22,6 +73,39 @@ test('head-to-head record counts wins, draws and losses only for the matched tea
   ], 10);
 
   assert.deepEqual(record, { wins: 1, draws: 1, losses: 1, meetings: 3 });
+});
+
+test('Ukrainian team logos fall back to UEFA team lists when ESPN has no domestic list', async () => {
+  const data = await oddsWithTeamCatalog({
+    sport: 'ukraine',
+    homeTeamName: 'Shakhtar D',
+    awayTeamName: 'Dynamo Kyiv',
+    catalogs: {
+      'uefa.champions': [{
+        displayName: 'Shakhtar Donetsk',
+        logos: [{ href: 'https://logos.example/shakhtar.png' }],
+      }],
+      'uefa.europa': [],
+    },
+  });
+
+  assert.equal(data.events[0].home.logo, 'https://logos.example/shakhtar.png');
+});
+
+test('logo lookup matches Lillestroem to ESPN Lillestrom', async () => {
+  const data = await oddsWithTeamCatalog({
+    sport: 'norway',
+    homeTeamName: 'Lillestroem SK',
+    awayTeamName: 'Bodo/Glimt',
+    catalogs: {
+      'nor.1': [{
+        displayName: 'Lillestrom',
+        logos: [{ href: 'https://logos.example/lillestrom.png' }],
+      }],
+    },
+  });
+
+  assert.equal(data.events[0].home.logo, 'https://logos.example/lillestrom.png');
 });
 
 test('special-market guides retain the book rule and avoid unsupported full-time proxies', () => {

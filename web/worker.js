@@ -516,6 +516,7 @@ const ALIASES = {
   'psg': 'paris saint germain', 'inter': 'inter milan', 'milan': 'ac milan',
   'barca': 'barcelona', 'juve': 'juventus', 'dortmund': 'borussia dortmund',
   'bayern': 'bayern munich', 'atletico': 'atletico madrid', 'sociedad': 'real sociedad',
+  'lillestroem': 'lillestrom',
 };
 
 function nameKeys(name) {
@@ -2615,6 +2616,11 @@ async function readBody(request) {
 
 /* ----------------------------------------------------------------- routes */
 
+const LOGO_FALLBACK_LEAGUES = {
+  // ESPN does not publish Ukrainian domestic teams, but European feeds list clubs such as Shakhtar.
+  ukraine: ['ucl', 'uel'],
+};
+
 async function logoIndex(key) {
   const cacheKey = `logos:${key}`;
   const cached = memoGet(cacheKey);
@@ -2623,6 +2629,16 @@ async function logoIndex(key) {
   try {
     teams = (await espnTeamList(key)) || [];
   } catch { /* no logos */ }
+  if (!teams.length) {
+    const fallbacks = LOGO_FALLBACK_LEAGUES[key] || [];
+    teams = (await Promise.all(fallbacks.map(async (fallbackKey) => {
+      try {
+        return (await espnTeamList(fallbackKey)) || [];
+      } catch {
+        return [];
+      }
+    }))).flat();
+  }
   const index = teams
     .map((team) => ({
       keys: nameKeys(team.displayName),

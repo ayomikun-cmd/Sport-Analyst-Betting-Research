@@ -6,5 +6,6 @@ __pycache__/
 .venv/
 site-packages/
 node_modules/
+.wrangler/
 assets/xy/
 /injected/
