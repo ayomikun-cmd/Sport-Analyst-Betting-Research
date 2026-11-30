@@ -1,0 +1,35 @@
+name = "punterai-pro"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# Approximate, per-location caps. Replace these namespace IDs if they are
+# already assigned to another rate-limit binding in your Cloudflare account.
+[[ratelimits]]
+name = "API_RATE_LIMITER"
+namespace_id = "2026112701"
+
+  [ratelimits.simple]
+  limit = 120
+  period = 60
+
+[[ratelimits]]
+name = "AI_RATE_LIMITER"
+namespace_id = "2026112702"
+
+  [ratelimits.simple]
+  limit = 10
+  period = 60
+
+# Public read-only conversion URLs. Each hit mints a code at the bookmaker, so
+# this is deliberately tighter than the API limiter.
+[[ratelimits]]
+name = "PUBLIC_RATE_LIMITER"
+namespace_id = "2026112703"
+
+  [ratelimits.simple]
+  limit = 20
+  period = 60

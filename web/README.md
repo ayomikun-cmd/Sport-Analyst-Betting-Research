@@ -17,7 +17,7 @@ so instead of filling the space with confident-sounding text.
 
 | Feature | How it works |
 | --- | --- |
-| Multi-league feed | 14 competitions merged into one board, grouped by day |
+| Multi-league feed | 15 tracked competitions merged into one board, grouped by day |
 | Day switching | Today, tomorrow or any date, filtered in the browser |
 | Favourite leagues | Star a league and it pins to the front of the filters |
 | Club badges | Team logos from ESPN's team feed, matched to SportyBet names |
@@ -25,11 +25,13 @@ so instead of filling the space with confident-sounding text.
 | Single-book honesty | Fixtures with one price are labelled *no line-shop* and show no edge |
 | Research report | Price, form, head-to-head, corners per game, plus explicit gaps |
 | Booking code reader | Opens SportyBet codes into legs: fixture, market, pick, price |
+| Convert code | Re-issues a SportyBet slip as a loadable SportyBet code; other source/destination books are explicitly unsupported |
+| Combine codes | Merges up to 8 SportyBet codes, reports duplicate and already-started legs, and creates a new code |
 | Leg research | Each pick checked against price, form, H2H and corners, with reasons |
 | Avoid list | Legs the data argues against, named rather than buried |
-| Trim to a target | Keeps the safest legs until a combined price is reached, lists the cuts |
+| Trim to a target | Keeps the safest legs until a combined price is reached, swaps a pick for a safer market when the book leans against it, lists swaps and cuts, and creates a new SportyBet code when all kept picks are bookable |
 | Split by kickoff | Groups a slip by the hour each match starts |
-| Build a slip | "Give me 10 odds" → research-led picks across the day's fixtures |
+| Build a slip | "Give me 10 odds" → compares SportyBet match result, double chance, half-point handicaps, half-step goal totals, both-teams-to-score and win-to-nil markets; creates a native code when every chosen market is bookable |
 | Ask desk | Plain-English questions answered from the same computed numbers |
 | Slip lab | Audit, convert at equivalent odds, EV and Kelly stake sizing |
 | My record | Local bet log with settled ROI and win rate |
@@ -40,6 +42,7 @@ so instead of filling the space with confident-sounding text.
 
 - **Prices:** SportyBet Nigeria's keyless facts-centre feed (`sportybet.com/api/ng`).
 - **Booking codes:** SportyBet's own slip endpoint (`/orders/share/<code>`).
+- **SportyBet code generation:** SportyBet's share endpoint (`POST /orders/share`); creates a loadable slip code only, never places a bet.
 - **Form, head-to-head, corners:** ESPN team feeds and match summaries.
 - **Narration:** an OpenAI-compatible gateway, configured with `AI_BASE_URL`, `AI_MODEL` and `OPENAI_API_KEY`.
 
@@ -52,16 +55,30 @@ permission to invent a referee, an injury, a line-up or a price.
 
 - **One priced book.** SportyBet is the only Nigerian book with an open price
   feed, so most fixtures are single-book. No cross-book edge is claimed.
-- **Bet9ja, BetKing and GokaBet codes cannot be opened.** None publishes a public
-  code reader; the app names the book as unsupported instead of guessing.
-- **No code minting yet.** The app can read, trim and split a slip, but creating a
-  native booking code requires a bookmaker partner integration.
+- **SportyBet is the only supported code reader and minter.** Code conversion
+  currently means re-issuing a SportyBet slip to SportyBet. Bet9ja, BetKing,
+  GokaBet and 1xBet codes cannot be read or minted here.
+- **Native code limits:** Generated codes require every selected fixture,
+  market and outcome to map to a currently available SportyBet selection. The
+  builder compares a defined set of football markets and uses de-vigged
+  bookmaker prices as probabilities; these are not independent AI forecasts.
+  It rejects an unavailable leg rather than silently dropping it. SportyBet's
+  share API is an undocumented public endpoint, not a partner integration.
+- **Screenshot import:** Slip images are not OCR-parsed yet. Add the selections
+  manually or build from the live feed; images are not sent to an external
+  service for recognition.
 - **Referee and squad news are not published pre-match** by these feeds. They are
   listed as gaps, and bookings markets are not leaned on without a referee.
-- **Research depth.** Deep research covers up to 30 legs per slip; longer slips
+- **Research depth.** Deep research covers up to 40 legs per slip; longer slips
   say how many legs were left unchecked.
-- **Fixtures outside the tracked leagues** get a book-price check only, not fair
-  probability or form.
+- **Special markets.** Slip analysis retains the bookmaker's settlement guide
+  and shows it per leg. Early-goal, half-based, 1UP, excluded-goal and shots
+  markets are not priced from ordinary full-time scores; combined conditions
+  are modelled only when their semantics and settlement are readable.
+- **Research coverage:** the 15 tracked competitions power the feed; slip
+  research additionally searches Portuguese, Turkish, Scottish, Austrian,
+  Swiss, Danish, Swedish and Polish league feeds. Fixtures outside ESPN's
+  available competitions still get a book-price check only.
 
 ---
 
@@ -76,32 +93,51 @@ npm run dev               # http://127.0.0.1:8787
 No key is required to browse prices. Without `OPENAI_API_KEY` the market tables
 still work and the AI panels report that narration is disabled.
 
+Run `npm test` for focused checks and `npm run check` for JavaScript syntax validation.
+On mobile, use the fixed bottom navigation to move between the feed, research,
+code reader, Ask, slip lab and record.
+
+The bet record stays in this browser. Use **Export backup** before changing devices;
+**Import backup** merges by record ID and never overwrites an existing entry.
+Settled ROI excludes open stakes, while total staked still includes them.
+
+## Social feed foundation
+
+`migrations/0001_manual_tipster_feed.sql` defines the initial D1 schema for
+profiles, follows, manual slip posts and their legs, stars, comments and custom
+feed filters. It is not wired into the Worker yet: a D1 binding and authenticated
+user identity must be configured before social feed routes can safely read or
+write this data.
+
+Cloudflare rate limits are approximate per location and per client IP + API route:
+120 requests/minute for API routes and an additional 10/minute for research,
+Ask, slip reading, conversion, combining, trimming and building. Change the two `namespace_id` values in
+`wrangler.toml` if they are already used by another rate-limit binding in your account.
+
 Deploy with Wrangler (`npm run deploy`) or the Freebuff Sites deployer. Static
 assets live in `public/`; all routes and adapters live in `worker.js`.
 
 ---
 
-## Repository layout
+## Package layout
 
 ```
-worker.js              all routes, feed adapters, maths, prompts
-public/index.html      the app shell
-public/style.css       red/black theme, motion, layout
-public/app.js          client logic: feed, days, research, slip, build
-public/img/logo.svg    the shield mark
+worker.js              routes, feed adapters, maths and prompts
+public/                app shell, styles and browser logic
+migrations/            D1 schema foundation for the planned social feed
 scripts/               AI key checks and setup helpers
-web/                   the Worker build published from this repo
+tests/                 Worker, booking and UI regression tests
 ```
 
-The original Reflex/Python research app remains in `app/`, `db_migrations/` and
-`scripts/` at the repository root.
+The original Reflex/Python research app remains in the parent repository's
+`../app/`, `../db_migrations/` and `../scripts/` directories.
 
 ---
 
 ## Roadmap
 
-- Native code generation once a bookmaker partner API is available.
-- Wider league coverage beyond the 14 tracked competitions.
+- Official bookmaker integrations and code support for other books.
+- Wider research coverage beyond the supplemental ESPN leagues.
 - Referee and confirmed line-up feeds for bookings research.
 - Multi-book pricing so real cross-book edges can be measured.
 

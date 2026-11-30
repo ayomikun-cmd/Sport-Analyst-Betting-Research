@@ -38,16 +38,32 @@ const LEAGUES = {
   belgium:    { label: 'Belgian Pro League',    sport: 'soccer',     espn: 'bel.1',          odds: null,                          sporty: 38 },
   mls:        { label: 'MLS',                   sport: 'soccer',     espn: 'usa.1',          odds: null,                          sporty: 242 },
   saudi:      { label: 'Saudi Pro League',      sport: 'soccer',     espn: 'ksa.1',          odds: null,                          sporty: 955 },
-  championship: { label: 'Championship',        sport: 'soccer',     espn: 'eng.2',          odds: null,                          sporty: null },
-  greece:     { label: 'Greek Super League',    sport: 'soccer',     espn: 'gre.1',          odds: null,                          sporty: null },
-  ukraine:    { label: 'Ukrainian Premier League', sport: 'soccer',   espn: 'ukr.1',          odds: null,                          sporty: null },
+  championship: { label: 'Championship',        sport: 'soccer',     espn: 'eng.2',          odds: null,                          sporty: 18 },
+  greece:     { label: 'Greek Super League',    sport: 'soccer',     espn: 'gre.1',          odds: null,                          sporty: 185 },
+  ukraine:    { label: 'Ukrainian Premier League', sport: 'soccer',   espn: 'ukr.1',          odds: null,                          sporty: 218 },
+  portugal:   { label: 'Portuguese Primeira Liga', sport: 'soccer',    espn: 'por.1',          odds: null,                          sporty: 238 },
+  turkey:     { label: 'Turkish Super Lig',     sport: 'soccer',     espn: 'tur.1',          odds: null,                          sporty: 52 },
+  scotland:   { label: 'Scottish Premiership',  sport: 'soccer',     espn: 'sco.1',          odds: null,                          sporty: 36 },
+  austria:    { label: 'Austrian Bundesliga',   sport: 'soccer',     espn: 'aut.1',          odds: null,                          sporty: null },
+  switzerland:{ label: 'Swiss Super League',    sport: 'soccer',     espn: 'sui.1',          odds: null,                          sporty: 215 },
+  denmark:    { label: 'Danish Superliga',      sport: 'soccer',     espn: 'den.1',          odds: null,                          sporty: 39 },
+  sweden:     { label: 'Swedish Allsvenskan',   sport: 'soccer',     espn: 'swe.1',          odds: null,                          sporty: 40 },
+  poland:     { label: 'Polish Ekstraklasa',    sport: 'soccer',     espn: 'pol.1',          odds: null,                          sporty: null },
   nba:        { label: 'NBA',                   sport: 'basketball', espn: 'nba',            odds: 'basketball_nba',              sporty: null },
   nfl:        { label: 'NFL',                   sport: 'football',   espn: 'nfl',            odds: 'americanfootball_nfl',        sporty: null },
   mlb:        { label: 'MLB',                   sport: 'baseball',   espn: 'mlb',            odds: 'baseball_mlb',                sporty: null },
   nhl:        { label: 'NHL',                   sport: 'hockey',     espn: 'nhl',            odds: 'icehockey_nhl',               sporty: null },
 };
 
-const FOOTBALL_LEAGUES = Object.keys(LEAGUES).filter((key) => LEAGUES[key].sport === 'soccer');
+const FOOTBALL_LEAGUES = [
+  'epl', 'laliga', 'seriea', 'bundesliga', 'ligue1', 'ucl', 'uel',
+  'norway', 'eredivisie', 'belgium', 'mls', 'saudi', 'championship',
+  'greece', 'ukraine',
+];
+const RESEARCH_ONLY_LEAGUES = [
+  'portugal', 'turkey', 'scotland', 'austria', 'switzerland', 'denmark', 'sweden', 'poland',
+];
+const SLIP_RESEARCH_LEAGUES = [...FOOTBALL_LEAGUES, ...RESEARCH_ONLY_LEAGUES];
 const SPORTYBET_BASE = 'https://www.sportybet.com/api/ng/factsCenter';
 const SPORTYBET_HEADERS = {
   accept: 'application/json',
@@ -61,6 +77,17 @@ const JSON_HEADERS = {
   'content-type': 'application/json; charset=utf-8',
   'cache-control': 'no-store',
   'x-content-type-options': 'nosniff',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'x-frame-options': 'DENY',
+};
+
+const SECURITY_HEADERS = {
+  'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://a.espncdn.com https://site.api.espn.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+  'cross-origin-opener-policy': 'same-origin',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'strict-transport-security': 'max-age=31536000',
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
 };
 
 /* ------------------------------------------------------------------ cache */
@@ -256,7 +283,7 @@ async function fetchOddsApi(env, key) {
   url.searchParams.set('oddsFormat', 'decimal');
   url.searchParams.set('dateFormat', 'iso');
 
-  const res = await fetch(url.toString());
+  const res = await fetchWithTimeout(url.toString());
   if (!res.ok) return null;
   const rows = await res.json();
   if (!Array.isArray(rows)) return null;
@@ -357,7 +384,7 @@ async function fetchSportyBet(env, key) {
   url.searchParams.set('pageNum', '1');
   url.searchParams.set('option', '1');
 
-  const res = await fetch(url.toString(), { headers: SPORTYBET_HEADERS });
+  const res = await fetchWithTimeout(url.toString(), { headers: SPORTYBET_HEADERS });
   if (!res.ok) throw new Error(`SportyBet ${res.status}`);
   const payload = await res.json();
   const tournaments = payload?.data?.tournaments || [];
@@ -378,7 +405,7 @@ async function fetchEspn(env, key) {
   const cached = memoGet(cacheKey);
   if (cached) return cached;
 
-  const res = await fetch(`${ESPN_BASE}/${league.sport}/${league.espn}/scoreboard`, {
+  const res = await fetchWithTimeout(`${ESPN_BASE}/${league.sport}/${league.espn}/scoreboard`, {
     headers: { accept: 'application/json', 'user-agent': 'PunterAI-Pro/1.0' },
   });
   if (!res.ok) throw new Error(`ESPN ${res.status}`);
@@ -534,7 +561,7 @@ async function espnTeamList(key) {
   const cacheKey = `espnteams:${key}`;
   const cached = memoGet(cacheKey);
   if (cached) return cached;
-  const res = await fetch(`${ESPN_BASE}/soccer/${league.espn}/teams`, {
+  const res = await fetchWithTimeout(`${ESPN_BASE}/soccer/${league.espn}/teams`, {
     headers: { accept: 'application/json' },
   });
   if (!res.ok) return null;
@@ -566,7 +593,7 @@ async function cornersForEvent(key, eventId) {
   const cacheKey = `corners:${eventId}`;
   const cached = memoGet(cacheKey);
   if (cached) return cached;
-  const res = await fetch(`${ESPN_BASE}/soccer/${league.espn}/summary?event=${eventId}`, {
+  const res = await fetchWithTimeout(`${ESPN_BASE}/soccer/${league.espn}/summary?event=${eventId}`, {
     headers: { accept: 'application/json' },
     signal: AbortSignal.timeout(10_000),
   });
@@ -592,7 +619,7 @@ async function espnSchedule(key, teamId, season) {
   const cached = memoGet(cacheKey);
   if (cached) return cached;
   const suffix = season ? `?season=${season}` : '';
-  const res = await fetch(`${ESPN_BASE}/soccer/${league.espn}/teams/${teamId}/schedule${suffix}`, {
+  const res = await fetchWithTimeout(`${ESPN_BASE}/soccer/${league.espn}/teams/${teamId}/schedule${suffix}`, {
     headers: { accept: 'application/json' },
   });
   if (!res.ok) return null;
@@ -620,6 +647,23 @@ function recentResults(schedule, teamId) {
     })
     .filter(Boolean)
     .slice(0, 5);
+}
+
+export function h2hRecordForTeam(meetings, teamId) {
+  const record = { wins: 0, draws: 0, losses: 0 };
+  const matched = (meetings || []).filter((meeting) => {
+    const atHome = String(meeting.homeId) === String(teamId);
+    const atAway = String(meeting.awayId) === String(teamId);
+    if (!atHome && !atAway) return false;
+    const own = atHome ? meeting.homeScore : meeting.awayScore;
+    const other = atHome ? meeting.awayScore : meeting.homeScore;
+    if (!Number.isFinite(own) || !Number.isFinite(other)) return false;
+    if (own > other) record.wins += 1;
+    else if (own < other) record.losses += 1;
+    else record.draws += 1;
+    return true;
+  });
+  return { ...record, meetings: matched.length };
 }
 
 /**
@@ -732,7 +776,11 @@ async function fetchMatchContext(event) {
       home: { team: home.team.displayName, sequence: homeResults.map((r) => r.result).join(''), results: homeResults },
       away: { team: away.team.displayName, sequence: awayResults.map((r) => r.result).join(''), results: awayResults },
     },
-    h2h: { meetings },
+    h2h: {
+      meetings,
+      home: h2hRecordForTeam(meetings, home.team.id),
+      away: h2hRecordForTeam(meetings, away.team.id),
+    },
     corners: {
       home: teamCorners(homeResults),
       away: teamCorners(awayResults),
@@ -817,7 +865,7 @@ async function aiNarrate(env, event, context) {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(25_000),
     });
-    if (!res.ok) throw new Error(`AI ${res.status}: ${(await res.text()).slice(0, 180)}`);
+    if (!res.ok) throw new Error(`AI provider returned HTTP ${res.status}`);
     const payload = await res.json();
     const text = payload.choices?.[0]?.message?.content;
     if (!text) throw new Error('AI returned no content');
@@ -857,20 +905,242 @@ async function aiNarrate(env, event, context) {
 
 /* ------------------------------------------------------------------- ask */
 
-const ASK_SYSTEM = `You are Sport Analyst, a football betting-market explainer for Nigerian bettors.
+/**
+ * What each market actually asks the punter to back, and when it is the right
+ * tool. One source of truth: the builder filters on `role`, and the assistant
+ * reads the same text, so a market is never described one way in the UI and
+ * another way in chat. Names differ per book (Bet9ja's "Both teams to score or
+ * over 2.5" is not a SportyBet coupon market; SportyBet's streak market has no
+ * Bet9ja twin), so `aliases` records where each one lives.
+ */
+const MARKET_CATALOGUE = [
+  {
+    key: 'one-up',
+    label: '1UP market',
+    role: 'situational',
+    pattern: /1up/,
+    meaning: 'A bookmaker early-payout promotion layered on a result or double-chance selection; it is not the ordinary 1X2 or double-chance settlement.',
+    when: 'The exact 1UP trigger depends on the book rule and requires goal-by-goal scoring data; do not price it from the final score alone.',
+  },
+  {
+    key: 'second-half',
+    label: 'Second-half market',
+    role: 'situational',
+    pattern: /2nd half|second half/,
+    meaning: 'The condition applies only to play after half-time, not to the full match.',
+    when: 'Needs a half-time score or second-half event data; full-time scores alone cannot price it.',
+  },
+  {
+    key: 'excluded-goals',
+    label: 'Excluded number of goals',
+    role: 'situational',
+    pattern: /excluded number of goals/,
+    meaning: 'A bookmaker-defined goal-count exclusion scoped to the full match, a half, or one team.',
+    when: 'Confirm exactly which count is excluded from the settlement guide; this market is not a standard exact-total pick.',
+  },
+  {
+    key: 'shots-total',
+    label: 'Shots over/under',
+    role: 'situational',
+    pattern: /shots? over\/under/,
+    meaning: 'The selected shots statistic must finish above or below the bookmaker line.',
+    when: 'Requires the book’s shots definition and a reliable shots feed; the current research feed does not supply one.',
+  },
+  {
+    key: 'early-goals',
+    label: 'Early goals (time-window total)',
+    role: 'situational',
+    pattern: /early goals|\bminsnr=/,
+    meaning: 'A threshold of goals must be reached by a specified minute; if it is not, the selection falls back to the normal full-time total.',
+    when: 'Requires goal timing, not just the final score. Do not price it as an ordinary full-time total without minute-level data.',
+  },
+  {
+    key: 'double-chance-total',
+    label: 'Double chance + total goals',
+    role: 'situational',
+    pattern: /double chance.*(?:over\/under|total goals)|(?:over\/under|total goals).*double chance/,
+    meaning: 'Both the selected double-chance result and the selected total-goals condition must happen in the same match.',
+    when: 'Read the exact outcome and bookmaker settlement guide; this is a combined condition, not an either/or market.',
+  },
+  {
+    key: 'goal-bounds',
+    label: 'Goal bounds',
+    role: 'situational',
+    pattern: /goal bounds/,
+    meaning: 'The total goals are classified by the bookmaker-defined range.',
+    when: 'Range labels such as “3-5+” need the exact settlement guide before they can be modelled.',
+  },
+  {
+    key: 'win-either-half',
+    label: 'Team to win either half',
+    role: 'situational',
+    pattern: /win (?:either|at least one of the) hal(?:f|ves)/,
+    meaning: 'The named team must outscore its opponent in at least one half; it does not have to win the full match.',
+    when: 'Needs half-by-half scores. Full-time results alone cannot verify it.',
+  },
+  {
+    key: 'both-halves-total',
+    label: 'Goals in both halves',
+    role: 'situational',
+    pattern: /both halves (?:under|over)|both half/,
+    meaning: 'Applies a goal condition separately to each half. “No” on Both Halves Under means at least one half fails that under condition.',
+    when: 'Needs half-by-half scores; a full-time total is not enough to price it.',
+  },
+  {
+    key: 'result',
+    label: 'Match result (1X2)',
+    role: 'core',
+    pattern: /match result|1x2|^result$|match winner|moneyline|to win$/,
+    meaning: 'Backs the home win, the draw or the away win after 90 minutes.',
+    when: 'The default read on any fixture and the only market every book prices the same way.',
+  },
+  {
+    key: 'double-chance',
+    label: 'Double chance',
+    role: 'core',
+    pattern: /double chance/,
+    meaning: 'Covers two of the three 1X2 outcomes in a single leg, e.g. home or draw.',
+    when: 'When one side only has to avoid defeat and the draw is the live danger; it pays less than the outright win.',
+  },
+  {
+    key: 'draw-no-bet',
+    label: 'Draw no bet / Home (Draw no bet)',
+    role: 'core',
+    pattern: /draw no bet|\bdnb\b/,
+    meaning: 'The pick must win, but a draw refunds the stake. It is 1X2 with the draw removed, so it always prices shorter than the straight win.',
+    when: 'When you expect a win and the draw is the risk you want insurance against. Around 1.25-1.60 is normal for a favourite.',
+  },
+  {
+    key: 'handicap',
+    label: 'Handicap (whole and half lines)',
+    role: 'core',
+    pattern: /handicap|\bhcp\b/,
+    meaning: 'A goal start or deficit is applied to one side. Whole-number lines can push and void the leg; half-point lines cannot.',
+    when: 'When the favourite is too short on 1X2 or the underdog is worth backing with a start. Prefer half-point lines because a push removes the leg.',
+  },
+  {
+    key: 'asian-handicap',
+    label: 'Asian handicap',
+    role: 'core',
+    pattern: /asian handicap|\bah\b|quarter line|\d\.25|\d\.75/,
+    meaning: 'Same idea as a handicap but quarter lines split the stake across two lines, so half the leg can win and half can push.',
+    when: 'When you want a price between two handicap lines. SportyBet exposes these as half and quarter point handicaps; not every book lists them as a separate market.',
+  },
+  {
+    key: 'total-goals',
+    label: 'Total goals (over/under)',
+    role: 'core',
+    pattern: /total goals|over\/under|goals over|goals under|^total$/,
+    meaning: 'Both teams combined above or below a goal line, usually in half steps so it cannot push.',
+    when: 'Choose lines 0.5 to 3.5. Lines of 4.5 and above are near-certainties that pay almost nothing and are not worth a leg.',
+  },
+  {
+    key: 'team-total',
+    label: 'Team total goals',
+    role: 'core',
+    pattern: /team total|team goals|home total|away total|total goals - (home|away)/,
+    meaning: 'One named team above or below a goal line, independent of the other side.',
+    when: 'When one attack is the story of the match, e.g. a strong home side against a weak defence, and the combined total is already priced short.',
+  },
+  {
+    key: 'btts',
+    label: 'Both teams to score (GG/NG)',
+    role: 'core',
+    pattern: /both teams to score|\bbtts\b|\bgg\b|\bng\b/,
+    meaning: 'Both sides must score at least once. Yes pays when neither defence keeps a clean sheet.',
+    when: 'Two attacking sides, or one side that always concedes away. It is not the same bet as over 1.5 goals, which one team can cover alone.',
+  },
+  {
+    key: 'chance-mix',
+    label: 'Chance mix / combo (e.g. Bet9ja "Both teams to score or over 2.5")',
+    role: 'situational',
+    pattern: /chance mix|combo|\bor\b.*(over|btts|both teams)/,
+    meaning: 'Two outcomes joined by OR inside one leg, so the leg pays if either lands. Bet9ja lists this as a chance mix; SportyBet prices the equivalent as a special.',
+    when: 'When you want the coverage of two legs without the second leg shortening the slip, or when it prices better than stacking the two separately.',
+  },
+  {
+    key: 'corners',
+    label: 'Total corners',
+    role: 'situational',
+    pattern: /corner/,
+    meaning: 'Total corners in the match above or below a line.',
+    when: 'Only where the fixture profile supports it: a dominant wide-playing side, a low block opponent, or a referee and league with high corner counts. Without corner data it is a guess, so prefer it only when the price beats the goal markets.',
+  },
+  {
+    key: 'cards',
+    label: 'Total cards / bookings',
+    role: 'situational',
+    pattern: /card|booking/,
+    meaning: 'Total yellow and red cards above or below a line.',
+    when: 'Derbies, relegation six-pointers and teams that foul heavily. Without card data it is a guess, so treat it as a price-only read.',
+  },
+  {
+    key: 'multigoal',
+    label: 'Multigoals (e.g. 1-3 goals)',
+    role: 'situational',
+    pattern: /multigoal|multi goal/,
+    meaning: 'Total goals landing inside a range rather than above or below one line.',
+    when: 'When you expect a controlled game in a narrow band; it usually pays more than over 1.5 and less than over 2.5.',
+  },
+  {
+    key: 'three-in-a-row',
+    label: 'Any team to score 3 goals in a row (Yes/No)',
+    role: 'request-only',
+    pattern: /(3|three)(?: or more)? goals? in a row|consecutive|in a row/,
+    meaning: 'A streak market: some team must score three unanswered goals in sequence. No means no side manages the run.',
+    when: 'Only when asked for by name. There is no streak model in the feed, so it is never chosen automatically and never described as a safe pick.',
+  },
+];
 
-Answer in plain English, at most 110 words, short paragraphs or a compact list. No preamble.
+/** Compact glossary the assistant can read without inventing market names. */
+const MARKET_GLOSSARY = MARKET_CATALOGUE
+  .map((entry) => `- ${entry.label}: ${entry.meaning} Use it when: ${entry.when}`)
+  .join('\n');
+
+/** The mechanic behind a bookmaker market label, or null when none is known. */
+export function marketGuideFor(label, sourceGuide = null) {
+  const text = String(label || '').toLowerCase();
+  const entry = MARKET_CATALOGUE.find((row) => row.pattern.test(text));
+  if (entry) {
+    return {
+      key: entry.key,
+      label: entry.label,
+      role: entry.role,
+      meaning: entry.meaning,
+      when: entry.when,
+      settlementGuide: sourceGuide || null,
+    };
+  }
+  if (!sourceGuide) return null;
+  return {
+    key: 'book-defined',
+    label: label || 'Book-defined market',
+    role: 'book-defined',
+    meaning: sourceGuide,
+    when: 'Use the bookmaker settlement text; no probability model is claimed for an unrecognized market.',
+    settlementGuide: sourceGuide,
+  };
+}
+
+const ASK_SYSTEM = `You are Sport Analyst, a conversational sports-market research assistant for Nigerian bettors.
+
+Answer in plain English, at most 180 words, short paragraphs or a compact list. Use the conversation history to understand follow-up questions.
 Rules:
-- Use only numbers in DATA. Quote them exactly; never recompute or invent one.
-- If DATA has no fixture, answer only about margin, fair probability, edge, Kelly or how to read a slip, and say you need a fixture for anything specific.
-- Never invent injuries, line-ups, referees, card averages or form that DATA does not contain.
-- Say when the fixture is a single book with no line-shopping and no positive edge.
-- Never promise profit, never call a selection a banker or a sure thing.`;
+- Use only facts, prices, probabilities and markets in DATA. Never invent them or treat a missing value as evidence.
+- Name the sport, fixtures and market clearly. Only call a market available when its exact name and outcomes appear in DATA.
+- Explain whether DATA is price-only or includes form, head-to-head or corners. Do not claim corner trends without the supplied corner counts.
+- If an asked-for sport, fixture or market is missing, say so plainly and state what the current feed supports instead.
+- A bookmaker price is not an independent AI prediction. Never call a pick safe, guaranteed, a banker or a sure thing.
+- Never promise profit or present betting as risk-free.
+- When explaining, comparing or suggesting a market, use the glossary below and describe what the pick actually needs to happen. Only call a market available when DATA lists it for that fixture.
+
+Markets you cover:
+${MARKET_GLOSSARY}`;
 
 async function aiCall(env, system, user) {
   if (!env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not configured');
-  const base = (env.AI_BASE_URL || 'https://www.openllm.sh/v1').replace(/\/+$/, '');
-  const model = env.AI_MODEL || 'plus';
+  const base = (env.AI_BASE_URL || 'https://freebuff.com/api/v1/paid').replace(/\/+$/, '');
+  const model = env.AI_MODEL || 'gpt-4o-mini';
   const res = await fetch(`${base}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
@@ -881,15 +1151,32 @@ async function aiCall(env, system, user) {
     }),
     signal: AbortSignal.timeout(30_000),
   });
-  if (!res.ok) throw new Error(`AI ${res.status}: ${(await res.text()).slice(0, 160)}`);
+  if (!res.ok) throw new Error(`AI provider returned HTTP ${res.status}`);
   const payload = await res.json();
   const text = payload.choices?.[0]?.message?.content;
   if (!text) throw new Error('AI returned no content');
   return String(text).trim();
 }
 
-function askContext(event, context) {
-  if (!event) return { note: 'No fixture selected. Answer conceptually only.' };
+async function aiConversationCall(env, messages) {
+  if (!env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not configured');
+  const base = (env.AI_BASE_URL || 'https://freebuff.com/api/v1/paid').replace(/\/+$/, '');
+  const model = env.AI_MODEL || 'gpt-4o-mini';
+  const res = await fetch(`${base}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
+    body: JSON.stringify({ model, temperature: 0.2, messages }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) throw new Error(`AI provider returned HTTP ${res.status}`);
+  const payload = await res.json();
+  const text = payload.choices?.[0]?.message?.content;
+  if (!text) throw new Error('AI returned no content');
+  return String(text).trim();
+}
+
+function askContext(event, context, markets) {
+  if (!event) return { note: 'No single fixture selected. Use the listed current fixtures and feed limits only.' };
   const market = event.market;
   return {
     match: event.name,
@@ -908,22 +1195,69 @@ function askContext(event, context) {
     lineShop: market ? market.lineShop : false,
     form: context ? context.form : null,
     headToHead: context ? context.h2h : null,
+    corners: context ? context.corners : null,
     missing: context ? context.missing : null,
+    availableSportyBetMarkets: markets || [],
   };
 }
 
-async function leagueForEvent(env, eventId) {
-  if (!eventId) return null;
-  const wanted = String(eventId);
-  const keys = await Promise.all(FOOTBALL_LEAGUES.map(async (key) => {
-    try {
-      const { events } = await loadEventsCached(env, key);
-      return events.some((event) => event.id === wanted) ? key : null;
-    } catch {
-      return null;
-    }
-  }));
-  return keys.find(Boolean) || null;
+const ASK_NOISE = new Set([
+  'today', 'tomorrow', 'game', 'games', 'fixture', 'fixtures', 'match', 'matches', 'worth',
+  'playing', 'play', 'bet', 'odds', 'odds', 'market', 'markets', 'option', 'options', 'safe',
+  'safer', 'likely', 'probable', 'probability', 'prediction', 'predict', 'please', 'show',
+  'find', 'which', 'what', 'about', 'from', 'with', 'for', 'have', 'has', 'are', 'the',
+  'give', 'get', 'make', 'build', 'create', 'generate', 'me', 'my', 'slip', 'target',
+  'football', 'soccer', 'basketball', 'nba', 'hockey', 'nhl', 'baseball', 'mlb', 'nfl',
+  'american', 'corner', 'corners', 'draw', 'win', 'winner', 'score', 'scoring', 'goal',
+  'goals', 'team', 'teams', 'over', 'under', 'double', 'chance', 'handicap', 'total',
+]);
+
+function askTeamQuery(question) {
+  return tokens(question).filter((token) => !ASK_NOISE.has(token) && !/^\d+$/.test(token)).join(' ');
+}
+
+function parseAskBuildRequest(question) {
+  if (!/\b(build|make|create|generate|give me)\b/i.test(question)) return null;
+  const targetMatch = String(question).match(/\b(\d+(?:\.\d+)?)\s*(?:combined\s*)?odds\b/i);
+  if (!targetMatch) return null;
+  const target = Number(targetMatch[1]);
+  if (!(target >= 1.2 && target <= 5000)) return null;
+  const marketPreference = /\b(draw no bet|dnb)\b/i.test(question) ? 'draw-no-bet'
+    : /\b(team to score|score a goal|to score a goal|1\+ goal)\b/i.test(question) ? 'team-to-score'
+      : /\b(3|three) goals? in a row\b/i.test(question) && /\bno\b/i.test(question) ? 'three-in-a-row-no'
+        : 'any';
+  return { target, marketPreference };
+}
+
+export function parseAskTrimRequest(question) {
+  const text = String(question || '');
+  if (!/\b(trim|shorten|reduce|cut down)\b/i.test(text)) return null;
+  const targetMatch = text.match(/\b(\d+(?:\.\d+)?)\s*(?:combined\s*)?odds\b/i);
+  if (!targetMatch) return null;
+  const target = Number(targetMatch[1]);
+  if (!(target >= 1.2 && target <= 100000)) return null;
+
+  const url = text.match(/https?:\/\/\S+/i)?.[0];
+  const fromUrl = url ? extractBookingCode(url) : '';
+  const token = text.match(/\b[A-Za-z0-9-]{4,24}\b/g)?.find((value) => /[a-z]/i.test(value) && /\d/.test(value));
+  const code = (fromUrl || token || '').toUpperCase();
+  if (!code || !CODE_SHAPE.test(code)) return null;
+  return { code, target };
+}
+
+function askLeagueKeys(sport, question) {
+  const text = String(question || '').toLowerCase();
+  const inferred = /\b(basketball|nba)\b/.test(text) ? 'nba'
+    : /\b(hockey|nhl)\b/.test(text) ? 'nhl'
+      : /\b(baseball|mlb)\b/.test(text) ? 'mlb'
+        : /\b(nfl|american football)\b/.test(text) ? 'nfl'
+          : /\b(football|soccer|corner|corners|draw)\b/.test(text) ? 'football'
+            : null;
+  const selected = sport === 'all' ? inferred || 'all' : sport;
+  if (selected === 'all') return Object.keys(LEAGUES);
+  if (selected === 'football') return SLIP_RESEARCH_LEAGUES;
+  if (LEAGUES[selected]) return [selected];
+  return null;
 }
 
 async function handleAsk(request, env) {
@@ -937,38 +1271,155 @@ async function handleAsk(request, env) {
 
   const question = String(body.question || '').slice(0, 400).trim();
   if (!question) return json({ error: 'Ask a question first' }, 400);
-  let key = body.sport || 'epl';
-  if (!LEAGUES[key]) {
-    if (key !== 'all') return json({ error: `Unknown sport "${key}"` }, 400);
-    const found = await leagueForEvent(env, body.eventId);
-    if (!found) return json({ error: 'Pick a fixture before asking about it' }, 400);
-    key = found;
+  const trimRequest = parseAskTrimRequest(question);
+  if (trimRequest) {
+    const targetUrl = new URL(request.url);
+    targetUrl.pathname = '/api/trim';
+    const trimResponse = await handleTrim(new Request(targetUrl, {
+      method: 'POST',
+      headers: {
+        origin: request.headers.get('origin') || targetUrl.origin,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(trimRequest),
+    }), env);
+    const trim = await trimResponse.json().catch(() => ({}));
+    if (!trimResponse.ok) return json({ error: trim.error || 'Could not trim the slip' }, trimResponse.status);
+    const result = Number(trim.combined).toFixed(2);
+    const reached = trim.reached ? 'met' : 'did not reach';
+    const codeStatus = trim.bookingCode
+      ? 'A new SportyBet code is ready to load and review; no bet was placed.'
+      : 'No new SportyBet code was created.';
+    const answer = `I trimmed ${trimRequest.code} to ${result} combined odds, ${reached} the ${trimRequest.target} target, and kept ${trim.kept.length} leg(s). ${codeStatus}`;
+    return json({ answer, aiError: null, event: null, trim });
   }
+  const sport = String(body.sport || 'all').toLowerCase();
+  const buildRequest = parseAskBuildRequest(question);
+  const explicitFootball = sport === 'football' || /\b(football|soccer)\b/i.test(question);
+  const teamQuery = askTeamQuery(question);
+  if (buildRequest && !teamQuery && explicitFootball) {
+    const targetUrl = new URL(request.url);
+    targetUrl.pathname = '/api/build';
+    const buildResponse = await handleBuild(new Request(targetUrl, {
+      method: 'POST',
+      headers: {
+        origin: request.headers.get('origin') || targetUrl.origin,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        ...buildRequest,
+        day: String(body.day || '').slice(0, 10),
+      }),
+    }), env);
+    const build = await buildResponse.json().catch(() => ({}));
+    if (!buildResponse.ok) return json({ error: build.error || 'Could not build a slip' }, buildResponse.status);
+    const answer = build.bookingCode
+      ? `I built a verified SportyBet football slip at ${Number(build.combined).toFixed(2)} combined odds${build.reachedTarget ? `, meeting your ${build.target} target` : `; the ${build.target} target was not reached`}. Check every leg and price before loading it.`
+      : build.bookingCodeMessage || 'I could not create a verified booking code from the available markets.';
+    return json({ answer, aiError: null, event: null, build });
+  }
+  if (buildRequest && !teamQuery && !explicitFootball) {
+    return json({
+      answer: 'I can discuss available sports from their feeds, but native booking-code generation is currently verified only for supported SportyBet football markets. Select Football and ask for a target if you want a code; I will not turn NBA or other sports prices into an unverified SportyBet code.',
+      aiError: null,
+      event: null,
+    });
+  }
+  const leagueKeys = askLeagueKeys(sport, question);
+  if (!leagueKeys) return json({ error: `Unknown sport "${sport}"` }, 400);
 
-  let event = null;
-  let context = null;
-  if (body.eventId) {
+  const packs = await mapLimit(leagueKeys, 8, async (key) => {
     try {
-      const { events } = await loadEvents(env, key);
-      event = events.find((row) => row.id === String(body.eventId)) || null;
-    } catch { /* answer conceptually */ }
-    if (event) context = await fetchMatchContext(event).catch(() => null);
+      const { events } = await loadEventsCached(env, key);
+      return events.filter((row) => !row.completed).map((row) => ({
+        ...row,
+        league: key,
+        leagueLabel: row.leagueLabel || LEAGUES[key].label,
+      }));
+    } catch (error) {
+      console.error(`Ask feed unavailable for ${key}:`, error);
+      return [];
+    }
+  });
+  const upcoming = packs.flat().sort((a, b) => new Date(a.start || 0) - new Date(b.start || 0));
+  const search = askTeamQuery(question);
+  const matching = search
+    ? upcoming.map((row) => ({ row, score: scoreEvent(row, search) }))
+      .filter((hit) => hit.score >= 0.5)
+      .sort((a, b) => b.score - a.score || new Date(a.row.start || 0) - new Date(b.row.start || 0))
+      .map((hit) => hit.row)
+    : [];
+  const rankedEvents = matching.length ? matching : upcoming;
+  const selected = body.eventId
+    ? upcoming.find((row) => row.id === String(body.eventId)) || rankedEvents[0] || null
+    : rankedEvents[0] || null;
+  const fixtureRows = rankedEvents.slice(0, 12).map((row) => ({
+    match: row.name,
+    sport: LEAGUES[row.league]?.sport || 'unknown',
+    league: row.leagueLabel,
+    kickoff: row.start,
+    source: row.source,
+    prices: row.market ? {
+      home: row.market.best.home?.price ?? null,
+      draw: row.market.best.draw?.price ?? null,
+      away: row.market.best.away?.price ?? null,
+      fair: Object.fromEntries(Object.entries(row.market.consensus).map(([key, value]) => [
+        key, Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : null,
+      ])),
+    } : null,
+  }));
+  const cornersQuestion = /\b(corner|corners)\b/i.test(question);
+  const contextEvents = cornersQuestion
+    ? rankedEvents.filter((row) => LEAGUES[row.league]?.sport === 'soccer').slice(0, 3)
+    : selected && LEAGUES[selected.league]?.sport === 'soccer' && body.eventId ? [selected] : [];
+  const contexts = await mapLimit(contextEvents, 3, async (row) => ({
+    eventId: row.id,
+    context: await fetchMatchContext(row).catch(() => null),
+  }));
+  const selectedContext = selected
+    ? contexts.find((row) => row.eventId === selected.id)?.context || null
+    : null;
+  let availableMarkets = [];
+  if (selected && selected.source === 'sportybet' && /^sporty:sr:match:\d+$/.test(selected.id)) {
+    try {
+      const tree = await sportyEventTree(selected.id.slice('sporty:'.length));
+      availableMarkets = tree.slice(0, 40).map((market) => ({
+        id: market.id,
+        name: market.desc,
+        specifier: market.specifier,
+        outcomes: market.outcomes.map((outcome) => ({ name: outcome.desc, price: outcome.odds })),
+      }));
+    } catch (error) {
+      console.error('Ask market lookup failed:', error);
+    }
   }
 
-  const fixture = event ? { id: event.id, name: event.name, start: event.start } : null;
+  const fixture = selected ? { id: selected.id, name: selected.name, start: selected.start } : null;
   if (!env.OPENAI_API_KEY) {
     return json({ answer: null, aiError: 'OPENAI_API_KEY is not configured', event: fixture });
   }
 
   try {
-    const answer = await aiCall(
-      env,
-      ASK_SYSTEM,
-      `QUESTION: ${question}\n\nDATA:\n${JSON.stringify(askContext(event, context), null, 2)}`,
-    );
+    const history = Array.isArray(body.history) ? body.history
+      .filter((row) => row && ['user', 'assistant'].includes(row.role) && typeof row.content === 'string')
+      .slice(-8)
+      .map((row) => ({ role: row.role, content: row.content.slice(0, 800) })) : [];
+    const data = {
+      selectedSport: sport,
+      feedSports: [...new Set(leagueKeys.map((key) => LEAGUES[key].sport))],
+      currentFixtures: fixtureRows,
+      selectedFixture: selected ? askContext(selected, selectedContext, availableMarkets) : null,
+      coverageNote: 'Fixtures and prices depend on the configured feeds. Current detailed native markets are supplied only for SportyBet football events; historical corner context is supplied only when fetched successfully.',
+    };
+    const answer = await aiConversationCall(env, [
+      { role: 'system', content: ASK_SYSTEM },
+      ...history,
+      { role: 'user', content: `QUESTION: ${question}\n\nDATA:\n${JSON.stringify(data, null, 2)}` },
+    ]);
     return json({ answer: answer.slice(0, 1800), aiError: null, event: fixture });
   } catch (error) {
-    return json({ answer: null, aiError: String(error.message || error).slice(0, 200), event: fixture }, 502);
+    console.error('AI answer request failed:', error);
+    return json({ answer: null, aiError: 'The analyst is unavailable right now. Market data is unchanged.', event: fixture }, 502);
   }
 }
 
@@ -976,17 +1427,40 @@ async function handleAsk(request, env) {
 
 const CODE_SHAPE = /^[A-Za-z0-9-]{4,24}$/;
 
+function extractBookingCode(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return '';
+  try {
+    const url = new URL(raw);
+    const shared = url.searchParams.get('shareCode');
+    const pathCode = url.pathname.match(/\/orders\/share\/([A-Za-z0-9-]+)/i)?.[1];
+    const redirectCode = url.pathname.match(/\/go\/sportybet\/([A-Za-z0-9-]+)/i)?.[1];
+    if (shared || pathCode || redirectCode) return String(shared || pathCode || redirectCode).toUpperCase();
+  } catch {
+    // Continue with direct code and pasted-label parsing.
+  }
+  const direct = raw.match(/^[A-Za-z0-9-]{4,24}$/);
+  if (direct) return direct[0].toUpperCase();
+  const labelled = raw.match(/\b(?:code\s*[:#]?\s*)?([A-Za-z0-9-]{4,24})\b/i);
+  return labelled ? labelled[1].toUpperCase() : '';
+}
+
 const CODE_SYSTEM = `You are Sport Analyst reading a resolved betting slip for a Nigerian punter.
 
-You receive legs exactly as the bookmaker returned them, each with any live enrichment the worker could attach: current 1X2 prices, de-vigged fair probability, last-five form, head-to-head meetings and corners.
+DATA holds every leg exactly as the bookmaker returned it, each with its price, the implied probability of that price, whether any feed research backs the fixture, and the mechanic of the market it sits in. DATA.structure says what the slip is made of: the markets used, their leg counts, any pick repeated across fixtures, and the implied chance of the whole slip.
 Rules:
-- Name the number of legs and the combined price. Quote only numbers in DATA.
-- For each leg say what has to happen, then name anything that does NOT favour that pick, with the reason (form line, head-to-head result, price shorter than fair, exotic market with no model).
-- Mark each leg "aligned", "caution" or "avoid". Be willing to say avoid.
-- Then give one safer option: the outcome in the strongest leg with the best de-vigged probability, and what to cut.
-- Never invent a referee, injury, lineup or statistic. If DATA has no form for a leg, say it is unverified rather than guessing.
+- Account for every leg. Some slips are one market repeated, so lead with DATA.structure and say how many legs share each market before going leg by leg.
+- Describe each market from its attached guide. A draw-no-bet refunds on a draw; a whole-line handicap can push and void; double chance covers two 1X2 outcomes; both-teams-to-score is not over 1.5; a streak market is not a goals market. Never re-label a market as another one.
+- Respect the bookmaker's exact settlement guide. “OR” means either condition can win; “&” means both conditions must win. Early-goals specials and half-based markets need timing/period data and must not be assigned ordinary full-time goal probabilities.
+- Many legs have research "price only". For those, say plainly that only the book price is known, then state what the leg needs and what the price implies. Do not infer form, head-to-head, team news, a referee or corners that DATA does not contain.
+- Name the structural risk when data supports it: a repeated pick is many chances for the same thing to go wrong, and impliedWinChance is the slip's chance at the book's own prices.
+- Quote only numbers in DATA. A bookmaker price is not a prediction. Never call a leg safe, a banker, a guarantee, a sure thing or value you have not measured.
+- Give one safer option only from legs DATA actually researched. If none are researched, say that no leg has research cover instead of inventing one.
 Reply with ONE JSON object and nothing else:
-{"summary":"max 60 words","legs":[{"event":"...","selection":"...","verdict":"aligned|caution|avoid","reason":"one line"}],"avoid":["event names to drop"],"bestOption":{"event":"...","pick":"...","why":"one line"}}`;
+{"summary":"max 70 words","marketReads":[{"market":"...","what it needs":"one line","legs":0,"research":"researched|price only","verdict":"sound|caution|avoid"}],"legs":[{"event":"...","selection":"...","verdict":"aligned|caution|avoid|unbacked","reason":"max 12 words"}],"avoid":["event names to drop"],"bestOption":{"event":"...","pick":"...","why":"one line"}}
+
+Markets you cover:
+${MARKET_GLOSSARY}`;
 
 function readAiJson(text) {
   const raw = String(text || '');
@@ -997,7 +1471,7 @@ function readAiJson(text) {
 }
 
 async function resolveSportyCode(code) {
-  const res = await fetch(`https://www.sportybet.com/api/ng/orders/share/${encodeURIComponent(code)}`, {
+  const res = await fetchWithTimeout(`https://www.sportybet.com/api/ng/orders/share/${encodeURIComponent(code)}`, {
     headers: {
       accept: 'application/json',
       referer: 'https://www.sportybet.com/ng/',
@@ -1024,6 +1498,12 @@ async function resolveSportyCode(code) {
       : null;
     return {
       eventId: event?.eventId || selection.eventId || null,
+      sourceSelection: {
+        eventId: String(selection.eventId || event?.eventId || ''),
+        marketId: String(selection.marketId || ''),
+        outcomeId: String(selection.outcomeId || ''),
+        specifier: selection.specifier ?? null,
+      },
       event: event ? `${event.homeTeamName} v ${event.awayTeamName}` : null,
       home: event?.homeTeamName || null,
       away: event?.awayTeamName || null,
@@ -1033,6 +1513,9 @@ async function resolveSportyCode(code) {
       selection: outcome?.desc || null,
       odds: Number(outcome?.odds ?? selection.odds) || null,
       marketProbability: outcome?.probability ? Number(outcome.probability) : null,
+      specifier: selection.specifier ?? market?.specifier ?? null,
+      bookGuide: market?.marketGuide || null,
+      marketGuide: marketGuideFor(market?.desc || null, market?.marketGuide || null),
     };
   }).filter((leg) => leg.event || leg.selection);
 
@@ -1128,20 +1611,31 @@ function teamFromText(text, event) {
   return null;
 }
 
-function marketModel(leg, event, context, consensus) {
+export function marketModel(leg, event, context, consensus) {
   const market = String(leg.market || '').toLowerCase();
   const pick = String(leg.selection || '').toLowerCase();
   if (!market) return { reason: 'the book did not name this market' };
 
-  if (/half|1up|excluded|in a row|correct score|multi-?goal|player|corner|card|booking/.test(market)) {
-    const why = /half/.test(market)
-      ? 'it needs a half-time split, which these feeds do not publish'
+  if (/early goals/.test(market) || /minsnr=/i.test(String(leg.specifier || ''))) {
+    return { reason: 'it needs minute-level goal timing; a final score cannot establish whether the early-goal condition was met' };
+  }
+  if (/goal bounds/.test(market)) {
+    return { reason: 'the exact settlement meaning of this goal range is not confirmed' };
+  }
+
+  if (/hal(?:f|ves)|1up|excluded|in a row|correct score|multi-?goal|player|shot|corner|card|booking/.test(market)) {
+    const why = /hal(?:f|ves)/.test(market)
+      ? /win (?:either|at least one of the) hal(?:f|ves)/.test(market)
+        ? 'it needs to know whether the team outscored its opponent in either half'
+        : /both halves/.test(market)
+          ? 'it needs the goal count for each half separately'
+          : 'it needs a half-time split, which these feeds do not publish'
       : /in a row/.test(market)
         ? 'it needs the order goals were scored in, not just the final score'
         : /excluded/.test(market)
           ? 'it excludes specific scorelines, which the goals model cannot price'
           : /1up/.test(market)
-            ? 'it is a promotion market with a refund rule the feed cannot price'
+            ? 'it uses an early-payout rule that needs goal-timing data the feed does not carry'
             : 'the form feed has no data for that market type';
     return { reason: why };
   }
@@ -1152,6 +1646,29 @@ function marketModel(leg, event, context, consensus) {
   const p1 = consensus?.home ?? 0;
   const px = consensus?.draw ?? 0;
   const p2 = consensus?.away ?? 0;
+
+  if (/double chance.*(?:over\/under|total goals)/.test(market)) {
+    const combo = pick.match(/^(.+?)\s*&\s*(over|under)\s+(-?\d+(?:\.\d+)?)$/);
+    if (!combo) return { reason: 'the combined double-chance outcome or total-goals line was not readable' };
+    const result = combo[1].toLowerCase();
+    const totalLine = Number(combo[3]);
+    if (Number.isInteger(totalLine)) {
+      return { reason: 'a whole-goal total can push or void, and its combined settlement is not confirmed' };
+    }
+    const hasHome = /home|1x|\b1\b|12/.test(result);
+    const hasDraw = /draw|\bx\b|1x|x2/.test(result);
+    const hasAway = /away|x2|\b2\b|12/.test(result);
+    if (!hasHome && !hasDraw && !hasAway) return { reason: 'the double-chance outcomes were not readable' };
+    const wantsOver = combo[2] === 'over';
+    const probability = rows.filter((row) => {
+      const resultWins = (hasHome && row.h > row.a)
+        || (hasDraw && row.h === row.a)
+        || (hasAway && row.a > row.h);
+      const total = row.h + row.a;
+      return resultWins && (wantsOver ? total > totalLine : total < totalLine);
+    }).reduce((sum, row) => sum + row.p, 0);
+    return { label: `${combo[1].trim()} & ${combo[2]} ${totalLine}`, probability };
+  }
 
   if (/draw no bet/.test(market)) {
     if (!/home|away/.test(pick)) return { reason: 'the draw-no-bet side was not readable' };
@@ -1204,7 +1721,7 @@ function marketModel(leg, event, context, consensus) {
     return { label: `Asian handicap ${drawn > 0 ? '+' : ''}${drawn} (${side})`, probability: win + push / 2 };
   }
 
-  if (/^(home|away) (team )?or over/.test(market)) {
+  if (/^(home|away)(?: team)?(?: to win)? or over/.test(market)) {
     const side = market.startsWith('home') ? 'home' : 'away';
     const line = lineNumber(market);
     if (line === null) return { reason: 'the goals line in that combined market was not readable' };
@@ -1212,7 +1729,8 @@ function marketModel(leg, event, context, consensus) {
     const wins = rows.filter((row) => (side === 'home' ? row.h > row.a : row.a > row.h));
     const win = wins.reduce((sum, row) => sum + row.p, 0);
     const both = wins.filter((row) => row.h + row.a > line).reduce((sum, row) => sum + row.p, 0);
-    const probability = Math.min(1, win + over - both);
+    const affirmative = Math.min(1, win + over - both);
+    const probability = /^(no|not)\b/.test(pick) ? 1 - affirmative : affirmative;
     const team = side === 'home' ? event?.home?.name : event?.away?.name;
     return { label: `${team || side} win or over ${line}`, probability };
   }
@@ -1235,7 +1753,14 @@ function marketModel(leg, event, context, consensus) {
 
 async function enrichLeg(events, leg) {
   const implied = leg.odds ? 1 / leg.odds : null;
-  const base = { ...leg, implied, flags: [], alternative: null, analysed: false };
+  const base = {
+    ...leg,
+    implied,
+    marketGuide: leg.marketGuide || marketGuideFor(leg.market, leg.bookGuide),
+    flags: [],
+    alternative: null,
+    analysed: false,
+  };
   if (!leg.home || !leg.away) return { ...base, read: 'No fixture detail was returned for this leg.' };
 
   if (!implied) {
@@ -1258,7 +1783,7 @@ async function enrichLeg(events, leg) {
 
   const context = await fetchMatchContext(event).catch(() => null);
   const marketText = String(leg.market || '').toLowerCase();
-  const readsAs1X2 = !/double chance|draw no bet|over\/under|total goals|handicap|to score|win to nil|gg\/ng|both teams|draw or|1up|half|excluded|in a row|correct score/.test(marketText);
+  const readsAs1X2 = !/double chance|draw no bet|over\/under|total goals|handicap|to score|win to nil|gg\/ng|both teams|draw or|1up|hal(?:f|ves)|excluded|in a row|correct score|shots? over\/under/.test(marketText);
   const side = readsAs1X2 ? pickSide(leg, event) : null;
   const flags = [];
 
@@ -1287,15 +1812,14 @@ async function enrichLeg(events, leg) {
   const meetings = context?.h2h?.meetings || [];
   const ownId = context?.ids?.[side];
   if (side && side !== 'draw' && meetings.length && ownId !== undefined && ownId !== null) {
-    const lost = meetings.filter((row) => {
-      const atHome = String(row.homeId) === String(ownId);
-      const atAway = String(row.awayId) === String(ownId);
-      if (!atHome && !atAway) return false;
-      const own = atHome ? row.homeScore : row.awayScore;
-      const other = atHome ? row.awayScore : row.homeScore;
-      return Number.isFinite(own) && Number.isFinite(other) && own < other;
-    }).length;
-    if (lost >= 2) flags.push({ level: 'caution', text: `Lost ${lost} of the last ${meetings.length} meetings between these sides.` });
+    const record = context.h2h?.[side];
+    if (record?.meetings) {
+      const level = record.losses > record.wins ? 'caution' : 'good';
+      flags.push({
+        level,
+        text: `${context.form?.[side]?.team || leg.selection} H2H in ${record.meetings} id-matched meeting(s): ${record.wins} win(s), ${record.draws} draw(s), ${record.losses} loss(es).`,
+      });
+    }
   }
 
   let alternative = null;
@@ -1339,7 +1863,8 @@ async function enrichLeg(events, leg) {
     model: model && Number.isFinite(model.probability) ? { label: model.label, probability: Number(model.probability.toFixed(4)), edge: leg.odds ? Number((model.probability * leg.odds - 1).toFixed(3)) : null } : null,
     matchedEvent: event.name,
     form: context?.form || null,
-    meetings: meetings.slice(0, 3),
+    meetings: meetings.slice(0, 5),
+    headToHeadRecord: side && side !== 'draw' ? context?.h2h?.[side] || null : null,
     corners: context?.corners || null,
     flags,
     alternative,
@@ -1354,14 +1879,22 @@ function legPayload(leg) {
     market: leg.market,
     selection: leg.selection,
     odds: leg.odds,
+    bookGuide: leg.bookGuide || null,
     matchedEvent: leg.matchedEvent || null,
     form: leg.form ? {
       home: { team: leg.form.home.team, sequence: leg.form.home.sequence },
       away: { team: leg.form.away.team, sequence: leg.form.away.sequence },
     } : null,
     headToHead: leg.meetings || null,
+    headToHeadRecord: leg.headToHeadRecord || null,
     corners: leg.corners ? { home: leg.corners.home.average, away: leg.corners.away.average } : null,
     model: leg.model ? `${leg.model.label}: ${(leg.model.probability * 100).toFixed(0)}% by the goals model` : null,
+    impliedProbability: leg.implied ? Number((leg.implied * 100).toFixed(1))
+      : (leg.odds ? Number((100 / leg.odds).toFixed(1)) : null),
+    research: leg.analysed
+      ? 'priced, plus feed research where the fixture is in a priced league'
+      : (leg.skipped ? `price only — ${leg.skipped}` : 'price only — no feed research for this fixture'),
+    marketGuide: leg.marketGuide || marketGuideFor(leg.market),
     flags: leg.flags.map((flag) => flag.text),
     alternative: leg.alternative,
   };
@@ -1376,7 +1909,7 @@ async function handleSlip(request, env) {
     return json({ error: String(error.message || 'Invalid body') }, 400);
   }
 
-  const code = String(body.code || body.input || '').replace(/\s+/g, '').toUpperCase().slice(0, 24);
+  const code = extractBookingCode(body.code || body.input).slice(0, 24);
   if (!code) return json({ error: 'Paste a booking code' }, 400);
   if (!CODE_SHAPE.test(code)) return json({ error: 'That does not look like a booking code' }, 400);
   const sport = body.sport && LEAGUES[body.sport] ? body.sport : 'epl';
@@ -1385,7 +1918,8 @@ async function handleSlip(request, env) {
   try {
     resolved = await resolveSportyCode(code);
   } catch (error) {
-    return json({ kind: 'slip', code, resolved: false, message: String(error.message || 'Code lookup failed').slice(0, 200) }, 502);
+    console.error('Booking code lookup failed:', error);
+    return json({ kind: 'slip', code, resolved: false, message: 'The bookmaker slip reader is unavailable right now. Verify the code or paste the selections into the slip audit.' }, 502);
   }
 
   if (!resolved.ok) {
@@ -1394,18 +1928,18 @@ async function handleSlip(request, env) {
       code,
       resolved: false,
       book: null,
-      message: `No open Nigerian reader returned ${code}: SportyBet said "${String(resolved.message || 'no selections').replace(/\.$/, '')}". Bet9ja, BetKing and GokaBet codes have no public reader, so paste the slip text into the audit instead.`,
+      message: `The SportyBet reader could not resolve ${code}. Verify the code or paste the selections into the slip audit. Bet9ja, BetKing, GokaBet and 1xBet codes do not have a supported reader.`,
     });
   }
 
   const legs = resolved.legs.slice(0, 40);
   const startedAt = Date.now();
   const pool = (await Promise.all(
-    FOOTBALL_LEAGUES.map((key) => loadEventsCached(env, key).catch(() => ({ events: [] }))),
+    SLIP_RESEARCH_LEAGUES.map((key) => loadEventsCached(env, key).catch(() => ({ events: [] }))),
   )).flatMap((row) => row.events || []);
 
   const feedMs = Date.now() - startedAt;
-  const analysed = await mapLimit(legs.slice(0, 30), 6, async (leg) => {
+  const analysed = await mapLimit(legs.slice(0, 40), 6, async (leg) => {
     try {
       return await enrichLeg(pool, leg);
     } catch (error) {
@@ -1418,11 +1952,11 @@ async function handleSlip(request, env) {
     }
   });
   const enrichMs = Date.now() - startedAt - feedMs;
-  const rest = legs.slice(30).map((leg) => ({
+  const rest = legs.slice(40).map((leg) => ({
     ...leg,
     flags: [],
     analysed: false,
-    skipped: 'outside the 30-leg research budget',
+    skipped: 'outside the 40-leg research budget',
     read: 'Not analysed in depth — the slip has more legs than one pass can research.',
   }));
   const all = [...analysed, ...rest];
@@ -1432,6 +1966,27 @@ async function handleSlip(request, env) {
     .sort((a, b) => b.alternative.fair - a.alternative.fair)
     .slice(0, 3)
     .map((leg) => ({ event: leg.matchedEvent, name: leg.alternative.name, price: leg.alternative.price, fair: leg.alternative.fair }));
+
+  // What the slip is actually made of, so the read can name a repeated market
+  // instead of describing forty legs one by one.
+  const marketCounts = new Map();
+  const pickCounts = new Map();
+  for (const leg of all) {
+    const market = leg.marketGuide?.label || leg.market || 'unknown market';
+    marketCounts.set(market, (marketCounts.get(market) || 0) + 1);
+    const pick = `${market} · ${leg.selection || 'pick'}`;
+    pickCounts.set(pick, (pickCounts.get(pick) || 0) + 1);
+  }
+  const structure = {
+    markets: [...marketCounts].map(([market, count]) => ({
+      market,
+      legs: count,
+      researchedLegs: all.filter((leg) => leg.analysed && (leg.marketGuide?.label || leg.market) === market).length,
+      guide: marketGuideFor(market),
+    })),
+    repeatedPicks: [...pickCounts].filter(([, count]) => count > 1).map(([pick, count]) => ({ pick, legs: count })),
+    impliedWinChance: resolved.combined ? Number((100 / resolved.combined).toFixed(3)) : null,
+  };
 
   const beforeAi = Date.now();
   let ai = null;
@@ -1446,13 +2001,15 @@ async function handleSlip(request, env) {
           code,
           legs: legs.length,
           combined: resolved.combined,
-          analysed: analysed.map(legPayload),
-          notAnalysedCount: rest.length,
+          analysedCount: analysed.length,
+          structure,
+          selections: all.map(legPayload),
           strongestAlternatives: candidates,
         }, null, 2),
       ));
     } catch (error) {
-      aiError = String(error.message || error).slice(0, 200);
+      console.error('Booking code analysis failed:', error);
+      aiError = 'AI analysis is unavailable right now.';
     }
   }
 
@@ -1470,6 +2027,7 @@ async function handleSlip(request, env) {
     legs: all,
     timing: { feed: feedMs, enrich: enrichMs, ai: Date.now() - beforeAi, total: Date.now() - startedAt },
     analysedCount: analysed.filter((leg) => leg.analysed).length,
+    structure,
     skipped: all.filter((leg) => leg.skipped).map((leg) => ({ event: leg.event || null, reason: leg.skipped })),
     avoid,
     caution,
@@ -1479,10 +2037,563 @@ async function handleSlip(request, env) {
   });
 }
 
+/* ------------------------------------------------------- Bet9ja slip reader */
+
+// Bet9ja exposes no documented JSON API, but its coupon host answers a booking
+// code with the same selections the client renders. What comes back is a price
+// and a market name only, so a converted Bet9ja leg has no research behind it.
+const BET9JA_COUPON = 'https://coupon.bet9ja.com/desktop/feapi/CouponAjax/GetBookABetCoupon';
+const BET9JA_HEADERS = {
+  accept: 'application/json, text/plain, */*',
+  referer: 'https://sports.bet9ja.com/',
+  origin: 'https://sports.bet9ja.com',
+  'user-agent': SPORTYBET_HEADERS['user-agent'],
+};
+
+async function resolveBet9jaCode(code) {
+  const res = await fetchWithTimeout(`${BET9JA_COUPON}?couponCode=${encodeURIComponent(code)}`, {
+    headers: BET9JA_HEADERS,
+    signal: AbortSignal.timeout(15_000),
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok || !payload) return { ok: false, message: `Bet9ja returned ${res.status}` };
+  if (payload.R !== 'OK') {
+    return { ok: false, message: payload?.D?.ERROR_MESSAGE || 'Bet9ja could not read that booking code.' };
+  }
+
+  const rows = payload?.D?.O || {};
+  const legs = Object.entries(rows).map(([key, row]) => {
+    const [home, away] = String(row.E_NAME || '').split(' - ');
+    const marketKey = key.split('$')[1] || '';
+    const line = Number((marketKey.match(/@([0-9.]+)/) || [])[1]);
+    return {
+      book: 'Bet9ja',
+      eventId: String(row.E_ID || ''),
+      event: home && away ? `${home} vs ${away}` : String(row.E_NAME || ''),
+      home: home || null,
+      away: away || null,
+      league: row.GN || null,
+      kickoff: row.STARTDATEUTC || null,
+      market: row.M_NAME || marketKey || null,
+      selection: String(row.SGN || '').trim() || null,
+      odds: Number(row.V) || null,
+      line: Number.isFinite(line) ? line : null,
+      sportId: Number(row.SPORT_ID) || null,
+      sourceSelection: null,
+    };
+  }).filter((leg) => leg.event && leg.market);
+
+  if (!legs.length) return { ok: false, message: 'That Bet9ja code resolved without readable selections.' };
+  const combined = legs.reduce((total, leg) => total * (leg.odds || 1), 1);
+  return {
+    ok: true,
+    book: 'Bet9ja',
+    legs,
+    combined: Number(combined.toFixed(4)),
+    stake: payload?.D?.STAKE ?? null,
+    potential: null,
+  };
+}
+
+/* ------------------------------------- Bet9ja leg -> real SportyBet selection */
+
+const sportyIndexCache = { at: 0, events: [] };
+
+const TEAM_TOKEN_ALIASES = { utd: 'united', fc: '', cf: '', afc: '', sc: '', ac: '', cd: '', club: '', calcio: '' };
+
+function sportyTeamKey(name) {
+  return String(name || '').toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/** Club tokens with nicknames expanded and age grades held separately. */
+function teamTokens(name) {
+  const all = sportyTeamKey(name).split(' ').filter(Boolean)
+    .map((token) => (token in TEAM_TOKEN_ALIASES ? TEAM_TOKEN_ALIASES[token] : token))
+    .filter(Boolean);
+  return {
+    base: all.filter((token) => !/^u\d+$/.test(token)),
+    age: all.find((token) => /^u\d+$/.test(token)) || null,
+  };
+}
+
+/** How strongly two team names agree, from 0 (nothing) to 4 (same side). */
+function teamMatchScore(a, b) {
+  if (!a.base.length || !b.base.length) return 0;
+  let hits = 0;
+  for (const token of a.base) {
+    if (b.base.some((other) => other === token || (token.length > 3 && other.startsWith(token)) || (other.length > 3 && token.startsWith(other)))) {
+      hits += 1;
+    }
+  }
+  let score = (hits / Math.min(a.base.length, b.base.length)) * 3;
+  if (a.age && b.age) score += a.age === b.age ? 1 : -2;
+  return score;
+}
+
+/** Soccer fixtures SportyBet is currently listing, paged once and cached. */
+async function sportyFixtureIndex() {
+  if (Date.now() - sportyIndexCache.at < 5 * 60_000 && sportyIndexCache.events.length) {
+    return sportyIndexCache.events;
+  }
+  const pages = await mapLimit([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 5, async (pageNum) => {
+    const url = new URL(`${SPORTYBET_BASE}/pcUpcomingEvents`);
+    url.searchParams.set('sportId', 'sr:sport:1');
+    url.searchParams.set('marketId', '1');
+    url.searchParams.set('pageSize', '100');
+    url.searchParams.set('pageNum', String(pageNum));
+    url.searchParams.set('option', '1');
+    url.searchParams.set('productId', '3');
+    try {
+      const res = await fetchWithTimeout(url.toString(), {
+        headers: SPORTYBET_HEADERS,
+        signal: AbortSignal.timeout(12_000),
+      });
+      const payload = await res.json().catch(() => null);
+      return Array.isArray(payload?.data?.tournaments) ? payload.data.tournaments : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const events = [];
+  const seen = new Set();
+  for (const tournaments of pages) {
+    for (const tournament of tournaments) {
+      for (const event of tournament.events || []) {
+        const id = String(event.eventId || '');
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        events.push({
+          id,
+          home: event.homeTeamName || '',
+          away: event.awayTeamName || '',
+          start: Number(event.estimateStartTime) || null,
+          league: tournament.name || null,
+        });
+      }
+    }
+  }
+  if (events.length) {
+    sportyIndexCache.at = Date.now();
+    sportyIndexCache.events = events;
+  }
+  return events;
+}
+
+function matchSportyFixture(events, leg) {
+  const homeTokens = teamTokens(leg.home);
+  const awayTokens = teamTokens(leg.away);
+  if (!homeTokens.base.length || !awayTokens.base.length) return null;
+  const kickoff = leg.kickoff ? Date.parse(leg.kickoff) : NaN;
+  let best = null;
+  let bestScore = 0;
+  for (const event of events) {
+    const eventHome = teamTokens(event.home);
+    const eventAway = teamTokens(event.away);
+    if (!eventHome.base.length || !eventAway.base.length) continue;
+    let score = teamMatchScore(homeTokens, eventHome) + teamMatchScore(awayTokens, eventAway);
+    if (Number.isFinite(kickoff) && event.start) {
+      score += Math.abs(kickoff - event.start) < 36 * 3600_000 ? 1 : -2;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = event;
+    }
+  }
+  return bestScore >= 4.5 ? best : null;
+}
+
+function isPeriodMarket(label) {
+  return /\b(1st|first|2nd|second)\s*half\b|\bhalf[- ]time\b|\bht\b/i.test(String(label || ''));
+}
+
+/** The same selection on SportyBet's tree, by line where a line exists. */
+function findSportyOutcome(leg, tree) {
+  const selection = String(leg.selection || '').trim();
+  const line = Number.isFinite(leg.line) ? leg.line : null;
+  // A full-match pick must never land on a half-time market, and vice versa.
+  const sourceIsPeriod = isPeriodMarket(leg.market);
+  const markets = tree.filter((row) => sourceIsPeriod || !isPeriodMarket(row.desc));
+
+  if (/^over\b/i.test(selection) || /^under\b/i.test(selection)) {
+    const side = /^over/i.test(selection) ? 'over' : 'under';
+    const market = markets.find((row) => /over\/under|total goals|^total$/i.test(row.desc) && (line == null || row.total === line));
+    const outcome = market?.outcomes.find((row) => new RegExp(`^${side}\\b`, 'i').test(row.desc));
+    if (outcome) return { market, outcome };
+  }
+
+  const range = selection.match(/(\d+)\s*-\s*(\d+)/);
+  if (range) {
+    const market = markets.find((row) => /multigoal|multi goal/i.test(row.desc));
+    const outcome = market?.outcomes.find((row) => row.desc.replace(/[^0-9-]/g, '').includes(`${range[1]}-${range[2]}`));
+    if (outcome) return { market, outcome };
+  }
+
+  const key = outcomeKey(selection);
+  for (const market of markets) {
+    const outcome = market.outcomes.find((row) => outcomeKey(row.desc) === key);
+    if (outcome && (line == null || market.total === line)) return { market, outcome };
+  }
+  return null;
+}
+
+async function mapBet9jaLeg(leg, events) {
+  if (leg.sportId && leg.sportId !== 1) {
+    return { ...leg, sourceSelection: null, mapReason: 'Only football legs can be carried to SportyBet here.' };
+  }
+  const event = matchSportyFixture(events, leg);
+  if (!event) {
+    return {
+      ...leg,
+      sourceSelection: null,
+      mapReason: `No SportyBet fixture matched "${leg.event}" — it may not be listed there, or the names differ too far.`,
+    };
+  }
+  const fixture = `${event.home} v ${event.away}`;
+  let tree;
+  try {
+    tree = await sportyEventTree(event.id);
+  } catch {
+    return { ...leg, sourceSelection: null, mappedEvent: fixture, mapReason: `SportyBet lists ${fixture} but returned no market tree for it.` };
+  }
+  const hit = findSportyOutcome(leg, tree);
+  if (!hit) {
+    return {
+      ...leg,
+      sourceSelection: null,
+      mappedEvent: fixture,
+      mapReason: `SportyBet lists ${fixture} but does not price ${leg.market || 'this market'}${leg.line != null ? ` ${leg.line}` : ''} · ${leg.selection || 'this pick'}.`,
+    };
+  }
+  return {
+    ...leg,
+    mappedEvent: fixture,
+    kickoff: event.start ? new Date(event.start).toISOString() : leg.kickoff,
+    sourceSelection: {
+      eventId: event.id,
+      marketId: hit.market.id,
+      outcomeId: hit.outcome.id,
+      specifier: hit.market.specifier ?? null,
+    },
+    converted: {
+      market: hit.market.desc,
+      selection: hit.outcome.desc,
+      odds: hit.outcome.odds,
+    },
+  };
+}
+
+async function handleCodeConvert(request) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+
+  const code = extractBookingCode(body.code);
+  const target = String(body.target || '').toLowerCase();
+  if (!code || !CODE_SHAPE.test(code)) return json({ error: 'Paste a valid booking code or SportyBet slip link.' }, 400);
+  if (target !== 'sportybet') {
+    return json({
+      error: `${target || 'That bookmaker'} cannot receive a native code here. SportyBet is the only supported destination; Bet9ja, BetKing, GokaBet and 1xBet are not yet integrated.`,
+    }, 400);
+  }
+
+  // Try the book the caller named first, then the other reader. Both are read
+  // only, so guessing the source costs a lookup, never a wrong slip.
+  const requestedSource = String(body.from || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const readers = requestedSource === 'bet9ja'
+    ? [['Bet9ja', resolveBet9jaCode], ['SportyBet', resolveSportyCode]]
+    : [['SportyBet', resolveSportyCode], ['Bet9ja', resolveBet9jaCode]];
+  let resolved = null;
+  let sourceBook = null;
+  const readerErrors = [];
+  for (const [book, reader] of readers) {
+    try {
+      const attempt = await reader(code);
+      if (attempt.ok) {
+        resolved = attempt;
+        sourceBook = book;
+        break;
+      }
+      readerErrors.push(`${book}: ${String(attempt.message || 'not readable').replace(/\.+$/, '')}`);
+    } catch (error) {
+      console.error(`${book} conversion source lookup failed:`, error);
+      readerErrors.push(`${book}: unreachable`);
+    }
+  }
+  if (!resolved) {
+    return json({
+      error: `This code could not be read as a SportyBet or Bet9ja slip. ${readerErrors.join('; ')}. BetKing, GokaBet and 1xBet readers are not integrated.`,
+    }, 400);
+  }
+
+  // A swap re-runs this same endpoint with the alternative the user picked, so
+  // the leg survives the conversion instead of being dropped.
+  const swaps = Array.isArray(body.swaps) ? body.swaps : [];
+  let legs = resolved.legs.map((leg, index) => {
+    const swap = swaps.find((row) => Number(row?.index) === index && row?.marketId && row?.outcomeId);
+    if (!swap) return { ...leg, index };
+    return {
+      ...leg,
+      index,
+      swapped: true,
+      market: swap.market ? String(swap.market) : leg.market,
+      selection: swap.selection ? String(swap.selection) : leg.selection,
+      odds: Number(swap.odds) > 1 ? Number(swap.odds) : leg.odds,
+      sourceSelection: {
+        eventId: String(swap.eventId || leg.sourceSelection?.eventId || ''),
+        marketId: String(swap.marketId),
+        outcomeId: String(swap.outcomeId),
+        specifier: swap.specifier ?? null,
+      },
+    };
+  });
+
+  // A Bet9ja leg arrives with no native selection IDs, so each one is matched
+  // to a real SportyBet fixture and market. Whatever maps is carried forward;
+  // the rest keep a per-leg reason instead of failing the whole slip.
+  if (sourceBook === 'Bet9ja') {
+    const events = await sportyFixtureIndex();
+    legs = await mapLimit(legs, 4, (leg) => mapBet9jaLeg(leg, events));
+  }
+
+  const complete = (leg) => Boolean(
+    leg.sourceSelection?.eventId && leg.sourceSelection?.marketId && leg.sourceSelection?.outcomeId,
+  );
+  const carried = legs.filter(complete);
+  const blocked = legs.filter((leg) => !complete(leg));
+
+  // Price the closest real replacements for the legs that cannot carry over.
+  // One market tree per affected fixture, capped so a long slip stays cheap.
+  let skipped = [];
+  if (blocked.length) {
+    const eventIds = [...new Set(blocked.map((leg) => leg.sourceSelection?.eventId).filter(Boolean))].slice(0, 12);
+    const trees = new Map();
+    await mapLimit(eventIds, 4, async (eventId) => {
+      try {
+        trees.set(eventId, await sportyEventTree(eventId));
+      } catch {
+        trees.set(eventId, null);
+      }
+    });
+    skipped = blocked.map((leg) => {
+      const eventId = leg.sourceSelection?.eventId || null;
+      let alternatives = [];
+      try {
+        alternatives = closestSelections({
+          marketId: leg.sourceSelection?.marketId || null,
+          market: leg.market,
+          selection: leg.selection,
+        }, eventId ? trees.get(eventId) : null);
+      } catch {
+        alternatives = [];
+      }
+      return {
+        index: leg.index,
+        eventId,
+        event: leg.event || null,
+        market: leg.market || null,
+        selection: leg.selection || null,
+        odds: leg.odds ?? null,
+        reason: leg.mapReason || (alternatives.length
+          ? 'Not available as it stands. Swap it for a real price on the same fixture.'
+          : 'Not available, and no comparable market is priced for that fixture, so it has to be left out.'),
+        alternatives,
+      };
+    });
+  }
+
+  // One row per leg, carried or not, so a caller can see exactly what moved
+  // and exactly why anything did not.
+  const perLeg = legs.map((leg) => {
+    const carriedLeg = complete(leg);
+    return {
+      index: leg.index,
+      event: leg.event || null,
+      mappedEvent: leg.mappedEvent || null,
+      market: leg.market || null,
+      selection: leg.selection || null,
+      odds: leg.odds ?? null,
+      status: carriedLeg ? 'carried' : 'skipped',
+      carriedAs: carriedLeg
+        ? {
+          market: leg.converted?.market || leg.market || null,
+          selection: leg.converted?.selection || leg.selection || null,
+          odds: leg.converted?.odds ?? leg.odds ?? null,
+        }
+        : null,
+      reason: carriedLeg
+        ? (leg.converted ? 'Matched to the same market and pick on SportyBet.' : 'Carried with its native selection IDs.')
+        : (leg.mapReason || 'No SportyBet equivalent was found for this leg.'),
+    };
+  });
+
+  if (!carried.length) {
+    return json({
+      error: 'None of the legs in this code could be carried to SportyBet, so no code was created.',
+      sourceCode: code,
+      sourceBook,
+      targetBook: 'SportyBet',
+      partial: true,
+      skipped,
+      perLeg,
+    }, 422);
+  }
+  if (carried.length > 20) return json({ error: 'This slip exceeds the 20-selection SportyBet share-code limit. Trim it before rebuilding.' }, 422);
+
+  const combined = carried.reduce((total, leg) => total * (leg.odds || 1), 1);
+  try {
+    const bookingCode = await createSportyBetBookingCode(carried.map((leg) => leg.sourceSelection));
+    return json({
+      sourceBook,
+      targetBook: 'SportyBet',
+      sourceCode: code,
+      bookingCode,
+      combined: Number(combined.toFixed(4)),
+      legs: carried.length,
+      legsList: carried.map(({ event, market, selection, odds }) => ({
+        event: event || null,
+        market: market || null,
+        selection: selection || null,
+        odds: odds ?? null,
+      })),
+      partial: skipped.length > 0,
+      skipped,
+      perLeg,
+      note: skipped.length
+        ? `${skipped.length} of ${legs.length} leg(s) could not carry over and are not in this code. Swap or drop them, then rebuild. Prices may have changed; check the destination slip before placing a bet.`
+        : 'This reloads the same selections as a native SportyBet code. Prices may have changed; check the destination slip before placing a bet.',
+    });
+  } catch (error) {
+    console.error('SportyBet conversion failed:', error);
+    return json({
+      error: String(error?.message || 'SportyBet could not create the converted code.'),
+      skipped,
+    }, 422);
+  }
+}
+
+async function handleCombine(request) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+
+  const rawCodes = Array.isArray(body.codes) ? body.codes.map((value) => String(value || '').trim()).filter(Boolean) : [];
+  const codes = [...new Set(rawCodes.map(extractBookingCode))];
+  if (codes.some((code) => !CODE_SHAPE.test(code))) {
+    return json({ error: 'One or more entries is not a valid SportyBet code or share link. Nothing was combined.' }, 400);
+  }
+  if (codes.length < 2) return json({ error: 'Paste at least two valid SportyBet codes or share links.' }, 400);
+  if (codes.length > 8) return json({ error: 'Combine up to 8 codes at a time.' }, 400);
+
+  let resolved;
+  try {
+    resolved = await Promise.all(codes.map((code) => resolveSportyCode(code)));
+  } catch (error) {
+    console.error('Slip combination source lookup failed:', error);
+    return json({ error: 'Could not read every source code. Only SportyBet codes are supported for combining.' }, 502);
+  }
+  const failed = resolved.findIndex((row) => !row.ok);
+  if (failed >= 0) {
+    return json({ error: `Could not read ${codes[failed]} as a SportyBet code. No combined slip was created.` }, 400);
+  }
+
+  const now = Date.now();
+  const seen = new Set();
+  const duplicates = [];
+  const started = [];
+  const eligible = [];
+  for (const [index, result] of resolved.entries()) {
+    for (const leg of result.legs) {
+      const selection = leg.sourceSelection;
+      if (!selection.eventId || !selection.marketId || !selection.outcomeId) {
+        return json({ error: `A leg in ${codes[index]} is missing its native selection IDs. No combined slip was created.` }, 422);
+      }
+      const signature = [selection.eventId, selection.marketId, selection.outcomeId, selection.specifier ?? ''].join('|');
+      if (seen.has(signature)) {
+        duplicates.push(leg.event || 'Duplicate selection');
+        continue;
+      }
+      seen.add(signature);
+      if (leg.kickoff && Date.parse(leg.kickoff) <= now) {
+        started.push(leg.event || 'Started event');
+        continue;
+      }
+      eligible.push({ leg, selection });
+    }
+  }
+
+  if (!eligible.length) return json({ error: 'No unstarted, unique selections remain to combine.', duplicates, started }, 422);
+  if (eligible.length > 20) return json({ error: 'SportyBet share codes are limited to 20 selections here. Remove legs before combining.', duplicates, started }, 422);
+
+  const combined = eligible.reduce((total, item) => total * (item.leg.odds || 1), 1);
+  if (body.previewOnly === true) {
+    return json({
+      sourceCodes: codes,
+      bookingCode: null,
+      legs: eligible.map(({ leg }) => ({ event: leg.event, market: leg.market, selection: leg.selection, odds: leg.odds })),
+      combined: Number(combined.toFixed(2)),
+      duplicates,
+      started,
+      preview: true,
+      note: 'Review the exact selections and exclusions below. Nothing has been created yet.',
+    });
+  }
+
+  try {
+    const bookingCode = await createSportyBetBookingCode(eligible.map((item) => item.selection));
+    return json({
+      sourceCodes: codes,
+      bookingCode,
+      legs: eligible.map(({ leg }) => ({ event: leg.event, market: leg.market, selection: leg.selection, odds: leg.odds })),
+      combined: Number(combined.toFixed(2)),
+      duplicates,
+      started,
+      note: 'Duplicate selections were removed and already-started events were excluded. Review the new SportyBet slip and its current prices before placing any bet.',
+    });
+  } catch (error) {
+    console.error('SportyBet combination failed:', error);
+    return json({ error: String(error?.message || 'SportyBet could not create the combined code.'), duplicates, started }, 422);
+  }
+}
+
 /* --------------------------------------------------------------- helpers */
+
+function fetchWithTimeout(input, init = {}, timeoutMs = 10_000) {
+  return fetch(input, {
+    ...init,
+    signal: init.signal || AbortSignal.timeout(timeoutMs),
+  });
+}
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+}
+
+function rateLimitError(message) {
+  const response = json({ error: message }, 429);
+  response.headers.set('retry-after', '60');
+  return response;
+}
+
+function withSecurityHeaders(response) {
+  const headers = new Headers(response.headers);
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 function sameOrigin(request) {
@@ -1560,7 +2671,8 @@ async function handleOdds(url, env) {
         try {
           const { events } = await loadEvents(env, leagueKey);
           return events
-            .filter((event) => !event.completed)
+            // A card without a price is noise: keep only fixtures the book prices.
+            .filter((event) => !event.completed && event.books?.length && event.market)
             .map((event) => ({ ...event, leagueLabel: LEAGUES[leagueKey].label, league: leagueKey }));
         } catch {
           return [];
@@ -1581,23 +2693,26 @@ async function handleOdds(url, env) {
         sport: 'all',
         source: 'mixed',
         multiBook: false,
-        pricedEvents: merged.filter((event) => event.books.length && event.market).length,
+        pricedEvents: merged.length,
+        // Leagues that actually returned a priced fixture; the client hides
+        // chips for anything missing so no league opens on an empty board.
+        leagues: [...new Set(merged.map((event) => event.league))],
         updated: new Date().toISOString(),
         events: merged.slice(0, 240),
       };
       memoSet('feed:all', payload, 3 * 60 * 1000);
       return json(payload);
     } catch (error) {
-      return json({ error: 'Could not load the multi-league feed', detail: String(error.message || error) }, 502);
+      console.error('Multi-league feed request failed:', error);
+      return json({ error: 'Could not load the multi-league feed. Please retry shortly.' }, 502);
     }
   }
 
   try {
     const { events, source } = await loadEvents(env, key);
     const limit = Math.min(Number(url.searchParams.get('limit')) || 12, 24);
-    const priced = events.filter((event) => event.books.length && event.market).length;
-    const sorted = events
-      .filter((event) => !event.completed)
+    const priced = events.filter((event) => !event.completed && event.books?.length && event.market);
+    const sorted = priced
       .sort((a, b) => new Date(a.start || 0) - new Date(b.start || 0))
       .slice(0, limit);
     await attachLogos(sorted, key);
@@ -1606,13 +2721,224 @@ async function handleOdds(url, env) {
       league: LEAGUES[key],
       source,
       multiBook: source === 'oddsapi',
-      pricedEvents: priced,
+      pricedEvents: priced.length,
       updated: new Date().toISOString(),
       events: sorted,
     });
   } catch (error) {
-    return json({ error: 'Could not load odds feed', detail: String(error.message || error) }, 502);
+    console.error('Odds feed request failed:', error);
+    return json({ error: 'Could not load odds right now. Please retry shortly.' }, 502);
   }
+}
+
+const BUILD_MARKET_IDS = new Set(['1', '10', '16', '18', '19', '20', '29', '33', '34']);
+const BUILD_MARKET_PREFERENCES = new Set(['any', 'draw-no-bet', 'team-to-score', 'three-in-a-row-no']);
+/** Legs have to be worth placing: no near-certainties padding the slip. */
+const BUILD_MIN_LEG_PRICE = 1.20;
+const BUILD_MAX_LEG_PRICE = 4.00;
+const BUILD_MAX_FAIR = 0.90;
+const MAX_BUILD_LEGS = 10;
+
+/** The catalogue entry for a market, by name first and then by known id. */
+function classifyMarket(market) {
+  const label = String(market?.desc || '').toLowerCase();
+  const byName = MARKET_CATALOGUE.find((entry) => entry.pattern.test(label));
+  if (byName) return byName;
+  const byId = { 1: 'result', 2: 'draw-no-bet', 10: 'double-chance', 16: 'handicap', 18: 'total-goals', 20: 'team-total' };
+  const key = byId[String(market?.id || '')];
+  return key ? MARKET_CATALOGUE.find((entry) => entry.key === key) || null : null;
+}
+
+/**
+ * Takes the best legs until the target is met. `minPrice` is the average price
+ * the slip needs to stay short, so a target of 5 does not arrive as twenty
+ * 1.02 unders.
+ */
+function pickForTarget(candidates, target, {
+  minPrice = BUILD_MIN_LEG_PRICE,
+  maxPrice = BUILD_MAX_LEG_PRICE,
+  maxLegs = MAX_BUILD_LEGS,
+} = {}) {
+  const usable = candidates
+    .filter((row) => Number.isFinite(row.price) && row.price >= minPrice && row.price <= maxPrice)
+    .sort((a, b) => b.fair - a.fair);
+  const picked = [];
+  const usedEvents = new Set();
+  const usedFamilies = new Set();
+  let combined = 1;
+  const remaining = usable.slice();
+  while (remaining.length && picked.length < maxLegs && combined < target) {
+    let bestIndex = -1;
+    let bestScore = -Infinity;
+    for (let index = 0; index < remaining.length; index += 1) {
+      const row = remaining[index];
+      // One leg per fixture; and a slip of four identical market types is one
+      // bet wearing four hats, so a fresh market family scores better.
+      if (row.eventId && usedEvents.has(row.eventId)) continue;
+      const family = row.marketFamily || 'other';
+      const score = row.fair
+        + (row.marketRole === 'core' ? 1 : 0)
+        + (usedFamilies.has(family) ? 0 : 10);
+      if (score > bestScore) {
+        bestScore = score;
+        bestIndex = index;
+      }
+    }
+    if (bestIndex < 0) break;
+    const [row] = remaining.splice(bestIndex, 1);
+    picked.push(row);
+    combined *= row.price;
+    if (row.eventId) usedEvents.add(row.eventId);
+    usedFamilies.add(row.marketFamily || 'other');
+  }
+  return { picked, combined };
+}
+
+function buildMarketKind(market) {
+  const label = outcomeKey(market.desc);
+  // Period markets need half-time probabilities, which the feed does not carry.
+  // Pricing a 1st-half market from full-match numbers would fake confidence.
+  if (/\b(1st|first|2nd|second)\s*half\b|\bhalf time\b|\bht\b/.test(label)) return null;
+  if (/draw no bet|\bdnb\b/.test(label)) return 'draw-no-bet';
+  if (/(any team|team).*score.*(3|three).*?(in a row|consecutively|consecutive)/.test(label)
+    || /(3|three) goals in a row/.test(label)) return 'three-in-a-row';
+  if (/(team total|team goals|total goals.*(home|away)|(home|away).*total goals)/.test(label)) return 'team-goals';
+  if (BUILD_MARKET_IDS.has(market.id)) return 'standard';
+  return null;
+}
+
+function drawNoBetProbability(outcome, resultMarket, event) {
+  const probabilities = marketFair(resultMarket);
+  if (!probabilities) return null;
+  const sides = {};
+  resultMarket.outcomes.forEach((row, index) => {
+    const key = outcomeKey(row.desc).replace(/[^a-z0-9]/g, '');
+    if (key === 'home' || key === outcomeKey(event.home.name).replace(/[^a-z0-9]/g, '')) sides.home = probabilities[index];
+    if (key === 'draw' || key === 'x') sides.draw = probabilities[index];
+    if (key === 'away' || key === outcomeKey(event.away.name).replace(/[^a-z0-9]/g, '')) sides.away = probabilities[index];
+  });
+  const label = outcomeKey(outcome.desc).replace(/[^a-z0-9]/g, '');
+  const side = label === 'home' || label === outcomeKey(event.home.name).replace(/[^a-z0-9]/g, '')
+    ? 'home'
+    : label === 'away' || label === outcomeKey(event.away.name).replace(/[^a-z0-9]/g, '')
+      ? 'away'
+      : null;
+  return side && Number.isFinite(sides[side]) && Number.isFinite(sides.draw)
+    ? sides[side] + sides.draw
+    : null;
+}
+
+// Double-chance outcomes overlap, so derive their probability from the disjoint 1X2 outcomes.
+function doubleChanceProbability(outcome, resultMarket) {
+  const resultFair = marketFair(resultMarket);
+  if (!resultFair) return null;
+
+  const result = {};
+  resultMarket.outcomes.forEach((row, index) => {
+    const key = outcomeKey(row.desc).replace(/[^a-z0-9]/g, '');
+    if (key === 'home' || key === '1') result.home = resultFair[index];
+    if (key === 'draw' || key === 'x') result.draw = resultFair[index];
+    if (key === 'away' || key === '2') result.away = resultFair[index];
+  });
+
+  const key = outcomeKey(outcome.desc).replace(/[^a-z0-9]/g, '');
+  const covered = {
+    homedraw: ['home', 'draw'],
+    homeordraw: ['home', 'draw'],
+    '1x': ['home', 'draw'],
+    drawaway: ['draw', 'away'],
+    draworaway: ['draw', 'away'],
+    x2: ['draw', 'away'],
+    homeaway: ['home', 'away'],
+    homeoraway: ['home', 'away'],
+    '12': ['home', 'away'],
+  }[key];
+  if (!covered || covered.some((side) => !Number.isFinite(result[side]))) return null;
+  return covered.reduce((sum, side) => sum + result[side], 0);
+}
+
+function buildMarketOptions(event, tree, preference = 'any') {
+  const resultMarket = tree.find((market) => market.id === '1');
+  const choices = [];
+  for (const market of tree) {
+    const kind = buildMarketKind(market);
+    if (!kind) continue;
+    if (preference === 'draw-no-bet' && kind !== 'draw-no-bet') continue;
+    if (preference === 'team-to-score' && kind !== 'team-goals') continue;
+    if (preference === 'three-in-a-row-no' && kind !== 'three-in-a-row') continue;
+    if (kind === 'three-in-a-row' && preference !== 'three-in-a-row-no') continue;
+    // Totals only on usable half-step lines. A 5.5 line is a near-certainty
+    // that pads a slip without adding any risk the punter meant to take.
+    if (['18', '20'].includes(market.id) && Number.isFinite(market.total)) {
+      if (Number.isInteger(market.total)) continue;
+      if (market.total < 0.5 || market.total > 3.5) continue;
+    }
+    if (market.id === '16'
+      && (!Number.isFinite(market.hcp) || Math.abs(Math.abs(market.hcp) % 1 - 0.5) > 1e-9)) continue;
+    if (kind === 'team-goals' && (!Number.isFinite(market.total) || market.total !== 0.5)) continue;
+
+    const probabilities = market.id === '10' ? null : marketFair(market);
+    for (const [index, outcome] of market.outcomes.entries()) {
+      if (preference === 'team-to-score' && !/^over\b/i.test(outcome.desc)) continue;
+      if (preference === 'three-in-a-row-no' && outcomeKey(outcome.desc) !== 'no') continue;
+      const fair = kind === 'draw-no-bet'
+        ? resultMarket && drawNoBetProbability(outcome, resultMarket, event)
+        : market.id === '10'
+          ? resultMarket && doubleChanceProbability(outcome, resultMarket)
+          : probabilities?.[index];
+      if (!Number.isFinite(fair) || fair < 0.4) continue;
+      // Near-certainties are not legs. This only applies when the builder is
+      // choosing freely; an explicit market request is the user's call.
+      if (preference === 'any') {
+        if (!Number.isFinite(outcome.odds)) continue;
+        if (outcome.odds < BUILD_MIN_LEG_PRICE || outcome.odds > BUILD_MAX_LEG_PRICE) continue;
+        if (fair > BUILD_MAX_FAIR) continue;
+      }
+
+      choices.push({
+        event: event.name,
+        eventId: event.id,
+        league: event.leagueLabel,
+        kickoff: event.start,
+        market: market.desc || `Market ${market.id}`,
+        pick: outcome.desc,
+        price: outcome.odds,
+        fair: Number((fair * 100).toFixed(1)),
+        probabilityType: kind === 'draw-no-bet' ? 'chance of avoiding a loss, including a draw refund' : 'de-vigged probability',
+        marketRole: classifyMarket(market)?.role || 'core',
+        marketFamily: classifyMarket(market)?.key || 'other',
+        marketNote: classifyMarket(market)?.when || null,
+        source: event.source,
+        sportySelection: {
+          eventId: event.id.slice('sporty:'.length),
+          marketId: market.id,
+          specifier: market.specifier,
+          outcomeId: outcome.id,
+        },
+      });
+    }
+  }
+  // Core markets win close calls; situational ones are only used when they
+  // genuinely price better on that fixture.
+  const scored = (choice) => choice.fair + (choice.marketRole === 'core' ? 1 : 0);
+  const perMarket = new Map();
+  for (const choice of choices) {
+    const key = String(choice.sportySelection?.marketId || choice.market);
+    const current = perMarket.get(key);
+    if (!current || scored(choice) > scored(current)) perMarket.set(key, choice);
+  }
+  const ranked = [...perMarket.values()].sort((a, b) => scored(b) - scored(a));
+
+  // Offer the fixture at more than one price level so a target can be met with
+  // a few real legs instead of one cheap pick per game. The strongest option
+  // always leads; the rest cover the price bands the slip may need.
+  const options = [];
+  if (ranked[0]) options.push(ranked[0]);
+  for (const [low, high] of [[BUILD_MIN_LEG_PRICE, 1.5], [1.5, 2.0], [2.0, BUILD_MAX_LEG_PRICE]]) {
+    const row = ranked.find((choice) => choice.price >= low && choice.price < high && !options.includes(choice));
+    if (row) options.push(row);
+  }
+  return options.slice(0, 4);
 }
 
 async function handleBuild(request, env) {
@@ -1626,8 +2952,12 @@ async function handleBuild(request, env) {
 
   const target = Number(body.target);
   const day = String(body.day || '').slice(0, 10);
+  const marketPreference = String(body.marketPreference || 'any');
   if (!(target >= 1.2 && target <= 5000)) {
     return json({ error: 'Give a target price between 1.20 and 5,000' }, 400);
+  }
+  if (!BUILD_MARKET_PREFERENCES.has(marketPreference)) {
+    return json({ error: 'Choose a supported market preference' }, 400);
   }
 
   const packs = await Promise.all(FOOTBALL_LEAGUES.map(async (key) => {
@@ -1647,53 +2977,550 @@ async function handleBuild(request, env) {
   });
   if (!pool.length) return json({ error: 'No priced fixtures on that day across the tracked leagues' }, 404);
 
-  const candidates = [];
-  for (const event of pool) {
-    const sides = event.hasDraw ? ['home', 'draw', 'away'] : ['home', 'away'];
-    let bestSide = null;
-    for (const side of sides) {
-      const fair = event.market.consensus[side];
-      if (!Number.isFinite(fair)) continue;
-      if (!bestSide || fair > bestSide.fair) {
-        bestSide = {
-          side,
-          fair,
-          name: side === 'home' ? event.home.name : side === 'draw' ? 'Draw' : event.away.name,
-          price: event.market.best[side]?.price ?? null,
-        };
+  let marketTreeFailures = 0;
+  const eventChoices = await mapLimit(
+    pool.slice().sort((a, b) => new Date(a.start) - new Date(b.start)).slice(0, 24),
+    6,
+    async (event) => {
+      const nativeEventId = event.source === 'sportybet' && /^sporty:sr:match:\d+$/.test(event.id)
+        ? event.id.slice('sporty:'.length)
+        : null;
+      if (nativeEventId) {
+        try {
+          const tree = await sportyEventTree(nativeEventId);
+          const options = buildMarketOptions(event, tree, marketPreference);
+          if (options.length) return options;
+        } catch (error) {
+          marketTreeFailures += 1;
+          console.error('SportyBet build market lookup failed:', error);
+        }
       }
-    }
-    if (!bestSide || !bestSide.price || bestSide.fair < 0.4) continue;
-    candidates.push({
-      event: event.name,
-      eventId: event.id,
-      league: event.leagueLabel,
-      kickoff: event.start,
-      pick: bestSide.name,
-      side: bestSide.side,
-      price: bestSide.price,
-      fair: Number((bestSide.fair * 100).toFixed(1)),
-      lineShop: event.market.lineShop,
+      if (marketPreference !== 'any') return [];
+
+      const sides = event.hasDraw ? ['home', 'draw', 'away'] : ['home', 'away'];
+      let bestSide = null;
+      for (const side of sides) {
+        const fair = event.market.consensus[side];
+        if (!Number.isFinite(fair)) continue;
+        if (!bestSide || fair > bestSide.fair) {
+          bestSide = {
+            side,
+            fair,
+            name: side === 'home' ? event.home.name : side === 'draw' ? 'Draw' : event.away.name,
+            price: event.market.best[side]?.price ?? null,
+          };
+        }
+      }
+      if (!bestSide || !bestSide.price || bestSide.fair < 0.4) return [];
+      return [{
+        event: event.name,
+        eventId: event.id,
+        league: event.leagueLabel,
+        kickoff: event.start,
+        market: 'Match result',
+        pick: bestSide.name,
+        side: bestSide.side,
+        price: bestSide.price,
+        fair: Number((bestSide.fair * 100).toFixed(1)),
+        lineShop: event.market.lineShop,
+        source: event.source,
+        sportySelection: event.source === 'sportybet'
+          && /^sporty:sr:match:\d+$/.test(event.id)
+          ? {
+            eventId: event.id.slice('sporty:'.length),
+            marketId: '1',
+            specifier: null,
+            outcomeId: { home: '1', draw: '2', away: '3' }[bestSide.side],
+          }
+          : null,
+      }];
+    },
+  );
+  // Several priced options per fixture; the picker still allows only one leg
+  // per game so the slip is not correlated with itself.
+  const candidates = eventChoices.flat();
+
+  // A market the punter asked for by name is their call, so the anti-junk
+  // floor only applies when the builder is choosing freely.
+  const freeChoice = marketPreference === 'any';
+  // Walk the plausible leg counts and take the fewest that reach the target
+  // while every leg still clears the quality floor, so a 5-odds ask is a short
+  // slip rather than eight 1.20s. If no count clears the floor, fall back to
+  // the one that lands closest to the target.
+  const MIN_AVERAGE_FAIR = 55;
+  let best = null;
+  let closest = null;
+  for (let legs = 2; legs <= MAX_BUILD_LEGS; legs += 1) {
+    const floor = freeChoice
+      ? Math.min(Math.max(target ** (1 / legs), BUILD_MIN_LEG_PRICE), 2.5)
+      : 0;
+    const attempt = pickForTarget(candidates, target, {
+      minPrice: floor,
+      maxPrice: freeChoice ? BUILD_MAX_LEG_PRICE : Infinity,
+      maxLegs: legs,
+    });
+    if (attempt.combined < target) continue;
+    const excess = attempt.combined / target;
+    if (!closest || excess < closest.excess - 1e-9) closest = { ...attempt, excess };
+    if (best) continue;
+    const averageFair = attempt.picked.reduce((sum, row) => sum + row.fair, 0) / attempt.picked.length;
+    if (averageFair >= MIN_AVERAGE_FAIR) best = attempt;
+  }
+  best = best || closest;
+  if (!best) {
+    best = pickForTarget(candidates, target, {
+      minPrice: freeChoice ? BUILD_MIN_LEG_PRICE : 0,
+      maxPrice: freeChoice ? BUILD_MAX_LEG_PRICE : Infinity,
+      maxLegs: MAX_BUILD_LEGS,
     });
   }
+  const picked = best.picked;
+  let combined = best.combined;
 
-  candidates.sort((a, b) => b.fair - a.fair);
-  const picked = [];
-  let combined = 1;
-  for (const row of candidates) {
-    if (combined >= target) break;
-    picked.push(row);
-    combined *= row.price;
+  // The last leg is what jumps a slip past its target. Swap it for the smallest
+  // unused leg that still clears the target, so 20 odds does not arrive as 29.
+  if (combined > target * 1.10 && picked.length > 1) {
+    const last = picked[picked.length - 1];
+    const base = combined / last.price;
+    const usedEventIds = new Set(picked.slice(0, -1).map((row) => row.eventId).filter(Boolean));
+    let replacement = null;
+    for (const row of candidates) {
+      if (!row.eventId || usedEventIds.has(row.eventId)) continue;
+      if (row.price < BUILD_MIN_LEG_PRICE) continue;
+      const candidate = base * row.price;
+      if (candidate < target || candidate >= combined) continue;
+      if (!replacement || candidate < base * replacement.price) replacement = row;
+    }
+    if (replacement) {
+      picked[picked.length - 1] = replacement;
+      combined = base * replacement.price;
+    }
+  }
+  const reachedTarget = combined >= target;
+
+  let bookingCode = null;
+  let bookingCodeMessage = 'A SportyBet code was not created.';
+  const unsupportedBooks = ['Bet9ja', 'BetKing', 'GokaBet', '1xBet'];
+  const nativeEligible = picked.length > 0 && picked.every((row) => row.sportySelection);
+  if (!nativeEligible) {
+    const unsupported = picked.filter((row) => !row.sportySelection).length;
+    bookingCodeMessage = `SportyBet code not created: ${unsupported} selected leg(s) do not have a verified SportyBet event and outcome mapping. ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
+  } else {
+    try {
+      bookingCode = await createSportyBetBookingCode(picked.map((row) => row.sportySelection));
+      bookingCodeMessage = `Native SportyBet booking code created. ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
+    } catch (error) {
+      console.error('SportyBet booking code creation failed:', error);
+      bookingCodeMessage = `${String(error?.message || 'SportyBet could not create the booking code.')} ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
+    }
   }
 
   return json({
     target,
+    marketPreference,
+    reachedTarget,
     day: day || new Date().toISOString().slice(0, 10),
     combined: Number(combined.toFixed(2)),
     picks: picked,
     considered: candidates.length,
-    note: 'Picks are the highest de-vigged probability outcome per fixture, taken safest-first until the target price is met. Single-book prices mean no positive edge; this is a research shortlist, not a guarantee.',
+    bookingCode,
+    bookingCodeMessage,
+    note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested. Probabilities are bookmaker-derived and are not guarantees.${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}`,
   });
+}
+
+// Slip links are ours to own: the client gets a same-origin path, and this
+// worker decides where a code actually goes. That keeps the bookie URL out of
+// the browser and lets the hand-off change without a front-end release.
+function sportyBetSlipPath(code) {
+  return `/go/sportybet/${encodeURIComponent(String(code).toUpperCase())}`;
+}
+
+function sportyBetSlipTarget(code) {
+  return `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(String(code).toUpperCase())}`;
+}
+
+async function createSportyBetBookingCode(selections) {
+  const res = await fetchWithTimeout(
+    'https://www.sportybet.com/api/ng/orders/share?throwInvalidEvent=true',
+    {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json;charset=UTF-8',
+        origin: 'https://www.sportybet.com',
+        referer: 'https://www.sportybet.com/ng/',
+        clientid: 'web',
+        'user-agent': SPORTYBET_HEADERS['user-agent'],
+      },
+      body: JSON.stringify({ selections, shareType: 1 }),
+      signal: AbortSignal.timeout(15_000),
+    },
+  );
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(`SportyBet rejected the slip (HTTP ${res.status}).`);
+
+  const data = payload?.data || {};
+  const unavailable = Array.isArray(data.unavailableOutcomes) ? data.unavailableOutcomes : [];
+  const canonicalSelections = data.ticket?.selections;
+  const selectionSignature = (row) => [
+    row.eventId,
+    row.marketId,
+    row.outcomeId,
+    row.specifier ?? '',
+  ].map(String).join('|');
+  const requestedSignatures = selections.map(selectionSignature).sort();
+  const canonicalSignatures = Array.isArray(canonicalSelections)
+    ? canonicalSelections.map(selectionSignature).sort()
+    : [];
+  const completeTicket = Array.isArray(canonicalSelections)
+    && canonicalSelections.length === selections.length
+    && requestedSignatures.every((signature, index) => signature === canonicalSignatures[index]);
+  const outcomeUnavailable = Array.isArray(data.outcomes)
+    && data.outcomes.some((outcome) => String(outcome.bookingStatus || '').toLowerCase() === 'unavailable');
+  const shareCode = String(data.shareCode || '').trim();
+  const unavailableAtResponse = Array.isArray(payload?.unavailableOutcomes) ? payload.unavailableOutcomes : [];
+  if (payload?.bizCode !== 10000 || !shareCode || !completeTicket || payload?.isAvailable === false || data.isAvailable === false
+    || unavailable.length || unavailableAtResponse.length || outcomeUnavailable) {
+    throw new Error('SportyBet could not make every selected outcome available. Refresh the prices and try again.');
+  }
+
+  return {
+    code: shareCode,
+    url: sportyBetSlipPath(shareCode),
+  };
+}
+
+/* ------------------------------------------------------- trim: option swaps */
+
+/**
+ * A booking code only returns the market that sat on the ticket, so a safer
+ * side has to be priced from the fixture's own market tree. Cached for a
+ * minute: prices move, but not inside one trim.
+ */
+async function sportyEventTree(eventId) {
+  const key = `sportytree:${eventId}`;
+  const cached = memoGet(key);
+  if (cached) return cached;
+
+  const res = await fetchWithTimeout(
+    `${SPORTYBET_BASE}/event?productId=3&eventId=${encodeURIComponent(eventId)}`,
+    { headers: SPORTYBET_HEADERS, signal: AbortSignal.timeout(12_000) },
+  );
+  if (!res.ok) throw new Error(`SportyBet markets ${res.status}`);
+  const payload = await res.json().catch(() => null);
+  const raw = payload?.data?.markets;
+  if (!Array.isArray(raw) || !raw.length) throw new Error('no market tree returned');
+
+  const markets = raw.map((market) => {
+    const spec = String(market.specifier || '');
+    const total = (spec.match(/total=([0-9.]+)/) || [])[1];
+    const hcp = (spec.match(/hcp=(-?[0-9.]+)/) || [])[1];
+    const rawOutcomes = Array.isArray(market.outcomes) ? market.outcomes : [];
+    const outcomes = rawOutcomes
+      .map((row) => ({ id: String(row.id || ''), desc: String(row.desc || ''), odds: toDecimal(row.odds) }))
+      .filter((row) => row.id && row.desc && row.odds && row.odds > 1);
+    return {
+      id: String(market.id),
+      specifier: market.specifier ?? null,
+      desc: String(market.desc || ''),
+      total: total === undefined ? null : Number(total),
+      hcp: hcp === undefined ? null : Number(hcp),
+      outcomes,
+      complete: outcomes.length === rawOutcomes.length,
+    };
+  }).filter((market) => market.complete && market.outcomes.length >= 2);
+
+  memoSet(key, markets, 60_000);
+  return markets;
+}
+
+function outcomeKey(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function matchingOutcome(market, selection) {
+  const wanted = outcomeKey(selection);
+  if (!wanted) return null;
+  return market.outcomes.find((row) => outcomeKey(row.desc) === wanted)
+    || market.outcomes.find((row) => {
+      const key = outcomeKey(row.desc);
+      return key && (key.startsWith(wanted) || wanted.startsWith(key));
+    })
+    || null;
+}
+
+function ticketMarket(tree, leg) {
+  const id = leg.marketId ? String(leg.marketId) : null;
+  const pool = id
+    ? tree.filter((market) => market.id === id)
+    : tree.filter((market) => outcomeKey(market.desc) === outcomeKey(leg.market));
+  for (const market of pool) {
+    const outcome = matchingOutcome(market, leg.selection);
+    if (outcome) return { market, outcome };
+  }
+  return null;
+}
+
+/* ------------------------------------------------- closest market swaps */
+
+/**
+ * Groups a market description into a family so an unavailable pick can be
+ * compared with markets that mean something similar. Anything unrecognised
+ * stays out: a wrongly named substitute is worse than no suggestion.
+ */
+function marketFamily(desc) {
+  const text = String(desc || '').toLowerCase();
+  if (/multigoal|multi goal/.test(text)) return 'multigoal';
+  if (/both teams to score|btts/.test(text)) return 'btts';
+  if (/corner/.test(text)) return 'corners';
+  if (/card|booking/.test(text)) return 'cards';
+  if (/double chance/.test(text)) return 'doubleChance';
+  if (/handicap/.test(text)) return 'handicap';
+  if (/team total|team goals/.test(text)) return 'teamTotal';
+  if (/total|over\/under|goals/.test(text)) return 'total';
+  if (/1x2|match result|winner|to win|moneyline/.test(text)) return 'result';
+  return 'other';
+}
+
+/** Families that answer a sufficiently similar question to swap between. */
+const MARKET_GROUPS = {
+  total: 'goals',
+  teamTotal: 'goals',
+  multigoal: 'goals',
+  result: 'result',
+  doubleChance: 'result',
+  handicap: 'result',
+  btts: 'btts',
+  corners: 'corners',
+  cards: 'cards',
+};
+
+function selectionDirection(text) {
+  const value = String(text || '').toLowerCase();
+  if (/\bover\b/.test(value)) return 'over';
+  if (/\bunder\b/.test(value)) return 'under';
+  if (/\byes\b/.test(value)) return 'yes';
+  if (/\bno\b/.test(value)) return 'no';
+  if (/\bdraw\b|^x$/.test(value)) return 'draw';
+  if (/\bhome\b|^1$/.test(value)) return 'home';
+  if (/\baway\b|^2$/.test(value)) return 'away';
+  if (/\d+\s*-\s*\d+/.test(value)) return 'range';
+  return null;
+}
+
+/** The goal line a pick sits on, when it names one. */
+function goalsLine(text) {
+  const value = String(text || '');
+  const line = value.match(/(?:over|under)\s*(\d+(?:\.\d+)?)/i);
+  if (line) return Number(line[1]);
+  const range = value.match(/(\d+)\s*-\s*(\d+)/);
+  if (range) return (Number(range[1]) + Number(range[2])) / 2;
+  return null;
+}
+
+/**
+ * Closest real replacements for a leg the destination will not carry. Prices
+ * come from the fixture's own market tree, so nothing here is invented: when
+ * the tree holds no comparable market the leg simply has no alternatives.
+ */
+function closestSelections(leg, tree, limit = 4) {
+  if (!Array.isArray(tree) || !tree.length) return [];
+  const marketText = String(leg.market || '');
+  const selectionText = String(leg.selection || '');
+  const family = marketFamily(marketText) === 'other'
+    ? marketFamily(selectionText)
+    : marketFamily(marketText);
+  const group = MARKET_GROUPS[family] || family;
+  const direction = selectionDirection(selectionText) || selectionDirection(marketText);
+  const line = goalsLine(`${selectionText} ${marketText}`);
+  const candidates = [];
+
+  for (const market of tree) {
+    const candidateFamily = marketFamily(market.desc);
+    const candidateGroup = MARKET_GROUPS[candidateFamily] || candidateFamily;
+    let base;
+    if (candidateFamily === family) base = 50;
+    else if (candidateGroup === group && group !== 'other') base = 26;
+    else continue;
+    const linePenalty = Number.isFinite(market.total) && line !== null
+      ? Math.min(Math.abs(market.total - line) * 8, 40)
+      : 0;
+    for (const outcome of market.outcomes) {
+      const candidateDirection = selectionDirection(outcome.desc);
+      let score = base - linePenalty;
+      if (direction && candidateDirection === direction) score += 18;
+      else if (direction && candidateDirection) score -= 8;
+      if (score < 30) continue;
+      let reason;
+      if (candidateFamily !== family) reason = 'Related goals market';
+      else if (!direction) reason = 'Same market';
+      else reason = candidateDirection === direction ? 'Same market, same side' : 'Same market, other side';
+      candidates.push({
+        market: market.desc || marketText || 'Market',
+        selection: outcome.desc,
+        odds: outcome.odds,
+        marketId: market.id,
+        outcomeId: outcome.id,
+        specifier: market.specifier ?? null,
+        reason,
+        score,
+      });
+    }
+  }
+
+  const seen = new Set();
+  return candidates
+    .sort((a, b) => b.score - a.score || a.odds - b.odds)
+    .filter((row) => {
+      const key = `${row.marketId}:${row.outcomeId}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, limit)
+    .map(({ score, ...row }) => row);
+}
+
+/** De-vigged probabilities for every outcome in one market tree node. */
+function marketFair(market) {
+  const total = market.outcomes.reduce((sum, row) => sum + 1 / row.odds, 0);
+  if (!(total > 0)) return null;
+  return market.outcomes.map((row) => (1 / row.odds) / total);
+}
+
+/**
+ * The safer version of a pick the book itself leans against. Returns null when
+ * the pick is already the favoured side or no strictly safer market is priced.
+ * Only markets whose safer option is a genuine superset are offered.
+ */
+function saferOption(leg, tree) {
+  const found = ticketMarket(tree, leg);
+  if (!found) return null;
+  const { market, outcome } = found;
+  const fair = marketFair(market);
+  if (!fair) return null;
+
+  const pickIndex = market.outcomes.indexOf(outcome);
+  const pickFair = fair[pickIndex];
+  const others = fair.filter((_, index) => index !== pickIndex);
+  const best = others.length ? Math.max(...others) : 0;
+  const leanedAgainst = market.id === '1' ? pickFair < best : pickFair < 0.5;
+  if (!leanedAgainst) return null;
+
+  const pick = String(outcome.desc || '');
+  const lower = pick.toLowerCase();
+
+  const offer = (targetMarket, targetOutcome, note) => {
+    if (!targetMarket || !targetOutcome) return null;
+    const targetFair = marketFair(targetMarket);
+    const index = targetMarket.outcomes.indexOf(targetOutcome);
+    return {
+      market: targetMarket.desc,
+      selection: targetOutcome.desc,
+      odds: targetOutcome.odds,
+      fair: targetFair ? Number(targetFair[index].toFixed(4)) : null,
+      sourceSelection: {
+        eventId: String(leg.eventId || ''),
+        marketId: String(targetMarket.id),
+        specifier: targetMarket.specifier,
+        outcomeId: String(targetOutcome.id),
+      },
+      reason: `${pick} is ${(pickFair * 100).toFixed(0)}% on the book's own de-vig, so it is the side the price leans against. ${note}`,
+    };
+  };
+
+  if (market.id === '1') {
+    const side = /home/.test(lower) ? 'home' : /away/.test(lower) ? 'away' : /draw/.test(lower) ? 'draw' : null;
+    const dc = tree.find((node) => node.id === '10');
+    if (!dc || !side) return null;
+    if (side === 'draw') {
+      // Only the two lines containing the draw are supersets; "Home or Away" is not.
+      const target = dc.outcomes
+        .filter((row) => outcomeKey(row.desc).includes('draw'))
+        .sort((a, b) => a.odds - b.odds)[0];
+      return target ? offer(dc, target, 'Double chance still covers the draw, with one team added.') : null;
+    }
+    const wanted = side === 'home' ? 'home or draw' : 'draw or away';
+    const target = dc.outcomes.find((row) => outcomeKey(row.desc) === wanted) || null;
+    return target ? offer(dc, target, 'Double chance keeps the same result and cannot lose on the draw.') : null;
+  }
+
+  if (market.id === '18' || market.id === '19' || market.id === '20') {
+    const line = lineNumber(pick);
+    if (line === null) return null;
+    const over = /^over/.test(lower);
+    const family = tree.filter((node) => node.id === market.id && Number.isFinite(node.total)
+      && (market.id === '18' || outcomeKey(node.desc) === outcomeKey(market.desc)));
+    const candidate = (node) => {
+      const row = node.outcomes.find((out) => (over ? /^over/.test(outcomeKey(out.desc)) : /^under/.test(outcomeKey(out.desc))));
+      if (!row) return null;
+      const nodeFair = marketFair(node);
+      const rowFair = nodeFair ? nodeFair[node.outcomes.indexOf(row)] : 0;
+      return { node, row, rowFair };
+    };
+    const options = family
+      .filter((node) => (over ? node.total < line : node.total > line))
+      .sort((a, b) => (over ? b.total - a.total : a.total - b.total))
+      .map(candidate)
+      .filter(Boolean);
+    if (!options.length) return null;
+    // Move just far enough to become the favoured side of that line.
+    const target = options.find((row) => row.rowFair >= 0.5) || options[options.length - 1];
+    return offer(target.node, target.row, `Same side on the ${over ? 'lower' : 'higher'} line (${target.node.total}) where it is the favoured side.`);
+  }
+
+  if (market.id === '16') {
+    const side = /home/.test(lower) ? 'home' : /away/.test(lower) ? 'away' : null;
+    if (!side) return null;
+    const line = Math.abs(Number.isFinite(market.hcp) ? market.hcp : lineNumber(pick));
+    if (!line) return null;
+    const options = tree
+      .filter((node) => node.id === '16' && Number.isFinite(node.hcp) && Math.abs(node.hcp) < line)
+      .sort((a, b) => Math.abs(b.hcp) - Math.abs(a.hcp))
+      .map((node) => {
+        const row = node.outcomes.find((out) => outcomeKey(out.desc) === side);
+        if (!row) return null;
+        const nodeFair = marketFair(node);
+        return { node, row, rowFair: nodeFair ? nodeFair[node.outcomes.indexOf(row)] : 0 };
+      })
+      .filter(Boolean);
+    if (!options.length) return null;
+    const target = options.find((row) => row.rowFair >= 0.5) || options[options.length - 1];
+    return offer(target.node, target.row, 'The handicap has been moved towards level ball.');
+  }
+
+  if (market.id === '60020' || market.id === '60021' || market.id === '60022') {
+    if (!/^yes/.test(lower)) return null;
+    const oneGoalShorter = { 60020: '60010', 60021: '60011', 60022: '60012' }[market.id];
+    const target = tree.find((node) => node.id === oneGoalShorter);
+    const row = target ? target.outcomes.find((out) => /^yes/.test(outcomeKey(out.desc))) : null;
+    return row ? offer(target, row, 'The same streak one goal shorter is the safer version.') : null;
+  }
+
+  if (market.id === '29') {
+    if (!/^yes/.test(lower)) return null;
+    const target = tree
+      .filter((node) => node.id === '18' && Number.isFinite(node.total) && node.total >= 1.5)
+      .sort((a, b) => a.total - b.total)[0];
+    if (!target) return null;
+    const row = target.outcomes.find((node) => /^over/.test(outcomeKey(node.desc)));
+    return row ? offer(target, row, 'Both teams scoring already forces two goals, so the goals line is the safer version.') : null;
+  }
+
+  if (market.id === '33' || market.id === '34') {
+    if (!/^yes/.test(lower)) return null;
+    const one = tree.find((node) => node.id === '1');
+    const side = market.id === '33' ? 'home' : 'away';
+    const row = one ? one.outcomes.find((node) => outcomeKey(node.desc) === side) : null;
+    return row ? offer(one, row, 'A win to nil already contains the plain win.') : null;
+  }
+
+  return null;
 }
 
 async function handleTrim(request, env) {
@@ -1705,7 +3532,7 @@ async function handleTrim(request, env) {
     return json({ error: String(error.message || 'Invalid body') }, 400);
   }
 
-  const code = String(body.code || '').replace(/\s+/g, '').toUpperCase().slice(0, 24);
+  const code = extractBookingCode(body.code).slice(0, 24);
   const target = Number(body.target);
   if (!code) return json({ error: 'Paste the code first' }, 400);
   if (!(target >= 1.2 && target <= 100000)) return json({ error: 'Give a target combined price between 1.20 and 100,000' }, 400);
@@ -1714,10 +3541,11 @@ async function handleTrim(request, env) {
   try {
     resolved = await resolveSportyCode(code);
   } catch (error) {
-    return json({ error: String(error.message || 'Code lookup failed').slice(0, 160) }, 502);
+    console.error('Slip trim lookup failed:', error);
+    return json({ error: 'The bookmaker slip reader is unavailable right now. Verify the code or paste the selections into the audit.' }, 502);
   }
   if (!resolved.ok) {
-    return json({ error: `SportyBet could not open ${code}: ${String(resolved.message || 'no selections').replace(/\.$/, '')}` }, 400);
+    return json({ error: 'The SportyBet reader could not resolve this code. Verify it or paste the selections into the slip audit.' }, 400);
   }
 
   const legs = resolved.legs
@@ -1725,37 +3553,127 @@ async function handleTrim(request, env) {
     .map((leg) => ({ ...leg, implied: 1 / leg.odds }))
     .sort((a, b) => b.implied - a.implied);
 
+  // Re-price a safer option for every fixture whose pick the book leans against.
+  // The riskiest fixtures are checked first, one market tree each, capped, so a
+  // 40-leg slip does not fan out into forty fetches.
+  const swapStartedAt = Date.now();
+  const riskiest = new Map();
+  for (const leg of legs) {
+    if (!leg.eventId) continue;
+    const current = riskiest.get(leg.eventId);
+    if (current === undefined || leg.implied < current) riskiest.set(leg.eventId, leg.implied);
+  }
+  const eventIds = [...riskiest.entries()]
+    .sort((a, b) => a[1] - b[1])
+    .slice(0, 12)
+    .map(([eventId]) => eventId);
+  const trees = new Map();
+  await mapLimit(eventIds, 4, async (eventId) => {
+    try {
+      trees.set(eventId, await sportyEventTree(eventId));
+    } catch {
+      trees.set(eventId, null);
+    }
+  });
+  const pricedFixtures = [...trees.values()].filter(Boolean).length;
+
+  const effective = legs.map((leg) => {
+    const tree = leg.eventId ? trees.get(leg.eventId) : null;
+    if (!tree) return leg;
+    let option = null;
+    try {
+      option = saferOption(leg, tree);
+    } catch {
+      option = null;
+    }
+    if (!option || !option.odds || option.odds <= 1 || option.odds === leg.odds) return leg;
+    return {
+      ...leg,
+      market: option.market,
+      selection: option.selection,
+      odds: option.odds,
+      implied: 1 / option.odds,
+      sourceSelection: option.sourceSelection,
+      from: {
+        market: leg.market,
+        selection: leg.selection,
+        odds: leg.odds,
+        implied: Number((leg.implied * 100).toFixed(0)),
+      },
+      swapFair: option.fair,
+      swapReason: option.reason,
+    };
+  }).sort((a, b) => b.implied - a.implied);
+
   const kept = [];
   let combined = 1;
-  for (const leg of legs) {
+  for (const leg of effective) {
     if (combined >= target) break;
     kept.push(leg);
     combined *= leg.odds;
   }
 
-  const keptIds = new Set(kept.map((leg) => `${leg.eventId}|${leg.market}|${leg.selection}`));
-  const dropped = legs.filter((leg) => !keptIds.has(`${leg.eventId}|${leg.market}|${leg.selection}`));
+  const keptLegs = new Set(kept);
+  const dropped = effective.filter((leg) => !keptLegs.has(leg));
+  const swaps = kept.filter((leg) => leg.from);
   const weakest = dropped.slice(0, 12).map((leg) => ({
     event: leg.event,
-    selection: leg.selection,
-    odds: leg.odds,
-    implied: Number((leg.implied * 100).toFixed(0)),
+    market: leg.from ? leg.from.market : leg.market,
+    selection: leg.from ? leg.from.selection : leg.selection,
+    odds: leg.from ? leg.from.odds : leg.odds,
+    implied: leg.from ? leg.from.implied : Number((leg.implied * 100).toFixed(0)),
   }));
 
+  let bookingCode = null;
+  let bookingCodeMessage = 'No native code was created because the kept selections could not be verified.';
+  const selections = kept.map((leg) => leg.sourceSelection);
+  if (selections.length > 20) {
+    bookingCodeMessage = 'No native code was created because the kept slip exceeds the 20-selection share limit.';
+  } else if (selections.length && selections.every((selection) => (
+    selection?.eventId && selection?.marketId && selection?.outcomeId
+  ))) {
+    try {
+      bookingCode = await createSportyBetBookingCode(selections);
+      bookingCodeMessage = 'A new SportyBet code was created from the kept legs. Check the refreshed slip before placing a bet.';
+    } catch (error) {
+      console.error('Trimmed SportyBet code creation failed:', error);
+      bookingCodeMessage = String(error?.message || 'SportyBet could not create the trimmed code.');
+    }
+  }
+
+  const trimmed = Number(combined.toFixed(2));
   return json({
     code,
     target,
-    combined: Number(combined.toFixed(2)),
+    combined: trimmed,
+    reached: combined >= target,
+    bookingCode,
+    bookingCodeMessage,
     kept: kept.map((leg) => ({
       event: leg.event,
       market: leg.market,
       selection: leg.selection,
       odds: leg.odds,
       implied: Number((leg.implied * 100).toFixed(0)),
+      swapped: Boolean(leg.from),
+      from: leg.from || null,
     })),
+    swapped: swaps.map((leg) => ({
+      event: leg.event,
+      from: { market: leg.from.market, selection: leg.from.selection, odds: leg.from.odds },
+      to: {
+        market: leg.market,
+        selection: leg.selection,
+        odds: leg.odds,
+        fair: leg.swapFair,
+      },
+      why: leg.swapReason,
+    })),
+    checked: pricedFixtures,
+    swapMs: Date.now() - swapStartedAt,
     dropped: dropped.length,
     avoid: weakest,
-    note: 'Legs are kept safest-first by implied probability until the target is met. The app cannot mint a new booking code: rebuild these picks in the bookmaker, and check any pick swapped for a safer market yourself.',
+    note: 'Legs are kept safest-first by implied probability until the target is met. Where a pick is the side SportyBet\'s own de-vig leans against, the safer market on the same fixture is substituted from its live market tree — those prices and swaps are listed separately from the legs that were cut.',
   });
 }
 
@@ -1770,25 +3688,42 @@ async function handleResearch(request, env) {
 
   const query = String(body.query || '').slice(0, 120);
   const eventId = body.eventId ? String(body.eventId) : null;
-  let key = body.sport || 'epl';
+  const requested = String(body.sport || 'epl');
+  // "all"/"football" search every football league we price, including the
+  // research-only ones that never appear in the feed chips.
+  const wide = requested === 'all' || requested === 'football';
+  if (!LEAGUES[requested] && !wide) return json({ error: `Unknown sport "${requested}"` }, 400);
 
-  if (!LEAGUES[key]) {
-    if (key !== 'all') return json({ error: `Unknown sport "${key}"` }, 400);
-    const found = eventId ? await leagueForEvent(env, eventId) : null;
-    if (!found) {
-      return json({ error: 'Research needs a league or a fixture from the feed' }, 400);
-    }
-    key = found;
-  }
-
+  const key = wide ? null : requested;
   let events;
   try {
-    ({ events } = await loadEvents(env, key));
+    if (wide) {
+      const packs = await mapLimit(SLIP_RESEARCH_LEAGUES, 8, async (leagueKey) => {
+        try {
+          const pack = await loadEventsCached(env, leagueKey);
+          return (pack.events || []).map((event) => ({
+            ...event,
+            league: leagueKey,
+            leagueLabel: event.leagueLabel || LEAGUES[leagueKey].label,
+          }));
+        } catch {
+          return [];
+        }
+      });
+      events = packs.flat();
+    } else {
+      ({ events } = await loadEvents(env, key));
+    }
   } catch (error) {
-    return json({ error: 'Could not load fixtures', detail: String(error.message || error) }, 502);
+    console.error('Research fixture lookup failed:', error);
+    return json({ error: 'Could not load fixtures right now. Please retry shortly.' }, 502);
   }
 
   const upcoming = events.filter((event) => !event.completed);
+  const scope = wide ? 'football' : LEAGUES[key].label;
+  const candidate = (event) => ({
+    id: event.id, name: event.name, start: event.start, league: event.leagueLabel,
+  });
 
   if (eventId) {
     const chosen = upcoming.find((event) => event.id === eventId);
@@ -1797,11 +3732,7 @@ async function handleResearch(request, env) {
   }
 
   if (!query.trim()) {
-    return json({
-      candidates: upcoming.slice(0, 10).map((event) => ({
-        id: event.id, name: event.name, start: event.start, league: event.leagueLabel,
-      })),
-    });
+    return json({ candidates: upcoming.slice(0, 10).map(candidate) });
   }
 
   const ranked = upcoming
@@ -1811,19 +3742,15 @@ async function handleResearch(request, env) {
   const strong = ranked.filter((row) => row.score >= 0.5);
   if (!strong.length) {
     return json({
-      error: `No upcoming ${LEAGUES[key].label} fixture matched "${query}"`,
-      candidates: upcoming.slice(0, 10).map((event) => ({
-        id: event.id, name: event.name, start: event.start, league: event.leagueLabel,
-      })),
+      error: `No upcoming ${scope} fixture matched "${query}"`,
+      candidates: upcoming.slice(0, 10).map(candidate),
     }, 404);
   }
 
   if (strong.length > 1 && strong[0].score === strong[1].score) {
     return json({
       ambiguous: true,
-      candidates: strong.slice(0, 6).map((row) => ({
-        id: row.event.id, name: row.event.name, start: row.event.start, league: row.event.leagueLabel,
-      })),
+      candidates: strong.slice(0, 6).map((row) => candidate(row.event)),
     });
   }
 
@@ -1923,13 +3850,204 @@ async function handleConvert(request) {
     combinedAmerican: decimalToAmerican(combined),
     impliedProb,
     fairOddsIfEven: Number((1 / impliedProb).toFixed(4)),
-    note: 'Rebuilt from the prices you pasted: the same slip at equivalent decimal odds. Minting a real SportyBet ↔ Bet9ja/BetKing/GokaBet booking code needs that bookmaker partner API; no code is created here.',
+    note: 'Rebuilt from the prices you pasted at equivalent decimal odds. A native SportyBet booking code can be created from a researched build; Bet9ja, BetKing, GokaBet and 1xBet codes cannot be minted here.',
   });
+}
+
+/* -------------------------------------------- public read-only conversion */
+
+// A public GET that mints a code is a real write on the bookmaker's side, so it
+// is capped per client, takes no body and always says what it did.
+const PUBLIC_CONVERT_PER_MINUTE = 20;
+const publicConvertHits = new Map();
+
+function publicBookSlug(value) {
+  const key = String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (key === 'sportybet' || key === 'sportybetng' || key === 'sb') return 'sportybet';
+  if (key === 'bet9ja' || key === 'b9') return 'bet9ja';
+  return null;
+}
+
+function localPublicLimit(key, max = PUBLIC_CONVERT_PER_MINUTE, windowMs = 60_000) {
+  const now = Date.now();
+  const hit = publicConvertHits.get(key);
+  if (!hit || now - hit.start >= windowMs) {
+    // Isolates are recycled, but a bounded map keeps a hot one from growing.
+    if (publicConvertHits.size > 5000) publicConvertHits.clear();
+    publicConvertHits.set(key, { start: now, count: 1 });
+    return true;
+  }
+  hit.count += 1;
+  return hit.count <= max;
+}
+
+async function publicConvertAllowed(env, request) {
+  const client = request.headers.get('cf-connecting-ip')
+    || (request.headers.get('x-forwarded-for') || '').split(',')[0].trim()
+    || 'unknown-client';
+  if (env.PUBLIC_RATE_LIMITER) {
+    try {
+      const { success } = await env.PUBLIC_RATE_LIMITER.limit({ key: `convert:${client}` });
+      if (!success) return false;
+    } catch {
+      // A limiter that cannot answer must not take the route down; the local
+      // counter below still applies.
+    }
+  }
+  return localPublicLimit(`convert:${client}`);
+}
+
+function htmlEscape(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+  ));
+}
+
+function publicJson(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'access-control-allow-origin': '*',
+    },
+  });
+}
+
+function publicConvertPage(result, status = 200) {
+  const ok = Boolean(result.ok);
+  const rows = (result.legs || []).map((leg, index) => `<tr>
+      <td>${index + 1}</td>
+      <td>${htmlEscape(leg.event || '\u2014')}</td>
+      <td>${htmlEscape([leg.market, leg.selection].filter(Boolean).join(' \u00b7 ') || '\u2014')}</td>
+      <td class="n">${leg.odds != null ? htmlEscape(leg.odds) : '\u2014'}</td>
+    </tr>`).join('');
+  const body = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${ok ? htmlEscape(result.converted || result.source) : 'Conversion failed'} \u00b7 Sport Analyst</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;padding:32px 20px;font:15px/1.5 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;background:#0b0f14;color:#e7edf5}
+main{max-width:720px;margin:0 auto}
+h1{font-size:19px;margin:0 0 6px}
+p{margin:8px 0;color:#a9b7c6}
+.tag{display:inline-block;padding:2px 8px;border-radius:999px;background:#182231;color:#9fb3c8;font-size:12px;margin-right:6px}
+.big{font-size:26px;font-weight:700;letter-spacing:.06em;color:#fff;margin:12px 0 4px}
+a.btn{display:inline-block;margin-top:12px;padding:10px 16px;border-radius:8px;background:#e23b3b;color:#fff;text-decoration:none;font-weight:600}
+table{width:100%;border-collapse:collapse;margin-top:18px;font-size:14px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid #1e2a38;vertical-align:top}
+th{color:#7f93a8;font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.warn{color:#f0b429}
+</style></head>
+<body><main>
+  <h1>Sport Analyst \u00b7 read-only conversion</h1>
+  <p><span class="tag">${htmlEscape(result.source || '')}</span>${result.to ? `<span class="tag">\u2192 ${htmlEscape(result.to)}</span>` : ''}${result.partial ? '<span class="tag warn">partial</span>' : ''}</p>
+  ${ok
+    ? `<div class="big">${htmlEscape(result.converted)}</div>
+      <p>${htmlEscape(result.legCount ?? 0)} leg(s) \u00b7 combined ${htmlEscape(result.combined ?? '\u2014')}${(result.skipped || []).length ? ` \u00b7 ${(result.skipped || []).length} left out` : ''}</p>
+      ${result.slipUrl ? `<a class="btn" href="${htmlEscape(result.slipUrl)}" rel="noopener noreferrer">Open on SportyBet \u2197</a>` : ''}`
+    : '<div class="big">No code created</div>'}
+  ${result.message ? `<p>${htmlEscape(result.message)}</p>` : ''}
+  ${rows ? `<table><thead><tr><th>#</th><th>Fixture</th><th>Pick</th><th class="n">Price</th></tr></thead><tbody>${rows}</tbody></table>` : ''}
+  <p style="margin-top:22px;font-size:13px">Read-only: this page builds a fresh SportyBet share code from the source slip and never changes the source. Prices may have moved \u2014 check the destination slip before placing a bet.</p>
+  <p style="font-size:13px">JSON: <a href="${htmlEscape(result.links?.json || '#')}">${htmlEscape(result.links?.json || '')}</a></p>
+</main></body></html>`;
+  return new Response(body, {
+    status,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      'access-control-allow-origin': '*',
+    },
+  });
+}
+
+async function handlePublicConvert(request, fromRaw, toRaw, codeRaw, wantsJson) {
+  const from = publicBookSlug(fromRaw);
+  const to = publicBookSlug(toRaw);
+  const code = String(codeRaw || '').toUpperCase();
+  const origin = new URL(request.url).origin;
+  const path = `/convert/${String(fromRaw).toLowerCase()}-to-${String(toRaw).toLowerCase()}/${code}`;
+  const links = { html: `${origin}${path}`, json: `${origin}${path}.json` };
+  const base = {
+    readOnly: true,
+    from: from || String(fromRaw).toLowerCase(),
+    to: to || String(toRaw).toLowerCase(),
+    source: code,
+    links,
+  };
+  const send = (status, payload) => (wantsJson ? publicJson(payload, status) : publicConvertPage(payload, status));
+
+  if (!from) {
+    return send(501, { ...base, ok: false, message: `${fromRaw} is not a supported source. SportyBet and Bet9ja booking codes can be read here today.` });
+  }
+  if (!to || to !== 'sportybet') {
+    return send(501, {
+      ...base,
+      ok: false,
+      message: `${toRaw} cannot receive a minted code. Conversions into Bet9ja, BetKing, GokaBet and 1xBet are not integrated, so only SportyBet is a supported destination.`,
+    });
+  }
+
+  // The conversion itself stays in one place: the same handler the app uses,
+  // called with our own origin so the same-origin guard passes.
+  let response;
+  try {
+    response = await handleCodeConvert(new Request(`${origin}/api/convert-code`, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ code, target: 'sportybet', from: from || undefined }),
+    }));
+  } catch (error) {
+    console.error('Public conversion failed:', error);
+    return send(502, { ...base, ok: false, message: 'The SportyBet conversion service could not be reached. Try again shortly.' });
+  }
+
+  const data = await response.json().catch(() => ({}));
+  const booking = data.bookingCode || null;
+  const legs = Array.isArray(data.legsList) ? data.legsList : [];
+  const payload = {
+    ...base,
+    ok: Boolean(response.ok && booking),
+    converted: booking ? booking.code : null,
+    slipUrl: booking ? `${origin}${booking.url}` : null,
+    combined: data.combined ?? null,
+    legCount: legs.length,
+    legs,
+    partial: Boolean(data.partial),
+    perLeg: Array.isArray(data.perLeg) ? data.perLeg : [],
+    skipped: data.skipped || [],
+    message: data.note || data.error || null,
+  };
+  return send(payload.ok ? 200 : (response.status || 422), payload);
 }
 
 async function route(request, env) {
   const url = new URL(request.url);
   const { pathname } = url;
+
+  if (pathname.startsWith('/api/') && request.method !== 'OPTIONS') {
+    const client = request.headers.get('CF-Connecting-IP') || 'unknown-client';
+    const key = `${client}:${pathname}`;
+    if (env.API_RATE_LIMITER) {
+      const { success } = await env.API_RATE_LIMITER.limit({ key });
+      if (!success) {
+        return rateLimitError('Too many requests. Please wait a minute and try again.');
+      }
+    }
+
+    if (
+      env.AI_RATE_LIMITER &&
+      ['/api/research', '/api/ask', '/api/slip', '/api/convert-code', '/api/combine', '/api/trim', '/api/build'].includes(pathname)
+    ) {
+      const { success } = await env.AI_RATE_LIMITER.limit({ key });
+      if (!success) {
+        return rateLimitError('The research service is busy. Please wait a minute before trying again.');
+      }
+    }
+  }
 
   if (request.method === 'OPTIONS' && pathname.startsWith('/api/')) {
     return new Response(null, {
@@ -1959,10 +4077,55 @@ async function route(request, env) {
   if (pathname === '/api/convert' && request.method === 'POST') return handleConvert(request);
   if (pathname === '/api/ask' && request.method === 'POST') return handleAsk(request, env);
   if (pathname === '/api/slip' && request.method === 'POST') return handleSlip(request, env);
+  if (pathname === '/api/convert-code' && request.method === 'POST') return handleCodeConvert(request);
+  if (pathname === '/api/combine' && request.method === 'POST') return handleCombine(request);
   if (pathname === '/api/trim' && request.method === 'POST') return handleTrim(request, env);
   if (pathname === '/api/build' && request.method === 'POST') return handleBuild(request, env);
 
   if (pathname.startsWith('/api/')) return json({ error: 'Not found' }, 404);
+
+  // Public read-only conversion: /convert/<from>-to-<to>/<CODE>, plus a .json
+  // variant for assistants. GET only, capped per client, no body accepted.
+  const publicConvert = pathname.match(/^\/convert\/([a-z0-9-]{2,20})-to-([a-z0-9-]{2,20})\/([A-Za-z0-9-]{4,24})(\.json)?$/);
+  if (publicConvert) {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          allow: 'GET,HEAD,OPTIONS',
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'GET,HEAD,OPTIONS',
+          'cache-control': 'no-store',
+        },
+      });
+    }
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      return publicJson({ error: 'This endpoint is read-only. Use GET.' }, 405);
+    }
+    if (!(await publicConvertAllowed(env, request))) {
+      const limited = publicJson({ error: 'Too many conversions from this client. Wait a minute and try again.' }, 429);
+      limited.headers.set('retry-after', '60');
+      return limited;
+    }
+    return handlePublicConvert(request, publicConvert[1], publicConvert[2], publicConvert[3], Boolean(publicConvert[4]));
+  }
+
+  // Booking-code hand-off. A slip link is /go/sportybet/<CODE> and resolves to
+  // a 302 at the bookie, so the destination is never constructed in the client.
+  const slipRedirect = pathname.match(/^\/go\/sportybet\/([A-Za-z0-9-]{4,24})$/);
+  if (slipRedirect) {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      return json({ error: 'Method not allowed' }, 405);
+    }
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: sportyBetSlipTarget(slipRedirect[1]),
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+      },
+    });
+  }
 
   if (env.ASSETS) return env.ASSETS.fetch(request);
   return new Response('Not found', { status: 404 });
@@ -1971,9 +4134,10 @@ async function route(request, env) {
 export default {
   async fetch(request, env) {
     try {
-      return await route(request, env);
+      return withSecurityHeaders(await route(request, env));
     } catch (error) {
-      return json({ error: 'Worker error', detail: String(error?.message || error) }, 500);
+      console.error('Worker request failed:', error);
+      return withSecurityHeaders(json({ error: 'The service could not complete this request. Please try again.' }, 500));
     }
   },
 };
