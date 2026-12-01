@@ -54,8 +54,9 @@ function totalsMarket({ id, desc = 'Over/Under', total, overId, underId, overOdd
  * selections posted to SportyBet, which is how a test sees what was really
  * minted rather than what the response claims.
  */
-function stubFetch({ legs, fixtures = [], markets = [], shareCode = 'B9OK12' }) {
+function stubFetch({ legs, fixtures = [], markets = [], shareCode = 'B9OK12', shareSteps = [] }) {
   const sent = [];
+  let shareCall = 0;
   const handler = async (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url);
 
@@ -71,12 +72,28 @@ function stubFetch({ legs, fixtures = [], markets = [], shareCode = 'B9OK12' }) 
     }
 
     if (url.hostname === 'www.sportybet.com' && url.pathname.endsWith('/event')) {
-      return jsonResponse({ data: { markets } });
+      const tree = typeof markets === 'function' ? markets(url.searchParams.get('eventId')) : markets;
+      return jsonResponse({ data: { markets: tree } });
     }
 
     if (url.hostname === 'www.sportybet.com' && url.pathname.includes('/orders/share')) {
       const body = JSON.parse(init.body || '{}');
       sent.push(body.selections);
+      // A step can refuse specific outcomes the way the real book does when a
+      // price is suspended between reading it and minting the code.
+      const step = shareSteps[shareCall];
+      shareCall += 1;
+      if (step?.unavailable?.length) {
+        return jsonResponse({
+          bizCode: 10000,
+          isAvailable: false,
+          data: {
+            shareCode: 'REFUSED',
+            unavailableOutcomes: step.unavailable.map((outcomeId) => ({ outcomeId })),
+            ticket: { selections: body.selections },
+          },
+        });
+      }
       return jsonResponse({
         bizCode: 10000,
         isAvailable: true,
@@ -201,4 +218,68 @@ test('a leg with only a half-time equivalent is skipped rather than mis-priced',
   assert.match(body.perLeg[0].reason, /does not price/i);
   assert.match(body.perLeg[0].reason, /Over\/Under 2\.5/);
   assert.equal(stub.sent.length, 0);
+});
+
+test('an outcome refused at mint time becomes a skipped leg and the code is retried', async () => {
+  const stub = stubFetch({
+    legs: [
+      bet9jaLeg({ id: '820001', name: 'Harborview Rangers - Cedarfield Athletic', sgn: 'Over', odds: 1.85, line: 1.5 }),
+      bet9jaLeg({ id: '820002', name: 'Kingsmere Town - Elmwood United', sgn: 'Over', odds: 1.9, line: 2.5 }),
+    ],
+    fixtures: [
+      sportyFixture({ id: 'sr:match:820001', home: 'Harborview Rangers', away: 'Cedarfield Athletic' }),
+      sportyFixture({ id: 'sr:match:820002', home: 'Kingsmere Town', away: 'Elmwood United' }),
+    ],
+    // Each fixture prices only its own line, so the two legs post distinct outcomes.
+    markets: (eventId) => (eventId === 'sr:match:820001'
+      ? [totalsMarket({ id: '18', total: 1.5, overId: '31', underId: '32' })]
+      : [totalsMarket({ id: '18', total: 2.5, overId: '41', underId: '42' })]),
+    shareSteps: [{ unavailable: ['31'] }],
+    shareCode: 'B9RETRY',
+  });
+
+  const { status, body } = await withFetch(stub.handler, () => convert({ code: 'B9BOUN', target: 'sportybet', from: 'bet9ja' }));
+
+  assert.equal(status, 200, 'the leg that stayed available still becomes a code');
+  assert.equal(body.bookingCode.code, 'B9RETRY');
+  assert.equal(body.partial, true);
+  assert.equal(body.legs, 1);
+  assert.deepEqual(body.perLeg.map((leg) => leg.status), ['skipped', 'carried']);
+  assert.match(body.perLeg[0].reason, /refused it when the code was created/i);
+
+  assert.equal(stub.sent.length, 2, 'the code is retried');
+  assert.deepEqual(stub.sent[1], [{ eventId: 'sr:match:820002', marketId: '18', outcomeId: '41', specifier: 'total=2.5' }], 'the retry drops only the refused leg');
+
+  const bounced = body.skipped.find((leg) => leg.index === 0);
+  assert.ok(bounced, 'the refused leg is reported as skipped');
+  assert.match(bounced.reason, /refused it when the code was created/i);
+  assert.ok(bounced.alternatives.length, 'a replacement price is offered for the refused leg');
+  assert.ok(bounced.alternatives.some((alt) => alt.outcomeId === '32'), 'the other side of the same line is offered');
+  assert.equal(bounced.alternatives.some((alt) => alt.outcomeId === '31'), false, 'the refused price is not offered back');
+});
+
+test('a slip refused entirely at mint time reports every leg as skipped', async () => {
+  const stub = stubFetch({
+    legs: [
+      bet9jaLeg({ id: '821001', name: 'Ashford Vale - Brookmere City', sgn: 'Over', odds: 1.8, line: 1.5 }),
+      bet9jaLeg({ id: '821002', name: 'Dunmore Athletic - Fennwick Town', sgn: 'Over', odds: 1.9, line: 2.5 }),
+    ],
+    fixtures: [
+      sportyFixture({ id: 'sr:match:821001', home: 'Ashford Vale', away: 'Brookmere City' }),
+      sportyFixture({ id: 'sr:match:821002', home: 'Dunmore Athletic', away: 'Fennwick Town' }),
+    ],
+    markets: (eventId) => (eventId === 'sr:match:821001'
+      ? [totalsMarket({ id: '18', total: 1.5, overId: '51', underId: '52' })]
+      : [totalsMarket({ id: '18', total: 2.5, overId: '61', underId: '62' })]),
+    shareSteps: [{ unavailable: ['51', '61'] }],
+  });
+
+  const { status, body } = await withFetch(stub.handler, () => convert({ code: 'B9NONE', target: 'sportybet', from: 'bet9ja' }));
+
+  assert.equal(status, 422, 'no code exists when nothing survived');
+  assert.equal(body.bookingCode, undefined);
+  assert.equal(body.perLeg.length, 2);
+  assert.deepEqual(body.perLeg.map((leg) => leg.status), ['skipped', 'skipped']);
+  assert.ok(body.perLeg.every((leg) => /refused it when the code was created/i.test(leg.reason)), 'each refusal is explained');
+  assert.equal(stub.sent.length, 1, 'no retry is attempted once nothing is left');
 });

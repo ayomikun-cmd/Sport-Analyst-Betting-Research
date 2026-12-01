@@ -2378,12 +2378,14 @@ async function handleCodeConvert(request) {
   const carried = legs.filter(complete);
   const blocked = legs.filter((leg) => !complete(leg));
 
-  // Price the closest real replacements for the legs that cannot carry over.
-  // One market tree per affected fixture, capped so a long slip stays cheap.
-  let skipped = [];
-  if (blocked.length) {
-    const eventIds = [...new Set(blocked.map((leg) => leg.sourceSelection?.eventId).filter(Boolean))].slice(0, 12);
-    const trees = new Map();
+  // One market tree per fixture that needs a replacement, fetched once and
+  // shared: a leg can lose its place before the code exists (nothing mapped) or
+  // after it (the book suspended the price at mint time).
+  const trees = new Map();
+  const loadTrees = async (targets) => {
+    const eventIds = [...new Set(targets.map((leg) => leg.sourceSelection?.eventId).filter(Boolean))]
+      .filter((eventId) => !trees.has(eventId))
+      .slice(0, 12);
     await mapLimit(eventIds, 4, async (eventId) => {
       try {
         trees.set(eventId, await sportyEventTree(eventId));
@@ -2391,37 +2393,85 @@ async function handleCodeConvert(request) {
         trees.set(eventId, null);
       }
     });
+  };
+  const alternativesFor = (leg) => {
+    const eventId = leg.sourceSelection?.eventId || null;
+    try {
+      return closestSelections({
+        marketId: leg.sourceSelection?.marketId || null,
+        market: leg.market,
+        selection: leg.selection,
+      }, eventId ? trees.get(eventId) : null);
+    } catch {
+      return [];
+    }
+  };
+  const skipEntry = (leg, reason, alternatives) => ({
+    index: leg.index,
+    eventId: leg.sourceSelection?.eventId || null,
+    event: leg.event || null,
+    market: leg.market || null,
+    selection: leg.selection || null,
+    odds: leg.odds ?? null,
+    reason,
+    alternatives,
+  });
+
+  let skipped = [];
+  if (blocked.length) {
+    await loadTrees(blocked);
     skipped = blocked.map((leg) => {
-      const eventId = leg.sourceSelection?.eventId || null;
-      let alternatives = [];
-      try {
-        alternatives = closestSelections({
-          marketId: leg.sourceSelection?.marketId || null,
-          market: leg.market,
-          selection: leg.selection,
-        }, eventId ? trees.get(eventId) : null);
-      } catch {
-        alternatives = [];
-      }
-      return {
-        index: leg.index,
-        eventId,
-        event: leg.event || null,
-        market: leg.market || null,
-        selection: leg.selection || null,
-        odds: leg.odds ?? null,
-        reason: leg.mapReason || (alternatives.length
-          ? 'Not available as it stands. Swap it for a real price on the same fixture.'
-          : 'Not available, and no comparable market is priced for that fixture, so it has to be left out.'),
-        alternatives,
-      };
+      const alternatives = alternativesFor(leg);
+      return skipEntry(leg, leg.mapReason || (alternatives.length
+        ? 'Not available as it stands. Swap it for a real price on the same fixture.'
+        : 'Not available, and no comparable market is priced for that fixture, so it has to be left out.'), alternatives);
     });
+  }
+
+  // SportyBet can accept a code and still refuse individual outcomes, because a
+  // price moved or was suspended between reading it and minting it. Those legs
+  // are dropped and priced for a swap, and the reduced code is tried again,
+  // rather than losing the whole conversion.
+  let inCode = carried;
+  let bookingCode = null;
+  let mintError = null;
+  for (let round = 0; round < 4 && inCode.length; round += 1) {
+    try {
+      bookingCode = await createSportyBetBookingCode(inCode.map((leg) => leg.sourceSelection));
+      mintError = null;
+      break;
+    } catch (error) {
+      mintError = error;
+      const rejected = Array.isArray(error?.rejectedIndexes) ? error.rejectedIndexes : [];
+      // Nothing identifiable to remove, so there is no smaller slip to rebuild
+      // and the original failure stands. A refusal of every outcome is still
+      // worth reporting leg by leg, so it takes the same path as a partial one.
+      if (!rejected.length) break;
+      const bounced = rejected.map((index) => inCode[index]).filter(Boolean);
+      if (!bounced.length) break;
+      await loadTrees(bounced);
+      for (const leg of bounced) {
+        // The refused price is not an alternative to itself.
+        const refused = leg.sourceSelection
+          ? `${leg.sourceSelection.marketId}:${leg.sourceSelection.outcomeId}`
+          : null;
+        const alternatives = alternativesFor(leg)
+          .filter((alternative) => `${alternative.marketId}:${alternative.outcomeId}` !== refused);
+        leg.skipReason = alternatives.length
+          ? 'SportyBet listed this outcome but refused it when the code was created (the price was probably suspended). Here are the closest prices still on that fixture.'
+          : 'SportyBet listed this outcome but refused it when the code was created (the price was probably suspended), and nothing comparable is priced on that fixture.';
+        skipped.push(skipEntry(leg, leg.skipReason, alternatives));
+      }
+      const bouncedIndexes = new Set(bounced.map((leg) => leg.index));
+      inCode = inCode.filter((leg) => !bouncedIndexes.has(leg.index));
+    }
   }
 
   // One row per leg, carried or not, so a caller can see exactly what moved
   // and exactly why anything did not.
+  const inCodeIndexes = new Set(inCode.map((leg) => leg.index));
   const perLeg = legs.map((leg) => {
-    const carriedLeg = complete(leg);
+    const carriedLeg = inCodeIndexes.has(leg.index);
     return {
       index: leg.index,
       event: leg.event || null,
@@ -2439,7 +2489,7 @@ async function handleCodeConvert(request) {
         : null,
       reason: carriedLeg
         ? (leg.converted ? 'Matched to the same market and pick on SportyBet.' : 'Carried with its native selection IDs.')
-        : (leg.mapReason || 'No SportyBet equivalent was found for this leg.'),
+        : (leg.skipReason || leg.mapReason || 'No SportyBet equivalent was found for this leg.'),
     };
   });
 
@@ -2454,38 +2504,42 @@ async function handleCodeConvert(request) {
       perLeg,
     }, 422);
   }
-  if (carried.length > 20) return json({ error: 'This slip exceeds the 20-selection SportyBet share-code limit. Trim it before rebuilding.' }, 422);
+  if (carried.length > 20 || inCode.length > 20) return json({ error: 'This slip exceeds the 20-selection SportyBet share-code limit. Trim it before rebuilding.' }, 422);
 
-  const combined = carried.reduce((total, leg) => total * (leg.odds || 1), 1);
-  try {
-    const bookingCode = await createSportyBetBookingCode(carried.map((leg) => leg.sourceSelection));
+  if (!bookingCode) {
+    console.error('SportyBet conversion failed:', mintError);
     return json({
+      error: String(mintError?.message || 'SportyBet could not create the converted code.'),
+      sourceCode: code,
       sourceBook,
       targetBook: 'SportyBet',
-      sourceCode: code,
-      bookingCode,
-      combined: Number(combined.toFixed(4)),
-      legs: carried.length,
-      legsList: carried.map(({ event, market, selection, odds }) => ({
-        event: event || null,
-        market: market || null,
-        selection: selection || null,
-        odds: odds ?? null,
-      })),
-      partial: skipped.length > 0,
+      partial: true,
       skipped,
       perLeg,
-      note: skipped.length
-        ? `${skipped.length} of ${legs.length} leg(s) could not carry over and are not in this code. Swap or drop them, then rebuild. Prices may have changed; check the destination slip before placing a bet.`
-        : 'This reloads the same selections as a native SportyBet code. Prices may have changed; check the destination slip before placing a bet.',
-    });
-  } catch (error) {
-    console.error('SportyBet conversion failed:', error);
-    return json({
-      error: String(error?.message || 'SportyBet could not create the converted code.'),
-      skipped,
     }, 422);
   }
+
+  const combined = inCode.reduce((total, leg) => total * (leg.odds || 1), 1);
+  return json({
+    sourceBook,
+    targetBook: 'SportyBet',
+    sourceCode: code,
+    bookingCode,
+    combined: Number(combined.toFixed(4)),
+    legs: inCode.length,
+    legsList: inCode.map(({ event, market, selection, odds }) => ({
+      event: event || null,
+      market: market || null,
+      selection: selection || null,
+      odds: odds ?? null,
+    })),
+    partial: skipped.length > 0,
+    skipped,
+    perLeg,
+    note: skipped.length
+      ? `${skipped.length} of ${legs.length} leg(s) could not carry over and are not in this code. Swap or drop them, then rebuild. Prices may have changed; check the destination slip before placing a bet.`
+      : 'This reloads the same selections as a native SportyBet code. Prices may have changed; check the destination slip before placing a bet.',
+  });
 }
 
 async function handleCombine(request) {
@@ -3161,6 +3215,25 @@ function sportyBetSlipTarget(code) {
   return `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(String(code).toUpperCase())}`;
 }
 
+/** Maps the outcomes a share response marks unavailable back to the indices of
+ * the selections that were posted, so the caller can drop just those legs. */
+function rejectedSelectionIndexes(selections, candidates) {
+  const indexes = new Set();
+  for (const candidate of candidates) {
+    const outcomeId = String(candidate?.outcomeId ?? candidate?.id ?? '');
+    if (!outcomeId) continue;
+    const eventId = candidate?.eventId ? String(candidate.eventId) : null;
+    const marketId = candidate?.marketId ? String(candidate.marketId) : null;
+    selections.forEach((selection, index) => {
+      if (String(selection.outcomeId) !== outcomeId) return;
+      if (eventId && String(selection.eventId) !== eventId) return;
+      if (marketId && String(selection.marketId) !== marketId) return;
+      indexes.add(index);
+    });
+  }
+  return [...indexes];
+}
+
 async function createSportyBetBookingCode(selections) {
   const res = await fetchWithTimeout(
     'https://www.sportybet.com/api/ng/orders/share?throwInvalidEvent=true',
@@ -3203,7 +3276,17 @@ async function createSportyBetBookingCode(selections) {
   const unavailableAtResponse = Array.isArray(payload?.unavailableOutcomes) ? payload.unavailableOutcomes : [];
   if (payload?.bizCode !== 10000 || !shareCode || !completeTicket || payload?.isAvailable === false || data.isAvailable === false
     || unavailable.length || unavailableAtResponse.length || outcomeUnavailable) {
-    throw new Error('SportyBet could not make every selected outcome available. Refresh the prices and try again.');
+    const rejectedCandidates = [
+      ...unavailable,
+      ...unavailableAtResponse,
+      ...(Array.isArray(data.outcomes) ? data.outcomes : [])
+        .filter((outcome) => String(outcome.bookingStatus || '').toLowerCase() === 'unavailable'),
+    ];
+    const rejectedIndexes = rejectedSelectionIndexes(selections, rejectedCandidates);
+    const error = new Error('SportyBet could not make every selected outcome available. Refresh the prices and try again.');
+    // The caller decides whether to rebuild a smaller code or report the refusals.
+    if (rejectedIndexes.length) error.rejectedIndexes = rejectedIndexes;
+    throw error;
   }
 
   return {
