@@ -2223,6 +2223,23 @@ function findSportyOutcome(leg, tree) {
   // A full-match pick must never land on a half-time market, and vice versa.
   const sourceIsPeriod = isPeriodMarket(leg.market);
   const markets = tree.filter((row) => sourceIsPeriod || !isPeriodMarket(row.desc));
+  const compact = selection.replace(/[\s-]/g, '').toUpperCase();
+
+  // Books send 1X2 and double chance as shorthand (1/X/2, 1X/12/X2). Matching
+  // those as plain text lands a "2" on the two-goals outcome of a Goal Bounds
+  // market, which is a different bet, so they are translated explicitly.
+  if (marketFamily(leg.market) === 'result' && /^[1X2]$/.test(compact)) {
+    const wanted = compact === '1' ? 'home' : compact === 'X' ? 'draw' : 'away';
+    const market = markets.find((row) => /^1x2$|match result|winner|moneyline/i.test(row.desc) && !/[&+]/i.test(row.desc));
+    const outcome = market?.outcomes.find((row) => outcomeKey(row.desc) === wanted);
+    if (market && outcome) return { market, outcome };
+  }
+  if (marketFamily(leg.market) === 'doubleChance' && /^(1X|12|X2)$/.test(compact)) {
+    const wanted = compact === '1X' ? 'home or draw' : compact === '12' ? 'home or away' : 'draw or away';
+    const market = markets.find((row) => /double chance/i.test(row.desc) && !/[&+]/i.test(row.desc));
+    const outcome = market?.outcomes.find((row) => outcomeKey(row.desc) === wanted);
+    if (market && outcome) return { market, outcome };
+  }
 
   if (/^over\b/i.test(selection) || /^under\b/i.test(selection)) {
     const side = /^over/i.test(selection) ? 'over' : 'under';
@@ -2237,6 +2254,11 @@ function findSportyOutcome(leg, tree) {
     const outcome = market?.outcomes.find((row) => row.desc.replace(/[^0-9-]/g, '').includes(`${range[1]}-${range[2]}`));
     if (outcome) return { market, outcome };
   }
+
+  // Never let a shorthand result pick fall through to another market whose
+  // outcome happens to share its label; a miss here becomes a skip with
+  // alternatives instead of the wrong bet.
+  if (/^[1X2]$/.test(compact) || /^(1X|12|X2)$/.test(compact)) return null;
 
   const key = outcomeKey(selection);
   for (const market of markets) {
@@ -2267,7 +2289,7 @@ async function mapBet9jaLeg(leg) {
   try {
     tree = await sportyEventTree(event.id);
   } catch {
-    return { ...leg, sourceSelection: null, mappedEvent: fixture, mapReason: `SportyBet lists ${fixture} but returned no market tree for it.` };
+    return { ...leg, sourceSelection: null, mappedEvent: fixture, mappedEventId: event.id, mapReason: `SportyBet lists ${fixture} but returned no market tree for it.` };
   }
   const hit = findSportyOutcome(leg, tree);
   if (!hit) {
@@ -2275,6 +2297,9 @@ async function mapBet9jaLeg(leg) {
       ...leg,
       sourceSelection: null,
       mappedEvent: fixture,
+      // Kept so the fixture's market tree can still price a replacement for
+      // this leg; without it a swap has nothing to search.
+      mappedEventId: event.id,
       mapReason: `SportyBet lists ${fixture} but does not price ${leg.market || 'this market'}${leg.line != null ? ` ${leg.line}` : ''} · ${leg.selection || 'this pick'}.`,
     };
   }
@@ -2362,6 +2387,11 @@ async function handleCodeConvert(request) {
         outcomeId: String(swap.outcomeId),
         specifier: swap.specifier ?? null,
       },
+      converted: {
+        market: swap.market ? String(swap.market) : leg.market,
+        selection: swap.selection ? String(swap.selection) : leg.selection,
+        odds: Number(swap.odds) > 1 ? Number(swap.odds) : leg.odds,
+      },
     };
   });
 
@@ -2369,7 +2399,9 @@ async function handleCodeConvert(request) {
   // to a real SportyBet fixture and market. Whatever maps is carried forward;
   // the rest keep a per-leg reason instead of failing the whole slip.
   if (sourceBook === 'Bet9ja') {
-    legs = await mapLimit(legs, 4, (leg) => mapBet9jaLeg(leg));
+    // A swapped leg already carries a real SportyBet selection; mapping it again
+    // would only rediscover that its original market is not priced there.
+    legs = await mapLimit(legs, 4, (leg) => (leg.swapped ? leg : mapBet9jaLeg(leg)));
   }
 
   const complete = (leg) => Boolean(
@@ -2383,7 +2415,7 @@ async function handleCodeConvert(request) {
   // after it (the book suspended the price at mint time).
   const trees = new Map();
   const loadTrees = async (targets) => {
-    const eventIds = [...new Set(targets.map((leg) => leg.sourceSelection?.eventId).filter(Boolean))]
+    const eventIds = [...new Set(targets.map((leg) => leg.sourceSelection?.eventId || leg.mappedEventId).filter(Boolean))]
       .filter((eventId) => !trees.has(eventId))
       .slice(0, 12);
     await mapLimit(eventIds, 4, async (eventId) => {
@@ -2395,20 +2427,25 @@ async function handleCodeConvert(request) {
     });
   };
   const alternativesFor = (leg) => {
-    const eventId = leg.sourceSelection?.eventId || null;
+    const eventId = leg.sourceSelection?.eventId || leg.mappedEventId || null;
+    const tree = eventId ? trees.get(eventId) : null;
+    // A full-match pick must not be offered a half-time replacement.
+    const usable = Array.isArray(tree)
+      ? tree.filter((row) => isPeriodMarket(leg.market) || !isPeriodMarket(row.desc))
+      : tree;
     try {
       return closestSelections({
         marketId: leg.sourceSelection?.marketId || null,
         market: leg.market,
         selection: leg.selection,
-      }, eventId ? trees.get(eventId) : null);
+      }, usable);
     } catch {
       return [];
     }
   };
   const skipEntry = (leg, reason, alternatives) => ({
     index: leg.index,
-    eventId: leg.sourceSelection?.eventId || null,
+    eventId: leg.sourceSelection?.eventId || leg.mappedEventId || null,
     event: leg.event || null,
     market: leg.market || null,
     selection: leg.selection || null,
@@ -3220,9 +3257,17 @@ function sportyBetSlipTarget(code) {
 function rejectedSelectionIndexes(selections, candidates) {
   const indexes = new Set();
   for (const candidate of candidates) {
-    const outcomeId = String(candidate?.outcomeId ?? candidate?.id ?? '');
-    if (!outcomeId) continue;
     const eventId = candidate?.eventId ? String(candidate.eventId) : null;
+    const outcomeId = String(candidate?.outcomeId ?? candidate?.id ?? '');
+    // An event flagged as unavailable as a whole names no outcome, so every
+    // selection belonging to it has to go.
+    if (!outcomeId) {
+      if (!eventId) continue;
+      selections.forEach((selection, index) => {
+        if (String(selection.eventId) === eventId) indexes.add(index);
+      });
+      continue;
+    }
     const marketId = candidate?.marketId ? String(candidate.marketId) : null;
     selections.forEach((selection, index) => {
       if (String(selection.outcomeId) !== outcomeId) return;
@@ -3267,6 +3312,16 @@ async function createSportyBetBookingCode(selections) {
   const canonicalSignatures = Array.isArray(canonicalSelections)
     ? canonicalSelections.map(selectionSignature).sort()
     : [];
+  // The book sometimes answers 10000 with a ticket missing a selection rather
+  // than naming it in unavailableOutcomes, so the difference is the only record
+  // of which leg it quietly dropped.
+  const missingFromTicket = [];
+  if (Array.isArray(canonicalSelections)) {
+    const present = new Set(canonicalSignatures);
+    selections.forEach((selection, index) => {
+      if (!present.has(selectionSignature(selection))) missingFromTicket.push(index);
+    });
+  }
   const completeTicket = Array.isArray(canonicalSelections)
     && canonicalSelections.length === selections.length
     && requestedSignatures.every((signature, index) => signature === canonicalSignatures[index]);
@@ -3276,13 +3331,24 @@ async function createSportyBetBookingCode(selections) {
   const unavailableAtResponse = Array.isArray(payload?.unavailableOutcomes) ? payload.unavailableOutcomes : [];
   if (payload?.bizCode !== 10000 || !shareCode || !completeTicket || payload?.isAvailable === false || data.isAvailable === false
     || unavailable.length || unavailableAtResponse.length || outcomeUnavailable) {
-    const rejectedCandidates = [
-      ...unavailable,
-      ...unavailableAtResponse,
-      ...(Array.isArray(data.outcomes) ? data.outcomes : [])
-        .filter((outcome) => String(outcome.bookingStatus || '').toLowerCase() === 'unavailable'),
-    ];
-    const rejectedIndexes = rejectedSelectionIndexes(selections, rejectedCandidates);
+    // A booked event can come back flagged unavailable, sometimes as a whole
+    // and sometimes per market, so each one is expanded into the outcomes it
+    // actually carries before being matched back to a posted selection.
+    const bookedUnavailable = [];
+    for (const entry of Array.isArray(data.outcomes) ? data.outcomes : []) {
+      if (String(entry.bookingStatus || '').toLowerCase() !== 'unavailable') continue;
+      const booked = (Array.isArray(entry.markets) ? entry.markets : []).flatMap((market) => (
+        (Array.isArray(market.outcomes) ? market.outcomes : [])
+          .map((outcome) => ({ eventId: entry.eventId, marketId: market.id, outcomeId: outcome.id }))
+      ));
+      if (booked.length) bookedUnavailable.push(...booked);
+      else bookedUnavailable.push({ eventId: entry.eventId });
+    }
+    const rejectedCandidates = [...unavailable, ...unavailableAtResponse, ...bookedUnavailable];
+    const rejectedIndexes = [...new Set([
+      ...rejectedSelectionIndexes(selections, rejectedCandidates),
+      ...missingFromTicket,
+    ])].sort((a, b) => a - b);
     const error = new Error('SportyBet could not make every selected outcome available. Refresh the prices and try again.');
     // The caller decides whether to rebuild a smaller code or report the refusals.
     if (rejectedIndexes.length) error.rejectedIndexes = rejectedIndexes;

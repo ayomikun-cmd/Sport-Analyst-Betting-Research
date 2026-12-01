@@ -283,3 +283,128 @@ test('a slip refused entirely at mint time reports every leg as skipped', async 
   assert.ok(body.perLeg.every((leg) => /refused it when the code was created/i.test(leg.reason)), 'each refusal is explained');
   assert.equal(stub.sent.length, 1, 'no retry is attempted once nothing is left');
 });
+
+/** A leg whose market is not a total, so it needs its own key shape. */
+function labelledLeg({ id, name, market, sgn, odds, key }) {
+  return [`${id}$${key}`, {
+    E_ID: Number(id), E_C: '1', E_NAME: name, GN: 'Test League', M_NAME: market,
+    SGN: sgn, V: String(odds), SPORT_ID: 1, marketId: '1',
+    STARTDATEUTC: new Date(FUTURE).toISOString(),
+  }];
+}
+
+const resultMarket = (id = '1') => ({
+  id, desc: '1X2', specifier: '',
+  outcomes: [
+    { id: '1', desc: 'Home', odds: '2.10' },
+    { id: '2', desc: 'Draw', odds: '3.40' },
+    { id: '3', desc: 'Away', odds: '3.10' },
+  ],
+});
+
+const goalBounds = () => ({
+  id: '450001', desc: 'Goal Bounds', specifier: '',
+  outcomes: [
+    { id: '11', desc: '1', odds: '4.90' },
+    { id: '22', desc: '2', odds: '3.54' },
+  ],
+});
+
+test('a 1X2 shorthand pick maps to the result market, not another market that shares its label', async () => {
+  const stub = stubFetch({
+    legs: [labelledLeg({ id: '830001', name: 'Brackenford Town - Calder Vale', market: '1X2', sgn: '2', odds: 3.1, key: 'S_1X2' })],
+    fixtures: [sportyFixture({ id: 'sr:match:830001', home: 'Brackenford Town', away: 'Calder Vale' })],
+    // The trap: "2" is also the label of the two-goals outcome here.
+    markets: [goalBounds(), resultMarket()],
+    shareCode: 'RESULT',
+  });
+
+  const { status, body } = await withFetch(stub.handler, () => convert({ code: 'B9RESU', target: 'sportybet', from: 'bet9ja' }));
+
+  assert.equal(status, 200);
+  assert.equal(body.perLeg[0].carriedAs.market, '1X2');
+  assert.equal(body.perLeg[0].carriedAs.selection, 'Away');
+  assert.deepEqual(stub.sent[0], [{ eventId: 'sr:match:830001', marketId: '1', outcomeId: '3', specifier: '' }]);
+});
+
+test('a double chance shorthand pick maps to the same bet on SportyBet', async () => {
+  const stub = stubFetch({
+    legs: [labelledLeg({ id: '831001', name: 'Fenwick Rovers - Aldergate City', market: 'Double Chance', sgn: '1X', odds: 1.4, key: 'S_DC' })],
+    fixtures: [sportyFixture({ id: 'sr:match:831001', home: 'Fenwick Rovers', away: 'Aldergate City' })],
+    markets: [{
+      id: '10', desc: 'Double Chance', specifier: '',
+      outcomes: [
+        { id: '9', desc: 'Home or Draw', odds: '1.37' },
+        { id: '10', desc: 'Home or Away', odds: '1.32' },
+        { id: '11', desc: 'Draw or Away', odds: '1.61' },
+      ],
+    }],
+    shareCode: 'DOUBL1',
+  });
+
+  const { status, body } = await withFetch(stub.handler, () => convert({ code: 'B9DOUB', target: 'sportybet', from: 'bet9ja' }));
+
+  assert.equal(status, 200);
+  assert.equal(body.perLeg[0].carriedAs.market, 'Double Chance');
+  assert.equal(body.perLeg[0].carriedAs.selection, 'Home or Draw');
+  assert.deepEqual(stub.sent[0], [{ eventId: 'sr:match:831001', marketId: '10', outcomeId: '9', specifier: '' }]);
+});
+
+test('a pick SportyBet does not price is skipped with alternatives for its own fixture', async () => {
+  const stub = stubFetch({
+    legs: [labelledLeg({ id: '832001', name: 'Holmwood United - Stonebury Athletic', market: '1X2', sgn: 'X', odds: 3.4, key: 'S_1X2' })],
+    fixtures: [sportyFixture({ id: 'sr:match:832001', home: 'Holmwood United', away: 'Stonebury Athletic' })],
+    // No plain 1X2, so the draw cannot carry - but the fixture is still priceable.
+    markets: [{
+      id: '60200', desc: '1X2 - 1UP', specifier: '',
+      outcomes: [
+        { id: '1', desc: 'Home', odds: '2.30' },
+        { id: '2', desc: 'Draw', odds: '3.60' },
+        { id: '3', desc: 'Away', odds: '3.00' },
+      ],
+    }, goalBounds()],
+  });
+
+  const { status, body } = await withFetch(stub.handler, () => convert({ code: 'B9ALTS', target: 'sportybet', from: 'bet9ja' }));
+
+  assert.equal(status, 422);
+  assert.equal(body.perLeg[0].status, 'skipped');
+  const bounced = body.skipped[0];
+  assert.equal(bounced.eventId, 'sr:match:832001', 'the fixture is kept so a swap can be searched');
+  assert.ok(bounced.alternatives.length, 'a replacement price is offered');
+  assert.ok(bounced.alternatives.some((alt) => alt.selection === 'Draw' && alt.marketId === '60200'));
+  assert.equal(stub.sent.length, 0);
+});
+
+test('a swapped Bet9ja leg carries the chosen price instead of being re-mapped', async () => {
+  const stub = stubFetch({
+    legs: [labelledLeg({ id: '840001', name: 'Monaco City - Angers Town', market: 'Home/Away - Over/Under', sgn: 'Home Under', odds: 1.22, key: 'S_HOU@3.5_O' })],
+    fixtures: [sportyFixture({ id: 'sr:match:840001', home: 'Monaco City', away: 'Angers Town' })],
+    // The original combo market is absent, so without the swap this leg cannot carry.
+    markets: [totalsMarket({ id: '18', total: 4.5, overId: '13', underId: '14' })],
+    shareCode: 'SWAP01',
+  });
+
+  const { status, body } = await withFetch(stub.handler, () => convert({
+    code: 'B9SWAP',
+    target: 'sportybet',
+    from: 'bet9ja',
+    swaps: [{
+      index: 0,
+      eventId: 'sr:match:840001',
+      marketId: '37',
+      outcomeId: '794',
+      specifier: 'total=4.5',
+      market: '1X2 & Over/Under 4.5',
+      selection: 'Home & Under 4.5',
+      odds: 1.65,
+    }],
+  }));
+
+  assert.equal(status, 200);
+  assert.equal(body.bookingCode.code, 'SWAP01');
+  assert.equal(body.perLeg[0].status, 'carried');
+  assert.equal(body.perLeg[0].carriedAs.selection, 'Home & Under 4.5');
+  assert.equal(body.perLeg[0].carriedAs.odds, 1.65);
+  assert.deepEqual(stub.sent[0], [{ eventId: 'sr:match:840001', marketId: '37', outcomeId: '794', specifier: 'total=4.5' }]);
+});
