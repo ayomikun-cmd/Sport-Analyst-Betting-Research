@@ -107,11 +107,15 @@
           <button class="btn btn-ghost" type="submit">Read slip</button>
         </form>
         <div class="trim-row">
+          <select class="select" id="trim-mode" aria-label="Trim mode" style="flex:0 0 auto">
+            <option value="floor">At least</option>
+            <option value="cap">At most</option>
+          </select>
           <input class="input" id="trim-target" type="number" min="1.2" step="1" placeholder="Trim to odds · e.g. 100" />
           <button class="btn btn-ghost" id="trim-run" type="button">Trim slip</button>
           <button class="btn btn-ghost" id="split-run" type="button">Split by kickoff</button>
         </div>
-        <div id="trim-out" class="panel empty-state">Set a target price and trim: the safest legs are kept until the target is met, and the legs not worth playing are listed.</div>
+        <div id="trim-out" class="panel empty-state">Set a price and trim. "At least" keeps the safest legs until the target is met; "At most" keeps the safest legs that fit under it. The legs not worth playing are listed.</div>
         <div id="slip-out" class="panel empty-state" style="margin-top:14px" aria-live="polite">
           SportyBet codes are read from the book's own slip endpoint. Each pick is checked against live price,
           form, id-matched head-to-head and corners. Other Nigerian books are not supported for code reading or minting.
@@ -246,12 +250,14 @@
       <div class="row record-actions" id="record-actions" style="margin-top:0">
         <button class="btn btn-ghost" id="record-export" type="button">Export backup</button>
         <button class="btn btn-ghost" id="record-import-button" type="button">Import backup</button>
+        <button class="btn btn-ghost" id="record-check" type="button" title="Settle open bets that have a SportyBet code">Check open bets</button>
         <input id="record-import" type="file" accept="application/json,.json" hidden />
       </div>
       <form class="row record-form" id="log-form">
         <input class="input" id="log-slip" placeholder="Slip (Forest win + over 2.5)" aria-label="Slip description" maxlength="500" required />
+        <input class="input" id="log-code" placeholder="SportyBet code (optional)" aria-label="SportyBet booking code" maxlength="200" autocomplete="off" spellcheck="false" />
         <input class="input" id="log-odds" type="number" min="1.01" max="1000000" step="0.01" placeholder="Odds" aria-label="Decimal odds" required />
-        <input class="input" id="log-stake" type="number" min="0.01" max="1000000000000" step="100" placeholder="Stake ₦" aria-label="Stake in Nigerian naira" required />
+        <input class="input" id="log-stake" type="number" min="0.01" max="1000000000000" step="any" placeholder="Stake ₦" aria-label="Stake in Nigerian naira" required />
         <select class="select" id="log-status" aria-label="Bet status">
           <option value="open">Open</option>
           <option value="won">Won</option>

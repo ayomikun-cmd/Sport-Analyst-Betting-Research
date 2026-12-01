@@ -144,3 +144,35 @@ test('the builder draws on every SportyBet football match that day and skips sta
     globalThis.fetch = originalFetch;
   }
 });
+
+import { pickSide, settleShareEvents } from '../worker.js';
+
+test('pickSide reads positional 1X2 labels', () => {
+  const event = { home: { name: 'Arsenal' }, away: { name: 'Chelsea' } };
+  assert.equal(pickSide({ selection: '1' }, event), 'home');
+  assert.equal(pickSide({ selection: 'X' }, event), 'draw');
+  assert.equal(pickSide({ selection: '2' }, event), 'away');
+  assert.equal(pickSide({ selection: 'Chelsea' }, event), 'away');
+});
+
+const shareEvent = (id, status, isWinning, refundFactor = 0) => ({
+  eventId: `sr:match:${id}`,
+  homeTeamName: `H${id}`,
+  awayTeamName: `A${id}`,
+  setScore: status === 3 ? '1:0' : null,
+  markets: [{ id: '1', desc: '1X2', status, outcomes: [{ id: '1', desc: 'Home', odds: '2.00', isWinning, refundFactor }] }],
+});
+
+test('a slip settles from the book\'s own result fields', () => {
+  assert.equal(settleShareEvents([shareEvent(1, 3, 1), shareEvent(2, 3, 1)]).status, 'won');
+  assert.equal(settleShareEvents([shareEvent(1, 3, 1), shareEvent(2, 3, 0)]).status, 'lost');
+  // A lost leg settles the slip even while others are still to play.
+  assert.equal(settleShareEvents([shareEvent(1, 0), shareEvent(2, 3, 0)]).status, 'lost');
+  assert.equal(settleShareEvents([shareEvent(1, 0), shareEvent(2, 3, 1)]).status, 'open');
+  const withVoid = settleShareEvents([shareEvent(1, 3, 1), shareEvent(2, 3, 0, 1)]);
+  assert.equal(withVoid.status, 'won');
+  assert.equal(withVoid.voids, 1);
+  assert.equal(withVoid.settledOdds, 2);
+  assert.equal(settleShareEvents([shareEvent(1, 3, 0, 1)]).status, 'push');
+  assert.equal(settleShareEvents([shareEvent(1, 3, 1, 0.5)]).status, 'manual');
+});

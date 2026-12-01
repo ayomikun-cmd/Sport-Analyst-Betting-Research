@@ -47,6 +47,8 @@ export function normalizeRecords(value) {
       stake: row.stake,
       status: row.status,
       date: new Date(row.date).toISOString(),
+      // Optional: the SportyBet code the bet came from, used to settle it.
+      ...(typeof row.code === 'string' && /^[A-Z0-9-]{4,24}$/.test(row.code) ? { code: row.code } : {}),
     });
 
     if (records.length === MAX_RECORDS) {

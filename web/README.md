@@ -29,12 +29,12 @@ so instead of filling the space with confident-sounding text.
 | Combine codes | Merges up to 8 SportyBet codes, reports duplicate and already-started legs, and creates a new code |
 | Leg research | Each pick checked against price, form, H2H and corners, with reasons |
 | Avoid list | Legs the data argues against, named rather than buried |
-| Trim to a target | Keeps the safest legs until a combined price is reached, swaps a pick for a safer market when the book leans against it, lists swaps and cuts, and creates a new SportyBet code when all kept picks are bookable |
+| Trim to a target | *At least* keeps the safest legs until a combined price is reached; *at most* keeps the safest legs that fit under it ("trim this slip below 20 odds" in Ask). Legs that have kicked off are left out and listed. Swaps swaps a pick for a safer market when the book leans against it, lists swaps and cuts, and creates a new SportyBet code when all kept picks are bookable |
 | Split by kickoff | Groups a slip by the hour each match starts |
 | Build a slip | "Give me 10 odds" (today/tomorrow understood, Lagos time) → draws on every SportyBet football match that day, not only the tracked leagues, skipping anything that has kicked off and pricing senior competitions before youth and lower-tier ones; compares SportyBet match result, double chance, half-point handicaps, half-step goal totals, both-teams-to-score and win-to-nil markets; creates a native code when every chosen market is bookable |
 | Ask desk | Plain-English questions answered from the same computed numbers |
 | Slip lab | Audit, convert at equivalent odds, EV and Kelly stake sizing |
-| My record | Local bet log with settled ROI and win rate |
+| My record | Local bet log with settled ROI and win rate. Bets logged with their SportyBet code settle themselves from the book's own results (void legs re-price a winner) |
 
 ---
 
@@ -116,6 +116,12 @@ Ask, slip reading, conversion, combining, trimming and building. Change the two 
 
 Deploy with Wrangler (`npm run deploy`) or the Freebuff Sites deployer. Static
 assets live in `public/`; all routes and adapters live in `worker.js`.
+
+GitHub Actions (`.github/workflows/web.yml`) runs `npm run check` and `npm test`
+on every push and pull request, and deploys `main` with `wrangler deploy` once the
+repository has `CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" token
+template) and `CLOUDFLARE_ACCOUNT_ID` secrets. Without them the deploy is skipped.
+AI and odds keys stay Cloudflare secrets (`wrangler secret put`), not GitHub ones.
 
 ---
 

@@ -10,6 +10,7 @@
  *   POST /api/research               grounded event research (+ optional AI narrative)
  *   POST /api/convert                slip translation / combined-odds rebuild
  *   POST /api/slip                   resolve a booking code into legs, with per-leg research
+ *   POST /api/settle                 settle a logged bet from its SportyBet code's results
  *   *                                static assets from ./public
  *
  * Design rule: every number returned to the client is computed here from a
@@ -1643,6 +1644,79 @@ function readAiJson(text) {
   return JSON.parse(raw.slice(start, end + 1));
 }
 
+/** Settles a SportyBet share payload leg by leg from the book's own result
+ * fields: a market with status 3 is settled, isWinning says which way, and a
+ * refundFactor of 1 is a void. Anything not yet settled stays pending. */
+export function settleShareEvents(events, selections = []) {
+  const legs = (events || []).map((event) => {
+    const selection = selections.find((row) => row?.eventId === event.eventId) || null;
+    const markets = event.markets || [];
+    const market = (selection && markets.find((row) => String(row.id) === String(selection.marketId)
+      && (selection.specifier == null || String(row.specifier ?? '') === String(selection.specifier ?? ''))))
+      || markets[0] || null;
+    const outcomes = market?.outcomes || [];
+    const outcome = (selection && outcomes.find((row) => String(row.id) === String(selection.outcomeId))) || outcomes[0] || null;
+    const marketStatus = Number(market?.status);
+    const refund = Number(outcome?.refundFactor) || 0;
+    let result = 'pending';
+    if (marketStatus === 4) result = 'void';
+    else if (marketStatus === 3 && outcome && outcome.isWinning !== undefined) {
+      if (refund >= 1) result = 'void';
+      else if (refund > 0) result = 'partial';
+      else result = Number(outcome.isWinning) === 1 ? 'won' : 'lost';
+    }
+    return {
+      event: `${event.homeTeamName || 'Home'} vs ${event.awayTeamName || 'Away'}`,
+      market: market?.desc || null,
+      selection: outcome?.desc || null,
+      odds: outcome?.odds ? Number(outcome.odds) : null,
+      score: event.setScore || null,
+      matchStatus: event.matchStatus || null,
+      result,
+    };
+  });
+  const count = (result) => legs.filter((leg) => leg.result === result).length;
+  let status = 'open';
+  if (count('lost')) status = 'lost';
+  else if (!legs.length || count('pending')) status = 'open';
+  else if (count('partial')) status = 'manual';
+  else if (count('void') === legs.length) status = 'push';
+  else status = 'won';
+  // A void leg pays at 1.00, so a "won" slip with voids returns less than the
+  // odds it was logged at.
+  const settledOdds = status === 'won'
+    ? Number(legs.reduce((total, leg) => total * (leg.result === 'won' && leg.odds ? leg.odds : 1), 1).toFixed(2))
+    : null;
+  return { status, settledOdds, legs, pending: count('pending'), voids: count('void') };
+}
+
+async function handleSettle(request) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  const code = extractBookingCode(body.code).toUpperCase();
+  if (!code || !CODE_SHAPE.test(code)) return json({ error: 'Give the SportyBet booking code the bet was placed from.' }, 400);
+  let payload;
+  try {
+    const res = await fetchWithTimeout(`https://www.sportybet.com/api/ng/orders/share/${encodeURIComponent(code)}`, {
+      headers: SPORTYBET_HEADERS,
+    });
+    payload = await res.json().catch(() => null);
+  } catch (error) {
+    console.error('Settle lookup failed:', error);
+    return json({ error: 'SportyBet could not be reached. Try again shortly.' }, 502);
+  }
+  const data = payload?.data || {};
+  const events = Array.isArray(data.outcomes) ? data.outcomes : [];
+  if (!events.length) return json({ error: `SportyBet has no readable legs for ${code}. Codes expire, so settle this one by hand.` }, 404);
+  const selections = data.ticket?.selections || data.ticket?.bets || [];
+  return json({ code, ...settleShareEvents(events, selections) });
+}
+
 async function resolveSportyCode(code) {
   const res = await fetchWithTimeout(`https://www.sportybet.com/api/ng/orders/share/${encodeURIComponent(code)}`, {
     headers: {
@@ -1703,9 +1777,14 @@ async function resolveSportyCode(code) {
   };
 }
 
-function pickSide(leg, event) {
+export function pickSide(leg, event) {
   if (!event) return null;
   const pick = String(leg.selection || '').toLowerCase();
+  // Books often label 1X2 outcomes by position, not team name.
+  const bare = pick.trim();
+  if (bare === '1' || bare === 'home') return 'home';
+  if (bare === '2' || bare === 'away') return 'away';
+  if (bare === 'x' || bare === 'draw') return 'draw';
   const home = nameKeys(event.home.name);
   const away = nameKeys(event.away.name);
   if (home.some((token) => pick.includes(token))) return 'home';
@@ -1934,6 +2013,14 @@ async function enrichLeg(events, leg) {
     alternative: null,
     analysed: false,
   };
+  const kickoffMs = leg.kickoff ? Date.parse(leg.kickoff) : NaN;
+  if (Number.isFinite(kickoffMs) && kickoffMs <= Date.now()) {
+    base.started = true;
+    base.flags.push({
+      level: 'caution',
+      text: `Kicked off ${new Date(kickoffMs).toISOString().slice(11, 16)} UTC: this price is from before the match, and the code may no longer load this leg.`,
+    });
+  }
   if (!leg.home || !leg.away) return { ...base, read: 'No fixture detail was returned for this leg.' };
 
   if (!implied) {
@@ -1946,7 +2033,10 @@ async function enrichLeg(events, leg) {
     base.flags.push({ level: 'caution', text: `Very short at ${leg.odds.toFixed(2)}: one miss wipes the whole slip.` });
   }
 
-  const event = events.find((row) => leg.eventId && String(row.id).endsWith(String(leg.eventId).split(':').pop()))
+  // Exact id match: endsWith on the numeric part paired sr:match:123 with
+  // sr:match:4123.
+  const legEventId = leg.eventId ? String(leg.eventId).replace(/^sporty:/, '') : '';
+  const event = events.find((row) => legEventId && String(row.id).replace(/^sporty:/, '') === legEventId)
     || events.find((row) => teamScore(row.home.name, leg.home) >= 2 && teamScore(row.away.name, leg.away) >= 2)
     || null;
 
@@ -2039,9 +2129,9 @@ async function enrichLeg(events, leg) {
     meetings: meetings.slice(0, 5),
     headToHeadRecord: side && side !== 'draw' ? context?.h2h?.[side] || null : null,
     corners: context?.corners || null,
-    flags,
+    flags: base.started ? [base.flags[0], ...flags] : flags,
     alternative,
-    read: flags.length ? flags[0].text : read,
+    read: base.started ? base.flags[0].text : flags.length ? flags[0].text : read,
   };
 }
 
@@ -3928,10 +4018,22 @@ async function handleTrim(request, env) {
     return json({ error: 'The SportyBet reader could not resolve this code. Verify it or paste the selections into the slip audit.' }, 400);
   }
 
+  // A leg that has kicked off cannot go on a new pre-match code, and its
+  // price is stale, so it is reported rather than kept.
+  const hasStarted = (leg) => leg.kickoff && Date.parse(leg.kickoff) <= Date.now();
+  const started = resolved.legs.filter(hasStarted).map((leg) => leg.event).filter(Boolean);
   const legs = resolved.legs
-    .filter((leg) => leg.odds && leg.odds > 1)
+    .filter((leg) => leg.odds && leg.odds > 1 && !hasStarted(leg))
     .map((leg) => ({ ...leg, implied: 1 / leg.odds }))
     .sort((a, b) => b.implied - a.implied);
+  if (!legs.length) {
+    return json({
+      error: started.length
+        ? `Every leg on ${code} has already kicked off, so there is nothing left to trim.`
+        : 'This code has no priced legs to trim.',
+      started,
+    }, 422);
+  }
 
   // Re-price a safer option for every fixture whose pick the book leans against.
   // The riskiest fixtures are checked first, one market tree each, capped, so a
@@ -4053,6 +4155,7 @@ async function handleTrim(request, env) {
       why: leg.swapReason,
     })),
     checked: pricedFixtures,
+    started,
     swapMs: Date.now() - swapStartedAt,
     dropped: dropped.length,
     avoid: weakest,
@@ -4466,6 +4569,7 @@ async function route(request, env) {
   if (pathname === '/api/combine' && request.method === 'POST') return handleCombine(request);
   if (pathname === '/api/trim' && request.method === 'POST') return handleTrim(request, env);
   if (pathname === '/api/build' && request.method === 'POST') return handleBuild(request, env);
+  if (pathname === '/api/settle' && request.method === 'POST') return handleSettle(request);
 
   if (pathname.startsWith('/api/')) return json({ error: 'Not found' }, 404);
 

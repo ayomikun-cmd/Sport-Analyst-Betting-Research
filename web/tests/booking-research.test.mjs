@@ -240,7 +240,10 @@ test('Ask routes a booking-code trim request through the slip trimmer and return
 
 test('build chooses the highest-probability priced market, mints it, and refuses unavailable selections', async () => {
   const originalFetch = globalThis.fetch;
-  const today = new Date().toISOString().slice(0, 10);
+  // Two hours out, on that kickoff's own Lagos day, so the fixture is still
+  // bookable whatever time the suite runs.
+  const kickoff = Date.now() + 2 * 3_600_000;
+  const today = new Date(kickoff + 3_600_000).toISOString().slice(0, 10);
   let rejectShare = false;
   let marketPreference = 'any';
   let submittedSelections = null;
@@ -275,7 +278,7 @@ test('build chooses the highest-probability priced market, mints it, and refuses
       const event = url.searchParams.get('tournamentId') === 'sr:tournament:17'
         ? [{
           eventId: 'sr:match:98765432',
-          estimateStartTime: Date.parse(`${today}T20:00:00Z`),
+          estimateStartTime: kickoff,
           homeTeamName: 'Alpha United',
           awayTeamName: 'Beta Town',
           markets: [{

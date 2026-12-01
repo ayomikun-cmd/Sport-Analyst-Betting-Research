@@ -1037,11 +1037,12 @@ function renderRecord() {
         <thead><tr><th>Slip</th><th class="num">Odds</th><th class="num">Stake</th><th>Status</th><th></th></tr></thead>
         <tbody>
           ${rows.map((r) => `<tr>
-            <td>${escapeHtml(r.slip)}</td>
+            <td>${escapeHtml(r.slip)}${r.code ? `<br /><span class="hint">${escapeHtml(r.code)}</span>` : ''}</td>
             <td class="num">${price(r.odds)}</td>
             <td class="num">${money(r.stake)}</td>
             <td><span class="pill ${r.status}">${r.status}</span></td>
             <td style="text-align:right">
+              ${r.code && r.status === 'open' ? `<button class="mini" data-check="${escapeHtml(r.id)}" aria-label="Check ${escapeHtml(r.slip)} result on SportyBet">check</button>` : ''}
               ${['won', 'lost', 'push'].map((s) => `<button class="mini" data-settle="${escapeHtml(r.id)}" data-status="${s}" aria-label="Set ${escapeHtml(r.slip)} as ${s}">${s}</button>`).join('')}
               <button class="mini" data-del="${escapeHtml(r.id)}" aria-label="Delete ${escapeHtml(r.slip)}">×</button>
             </td>
@@ -1062,17 +1063,61 @@ function addBet(event) {
 
   const rows = loadRecord();
   if (recordLoadIssue) return toast(recordLoadIssue);
-  rows.unshift({ id: crypto.randomUUID(), slip, odds, stake, status: $('#log-status').value, date: new Date().toISOString() });
+  const rawCode = $('#log-code')?.value.trim() || '';
+  const code = rawCode ? (rawCode.match(/shareCode=([A-Za-z0-9-]+)/i)?.[1] || rawCode).toUpperCase() : '';
+  if (code && !/^[A-Z0-9-]{4,24}$/.test(code)) return toast('That booking code does not look right');
+  rows.unshift({ id: crypto.randomUUID(), slip, odds, stake, status: $('#log-status').value, date: new Date().toISOString(), ...(code ? { code } : {}) });
   try {
     saveRecord(rows);
   } catch (error) {
     return toast(error.message);
   }
   $('#log-slip').value = '';
+  if ($('#log-code')) $('#log-code').value = '';
   $('#log-odds').value = '';
   $('#log-stake').value = '';
   renderRecord();
   toast('Bet logged');
+}
+
+// Settles open bets from the results SportyBet reports on their codes.
+async function checkResults(ids = null) {
+  const rows = loadRecord();
+  if (recordLoadIssue) return toast(recordLoadIssue);
+  const due = rows.filter((r) => r.code && r.status === 'open' && (!ids || ids.includes(r.id)));
+  if (!due.length) return toast('No open bets with a SportyBet code to check');
+  const updates = new Map();
+  const notes = [];
+  for (const row of due) {
+    try {
+      const data = await api('/api/settle', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: row.code }),
+      });
+      if (['won', 'lost', 'push'].includes(data.status)) {
+        // Void legs pay at 1.00, so a winner with voids pays the reduced odds.
+        const odds = data.status === 'won' && data.voids && data.settledOdds > 1 ? data.settledOdds : row.odds;
+        updates.set(row.id, { status: data.status, odds });
+        notes.push(`${row.code}: ${data.status}${odds !== row.odds ? ` at ${price(odds)} (void legs)` : ''}`);
+      } else if (data.status === 'manual') {
+        notes.push(`${row.code}: a half-won or half-lost leg, settle by hand`);
+      } else {
+        notes.push(`${row.code}: ${data.pending} leg(s) still to play`);
+      }
+    } catch (error) {
+      notes.push(`${row.code}: ${error.message}`);
+    }
+  }
+  if (updates.size) {
+    try {
+      saveRecord(loadRecord().map((r) => (updates.has(r.id) ? { ...r, ...updates.get(r.id) } : r)));
+    } catch (error) {
+      return toast(error.message);
+    }
+    renderRecord();
+  }
+  toast(notes.join(' · '));
 }
 
 function settle(id, status) {
@@ -1204,6 +1249,7 @@ function bind() {
   $('#trim-run').addEventListener('click', async () => {
     const code = ($('#slip-input').value.trim() || $('#conversion-code').value.trim()).toUpperCase();
     const target = Number($('#trim-target').value);
+    const cap = $('#trim-mode')?.value === 'cap';
     if (!code) return toast('Paste a SportyBet code or link first');
     if (!(target > 1)) return toast('Give a target price above 1.00');
     rememberCode(code);
@@ -1214,16 +1260,18 @@ function bind() {
       const data = await api('/api/trim', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ code, target }),
+        body: JSON.stringify({ code, target, cap }),
       });
       const swaps = data.swapped || [];
+      const goal = cap ? `at most ${target}` : `target ${target}`;
       out.innerHTML = `
-        <div class="report-head"><span class="tag src">${escapeHtml(code)}</span><span class="tag">target ${target}</span><span class="tag good">${data.kept.length} legs</span>${swaps.length ? `<span class="tag">${swaps.length} swapped</span>` : ''}</div>
-        <div class="verdict"><b>${price(data.combined)}</b><span>${data.reached === false ? `target ${target} not reached · ` : 'trimmed combined · '}${data.dropped} legs cut · ${swaps.length} options swapped</span></div>
+        <div class="report-head"><span class="tag src">${escapeHtml(code)}</span><span class="tag">${goal}</span><span class="tag good">${data.kept.length} legs</span>${swaps.length ? `<span class="tag">${swaps.length} swapped</span>` : ''}</div>
+        <div class="verdict"><b>${price(data.combined)}</b><span>${!data.kept.length ? 'no leg fits · ' : data.reached === false ? `${goal} not reached · ` : 'trimmed combined · '}${data.dropped} legs cut · ${swaps.length} options swapped</span></div>
         ${bookingCodeHtml(data.bookingCode)}
         <p class="booking-note">${escapeHtml(data.bookingCodeMessage || 'No new code was created.')}</p>
         <div class="legs">${data.kept.map((leg) => `<div class="leg${leg.swapped ? ' risk-ok' : ''}"><span>${escapeHtml(leg.event || '')}<br /><span class="hint">${escapeHtml(leg.market || '')} · ${escapeHtml(leg.selection || '')}</span>${leg.swapped ? `<span class="swap-from">was ${escapeHtml(leg.from.market || '')} · ${escapeHtml(leg.from.selection || '')} @ ${price(leg.from.odds)}</span>` : ''}</span><span class="leg-price">${price(leg.odds)}</span><span class="tag">${leg.implied}%</span></div>`).join('')}</div>
         ${swaps.length ? `<div class="swap-line"><b>Swapped, not cut.</b><div class="swap-list">${swaps.map((swap) => `<div class="swap-row"><span>${escapeHtml(swap.event || '')}</span><span class="swap-move"><s>${escapeHtml(swap.from.market || '')} · ${escapeHtml(swap.from.selection || '')} @ ${price(swap.from.odds)}</s><b>${escapeHtml(swap.to.market || '')} · ${escapeHtml(swap.to.selection || '')} @ ${price(swap.to.odds)}</b></span><span class="hint">${escapeHtml(swap.why || '')}</span></div>`).join('')}</div></div>` : ''}
+        ${data.started?.length ? `<div class="warn-line"><b>Already kicked off, left out.</b><span>${data.started.map(escapeHtml).join(' · ')}</span></div>` : ''}
         ${data.avoid.length ? `<div class="warn-line"><b>Cut.</b><span>${data.avoid.map((leg) => `${escapeHtml(leg.event || '')} · ${escapeHtml(leg.selection || '')} (${leg.implied}%)`).join(' · ')}</span></div>` : ''}
         <p class="hint" style="margin-top:10px">${escapeHtml(data.note)}</p>`;
     } catch (error) {
@@ -1364,7 +1412,10 @@ function bind() {
     const file = event.target.files?.[0];
     importRecord(file).finally(() => { event.target.value = ''; });
   });
+  $('#record-check')?.addEventListener('click', () => checkResults());
   $('#log-body').addEventListener('click', (event) => {
+    const checkButton = event.target.closest('[data-check]');
+    if (checkButton) return checkResults([checkButton.dataset.check]);
     const settleButton = event.target.closest('[data-settle]');
     if (settleButton) return settle(settleButton.dataset.settle, settleButton.dataset.status);
     const del = event.target.closest('[data-del]');
