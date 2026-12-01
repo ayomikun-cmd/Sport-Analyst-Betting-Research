@@ -82,3 +82,65 @@ test('Ask answers the Oddslane-style prompts without the AI', async () => {
   const sporty = await ask({ question: 'convert it to SportyBet', lastCode: 'MAG1NM' });
   assert.deepEqual(sporty.data.convert, { code: 'MAG1NM', target: 'sportybet', run: true });
 });
+
+import { favouriteStrength, lagosDay } from '../worker.js';
+
+test('lagosDay uses Nigerian time, not UTC', () => {
+  assert.equal(lagosDay(Date.parse('2026-12-01T23:30:00Z')), '2026-12-02');
+  assert.equal(lagosDay(Date.parse('2026-12-01T22:59:00Z')), '2026-12-01');
+});
+
+test('thin competitions are priced after senior ones', () => {
+  const market = { consensus: { home: 0.7, draw: 0.2, away: 0.1 } };
+  const senior = favouriteStrength({ market, leagueLabel: 'Germany · DFB Pokal' });
+  const youth = favouriteStrength({ market, leagueLabel: 'International Youth · U19 European Championship, Women' });
+  assert.ok(senior > youth);
+});
+
+test('the builder draws on every SportyBet football match that day and skips started ones', async () => {
+  const originalFetch = globalThis.fetch;
+  const now = Date.now();
+  const today = lagosDay(now);
+  // Late kickoffs still on the same Lagos day as now.
+  const dayEnd = Date.parse(`${today}T00:00:00Z`) - 3_600_000 + 86_400_000;
+  const raw = (id, start, label, prices = ['1.30', '5.00', '9.00']) => ({
+    eventId: `sr:match:${id}`,
+    homeTeamName: `Home ${id}`,
+    awayTeamName: `Away ${id}`,
+    estimateStartTime: start,
+    sport: { category: { name: 'Testland', tournament: { name: label } } },
+    markets: [{ id: '1', outcomes: ['Home', 'Draw', 'Away'].map((desc, i) => ({ desc, odds: prices[i] })) }],
+  });
+  const upcoming = [
+    raw(1, now - 30 * 60_000, 'Cup'), // already kicked off
+    ...Array.from({ length: 14 }, (_, i) => raw(10 + i, Math.min(dayEnd - 60_000, now + (20 + i) * 60_000), 'Cup')),
+    raw(99, dayEnd + 3 * 3_600_000, 'Cup'), // next day
+  ];
+  const urls = [];
+  globalThis.fetch = async (input) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    urls.push(url);
+    if (url.pathname.endsWith('/pcUpcomingEvents')) {
+      if (url.searchParams.get('tournamentId')) return new Response(JSON.stringify({ data: { tournaments: [] } }));
+      return new Response(JSON.stringify({ data: { totalNum: upcoming.length, tournaments: [{ events: upcoming }] } }));
+    }
+    return new Response('{}', { status: 503 });
+  };
+  try {
+    const response = await worker.fetch(new Request('https://sa.test/api/build', {
+      method: 'POST',
+      headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+      body: JSON.stringify({ target: 3, day: today }),
+    }), {});
+    const data = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(data));
+    assert.equal(data.fixtures, 14);
+    assert.ok(data.reachedTarget);
+    const ids = data.picks.map((pick) => pick.eventId);
+    assert.ok(!ids.includes('sporty:sr:match:1'));
+    assert.ok(!ids.includes('sporty:sr:match:99'));
+    assert.ok(urls.some((url) => url.searchParams.get('todayGames') === 'true' || url.searchParams.get('timeline')));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

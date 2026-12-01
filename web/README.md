@@ -31,7 +31,7 @@ so instead of filling the space with confident-sounding text.
 | Avoid list | Legs the data argues against, named rather than buried |
 | Trim to a target | Keeps the safest legs until a combined price is reached, swaps a pick for a safer market when the book leans against it, lists swaps and cuts, and creates a new SportyBet code when all kept picks are bookable |
 | Split by kickoff | Groups a slip by the hour each match starts |
-| Build a slip | "Give me 10 odds" → compares SportyBet match result, double chance, half-point handicaps, half-step goal totals, both-teams-to-score and win-to-nil markets; creates a native code when every chosen market is bookable |
+| Build a slip | "Give me 10 odds" (today/tomorrow understood, Lagos time) → draws on every SportyBet football match that day, not only the tracked leagues, skipping anything that has kicked off and pricing senior competitions before youth and lower-tier ones; compares SportyBet match result, double chance, half-point handicaps, half-step goal totals, both-teams-to-score and win-to-nil markets; creates a native code when every chosen market is bookable |
 | Ask desk | Plain-English questions answered from the same computed numbers |
 | Slip lab | Audit, convert at equivalent odds, EV and Kelly stake sizing |
 | My record | Local bet log with settled ROI and win rate |

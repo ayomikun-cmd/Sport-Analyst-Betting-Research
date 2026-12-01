@@ -333,7 +333,7 @@ async function fetchOddsApi(env, key) {
  * SportyBet publishes `probability` per outcome, but we de-vig from the prices
  * ourselves so every book is treated identically.
  */
-function normaliseSportyEvent(raw, key) {
+function normaliseSportyEvent(raw, key, label = null) {
   const league = LEAGUES[key];
   const market1 = (raw.markets || []).find((m) => String(m.id) === '1');
   if (!market1) return null;
@@ -353,8 +353,8 @@ function normaliseSportyEvent(raw, key) {
   return {
     id: `sporty:${raw.eventId}`,
     source: 'sportybet',
-    league: key,
-    leagueLabel: league.label,
+    league: key || 'football',
+    leagueLabel: league?.label || label || 'Football',
     name: `${raw.homeTeamName} vs ${raw.awayTeamName}`,
     start: Number.isFinite(start) ? new Date(start).toISOString() : null,
     status: raw.matchStatus || null,
@@ -396,6 +396,71 @@ async function fetchSportyBet(env, key) {
     }
   }
   memoSet(cacheKey, events, 60 * 1000);
+  return events;
+}
+
+// Nigerian punters mean Lagos time (UTC+1, no daylight saving) by "today".
+const LAGOS_OFFSET_MS = 60 * 60 * 1000;
+export function lagosDay(ms = Date.now()) {
+  return new Date(ms + LAGOS_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+const WIDE_FEED_MAX_PAGES = 8;
+
+/** Every priced football match SportyBet lists for one Lagos day, across all
+ * competitions, not just the tracked leagues. A Tuesday can have one fixture
+ * in the tracked leagues and well over a hundred on SportyBet. */
+async function fetchSportyFootballDay(day) {
+  const today = lagosDay();
+  const wanted = day || today;
+  const cacheKey = `sporty-day:${wanted}`;
+  const cached = memoGet(cacheKey);
+  if (cached) return cached;
+
+  const dayEnd = Date.parse(`${wanted}T00:00:00Z`) - LAGOS_OFFSET_MS + 86_400_000;
+  const hours = Math.ceil((dayEnd - Date.now()) / 3_600_000);
+  if (!(hours > 0)) return [];
+
+  const fetchPage = async (pageNum) => {
+    const url = new URL(`${SPORTYBET_BASE}/pcUpcomingEvents`);
+    url.searchParams.set('sportId', 'sr:sport:1');
+    url.searchParams.set('marketId', '1');
+    url.searchParams.set('pageSize', '100');
+    url.searchParams.set('pageNum', String(pageNum));
+    url.searchParams.set('option', '1');
+    if (wanted === today) url.searchParams.set('todayGames', 'true');
+    else url.searchParams.set('timeline', String(Math.min(hours, 24 * 7)));
+    const res = await fetchWithTimeout(url.toString(), { headers: SPORTYBET_HEADERS });
+    if (!res.ok) throw new Error(`SportyBet ${res.status}`);
+    const data = (await res.json())?.data || {};
+    const raws = (data.tournaments || []).flatMap((tournament) => tournament.events || []);
+    return { total: Number(data.totalNum) || 0, raws };
+  };
+
+  const first = await fetchPage(1);
+  const perPage = Math.max(first.raws.length, 1);
+  const pages = Math.min(WIDE_FEED_MAX_PAGES, Math.ceil(first.total / perPage));
+  const rest = pages > 1
+    ? await mapLimit(Array.from({ length: pages - 1 }, (_, i) => i + 2), 4, async (pageNum) => {
+      try {
+        return (await fetchPage(pageNum)).raws;
+      } catch {
+        return [];
+      }
+    })
+    : [];
+
+  const seen = new Set();
+  const events = [];
+  for (const raw of [...first.raws, ...rest.flat()]) {
+    if (!raw?.eventId || seen.has(raw.eventId)) continue;
+    seen.add(raw.eventId);
+    const category = raw.sport?.category;
+    const label = [category?.name, category?.tournament?.name].filter(Boolean).join(' · ') || null;
+    const event = normaliseSportyEvent(raw, null, label);
+    if (event && event.start && lagosDay(Date.parse(event.start)) === wanted) events.push(event);
+  }
+  memoSet(cacheKey, events, 120 * 1000);
   return events;
 }
 
@@ -1414,7 +1479,9 @@ async function handleAsk(request, env) {
       },
       body: JSON.stringify({
         ...buildRequest,
-        day: String(body.day || '').slice(0, 10),
+        day: /\btomorrow\b/i.test(question) ? lagosDay(Date.now() + 86_400_000)
+          : /\b(today|tonight)\b/i.test(question) ? lagosDay()
+            : String(body.day || '').slice(0, 10),
       }),
     }), env);
     const build = await buildResponse.json().catch(() => ({}));
@@ -2955,6 +3022,21 @@ const BUILD_MIN_LEG_PRICE = 1.20;
 const BUILD_MAX_LEG_PRICE = 4.00;
 const BUILD_MAX_FAIR = 0.90;
 const MAX_BUILD_LEGS = 10;
+// Market-tree lookups per build. Keeps a build (feed pages + trees + the code
+// itself) under Cloudflare's 50-subrequest limit on the free plan.
+const BUILD_TREE_BUDGET = 24;
+
+// Youth, women's-qualifier, reserve and lower-tier markets are thin: prices
+// move on little money and results data is patchy. They stay eligible but are
+// priced only after senior competitions have had first call on the budget.
+const THIN_COMPETITION = /\b(women|u-?1\d|u-?2[0-3]|youth|reserves?|amateur|regional|[2-9]\. ?division|division [2-9]|liga [3-9]|oberliga|srl|simulated|esoccer)\b/i;
+
+export function favouriteStrength(event) {
+  const fair = event.market?.consensus || {};
+  const strength = Math.max(fair.home || 0, fair.away || 0);
+  const tracked = Boolean(LEAGUES[event.league]);
+  return strength + (tracked ? 0.05 : 0) - (THIN_COMPETITION.test(event.leagueLabel || '') ? 0.3 : 0);
+}
 
 /** The catalogue entry for a market, by name first and then by known id. */
 function classifyMarket(market) {
@@ -3177,26 +3259,45 @@ async function handleBuild(request, env) {
     return json({ error: 'Choose a supported market preference' }, 400);
   }
 
-  const packs = await Promise.all(FOOTBALL_LEAGUES.map(async (key) => {
-    try {
-      const { events } = await loadEventsCached(env, key);
-      return events
-        .filter((event) => !event.completed && event.market && event.start)
-        .map((event) => ({ ...event, leagueLabel: LEAGUES[key].label, league: key }));
-    } catch {
-      return [];
-    }
-  }));
+  const wantedDay = /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : lagosDay();
+  // Only fixtures that can still be booked: a leg that has kicked off cannot
+  // go on a pre-match code.
+  const bookable = (event) => !event.completed && event.market && event.start
+    && Date.parse(event.start) > Date.now() + 5 * 60 * 1000
+    && lagosDay(Date.parse(event.start)) === wantedDay;
 
-  const pool = packs.flat().filter((event) => {
-    if (!day) return true;
-    return new Date(event.start).toISOString().slice(0, 10) === day;
-  });
-  if (!pool.length) return json({ error: 'No priced fixtures on that day across the tracked leagues' }, 404);
+  // All of SportyBet's football for the day first; the tracked leagues are a
+  // subset of it, so they are only fetched when the wide feed is thin.
+  let wide = [];
+  try {
+    wide = (await fetchSportyFootballDay(wantedDay)).filter(bookable);
+  } catch (error) {
+    console.error('SportyBet wide football feed failed:', error);
+  }
+  let tracked = [];
+  if (wide.length < 12) {
+    const packs = await Promise.all(FOOTBALL_LEAGUES.map(async (key) => {
+      try {
+        const { events } = await loadEventsCached(env, key);
+        return events.map((event) => ({ ...event, leagueLabel: LEAGUES[key].label, league: key }));
+      } catch {
+        return [];
+      }
+    }));
+    tracked = packs.flat().filter(bookable);
+  }
+  const byId = new Map();
+  for (const event of [...tracked, ...wide]) if (!byId.has(event.id)) byId.set(event.id, event);
+  const pool = [...byId.values()];
+  if (!pool.length) {
+    return json({ error: `No football fixtures left to book on ${wantedDay}. Try a later day.` }, 404);
+  }
 
   let marketTreeFailures = 0;
   const eventChoices = await mapLimit(
-    pool.slice().sort((a, b) => new Date(a.start) - new Date(b.start)).slice(0, 24),
+    // Market trees are one fetch each, so spend them on the fixtures where the
+    // book is most decided (strongest de-vigged favourite), not the earliest.
+    pool.slice().sort((a, b) => favouriteStrength(b) - favouriteStrength(a)).slice(0, BUILD_TREE_BUDGET),
     6,
     async (event) => {
       const nativeEventId = event.source === 'sportybet' && /^sporty:sr:match:\d+$/.test(event.id)
@@ -3336,10 +3437,11 @@ async function handleBuild(request, env) {
     target,
     marketPreference,
     reachedTarget,
-    day: day || new Date().toISOString().slice(0, 10),
+    day: wantedDay,
     combined: Number(combined.toFixed(2)),
     picks: picked,
     considered: candidates.length,
+    fixtures: pool.length,
     bookingCode,
     bookingCodeMessage,
     note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested. Probabilities are bookmaker-derived and are not guarantees.${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}`,
