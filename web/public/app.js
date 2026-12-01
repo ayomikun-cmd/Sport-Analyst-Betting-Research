@@ -502,6 +502,7 @@ async function runSlip(code) {
       body: JSON.stringify({ code, sport: state.sport }),
     });
     if (requestId !== latestSlipRequest) return;
+    rememberCode(code);
     renderSlip(data);
   } catch (error) {
     if (requestId === latestSlipRequest) {
@@ -639,6 +640,7 @@ let codeConvertSwaps = [];
 async function runCodeConvert(swaps = codeConvertSwaps) {
   const code = $('#conversion-code').value.trim();
   if (!code) return toast('Paste a booking code or link');
+  rememberCode(code);
   codeConvertSwaps = swaps;
   const button = $('#convert-code-run');
   const out = $('#conversion-out');
@@ -714,6 +716,34 @@ async function runCombineCodes(create = false) {
 let latestAskRequest = 0;
 const ASK_REQUEST_BODY_BUDGET = 3500;
 
+// The last code read, trimmed or converted, so Ask understands "this slip".
+const LAST_CODE_KEY = 'sa.lastCode';
+function rememberCode(code) {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9-]{4,24}$/.test(clean)) return;
+  try { localStorage.setItem(LAST_CODE_KEY, clean); } catch { /* storage off */ }
+}
+function recallCode() {
+  try { return localStorage.getItem(LAST_CODE_KEY) || ''; } catch { return ''; }
+}
+
+const ASK_EXAMPLES = [
+  'trim this slip below 20 odds',
+  'give me 50 odds soccer today',
+  'convert MAG1NM to SportyBet',
+  'which football games today have corner data?',
+  'trim MAG1NM to 10 odds',
+  'is there value in Arsenal\'s next game?',
+];
+function rotateAskPlaceholder() {
+  const input = $('#ask-input');
+  if (!input) return;
+  let index = 0;
+  const show = () => { input.placeholder = `Ask anything… try "${ASK_EXAMPLES[index % ASK_EXAMPLES.length]}"`; index += 1; };
+  show();
+  setInterval(() => { if (document.activeElement !== input && !input.value) show(); }, 4000);
+}
+
 function renderAskThread() {
   const thread = $('#ask-thread');
   thread.innerHTML = state.askMessages.map((message) => {
@@ -727,7 +757,7 @@ function renderAskThread() {
       ${build.bookingCodeMessage ? `<p class="booking-note">${escapeHtml(build.bookingCodeMessage)}</p>` : ''}
       ${build.note ? `<p class="hint">${escapeHtml(build.note)}</p>` : ''}` : '';
     const trimHtml = trim ? `
-      <div class="verdict"><b>${price(trim.combined)}</b><span>combined odds · target ${price(trim.target)} ${trim.reached ? 'met' : 'not reached'} · ${trim.kept.length} legs kept</span></div>
+      <div class="verdict"><b>${price(trim.combined)}</b><span>combined odds · ${trim.cap ? `limit ${price(trim.target)} ${trim.reached ? 'kept' : 'not possible'}` : `target ${price(trim.target)} ${trim.reached ? 'met' : 'not reached'}`} · ${trim.kept.length} legs kept</span></div>
       ${bookingCodeHtml(trim.bookingCode)}
       ${!trim.bookingCode && trim.bookingCodeMessage ? `<p class="booking-note">${escapeHtml(trim.bookingCodeMessage)}</p>` : ''}
       <div class="legs">${trim.kept.map((leg) => `<div class="leg${leg.swapped ? ' risk-ok' : ''}"><span>${escapeHtml(leg.event || '')}<br /><span class="hint">${escapeHtml(leg.market || 'Market')} · ${escapeHtml(leg.selection || 'pick')}</span>${leg.swapped ? `<span class="swap-from">was ${escapeHtml(leg.from.market || '')} · ${escapeHtml(leg.from.selection || '')} @ ${price(leg.from.odds)}</span>` : ''}</span><span class="leg-price">${price(leg.odds)}</span><span class="tag">${leg.implied}%</span></div>`).join('')}</div>
@@ -746,6 +776,7 @@ function askRequestBody(question) {
     sport: $('#ask-sport').value,
     day: state.day,
     eventId: state.askEvent?.id,
+    lastCode: recallCode(),
     history,
   };
   let body = JSON.stringify(payload);
@@ -770,6 +801,12 @@ async function runAsk(question) {
       body: askRequestBody(askQuestion),
     });
     if (requestId !== latestAskRequest) return;
+    if (data.code) rememberCode(data.code);
+    if (data.convert) {
+      $('#conversion-code').value = data.convert.code;
+      if ($('#conversion-target')) $('#conversion-target').value = data.convert.target;
+      if (data.convert.run) runCodeConvert([]);
+    }
     if (!data.answer) {
       state.askMessages.push({ role: 'assistant', content: data.aiError || 'No answer returned.' });
       renderAskThread();
@@ -1169,6 +1206,7 @@ function bind() {
     const target = Number($('#trim-target').value);
     if (!code) return toast('Paste a SportyBet code or link first');
     if (!(target > 1)) return toast('Give a target price above 1.00');
+    rememberCode(code);
     const out = $('#trim-out');
     out.className = 'panel';
     out.innerHTML = '<div class="skeleton" style="height:120px"></div>';
@@ -1280,6 +1318,7 @@ function bind() {
     }
   });
 
+  rotateAskPlaceholder();
   $('#ask-form').addEventListener('submit', (event) => {
     event.preventDefault();
     const question = $('#ask-input').value.trim();

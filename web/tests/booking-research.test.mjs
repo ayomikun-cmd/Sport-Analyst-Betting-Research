@@ -174,6 +174,7 @@ test('Ask parses a slip-trim command as a target-odds operation, not a new build
   assert.deepEqual(parseAskTrimRequest('QRD8WL trim this down to the best 20 odds'), {
     code: 'QRD8WL',
     target: 20,
+    cap: false,
   });
   assert.equal(parseAskTrimRequest('Build me a 20 odds football slip'), null);
 });

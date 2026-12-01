@@ -152,7 +152,7 @@ function fairFromPrices(prices) {
  * Consensus is the average vig-free probability, so it is an estimate of the
  * market's true opinion rather than one book's opinion.
  */
-function analyseBooks(books, hasDraw) {
+export function analyseBooks(books, hasDraw) {
   const outcomes = hasDraw ? ['home', 'draw', 'away'] : ['home', 'away'];
   const usable = books.filter((b) => outcomes.every((k) => Number.isFinite(b[k]) && b[k] > 1));
   if (!usable.length) return null;
@@ -160,7 +160,6 @@ function analyseBooks(books, hasDraw) {
   const consensus = {};
   const implied = {};
   const best = {};
-  const marginSum = { value: 0 };
 
   for (const key of outcomes) {
     let fairTotal = 0;
@@ -179,10 +178,6 @@ function analyseBooks(books, hasDraw) {
         bestBook = book.book;
       }
     }
-    const marginCalc = fairFromPrices(
-      Object.fromEntries(outcomes.map((k) => [k, usable[0][k]])),
-    );
-    marginSum.value += marginCalc ? marginCalc.margin : 0;
     consensus[key] = fairTotal / usable.length;
     implied[key] = impliedTotal / usable.length;
     best[key] = { price: bestPrice, book: bestBook };
@@ -206,7 +201,12 @@ function analyseBooks(books, hasDraw) {
     arb,
     occurrence: usable.length,
     lineShop: usable.length > 1,
-    averageMargin: marginSum.value / usable.length,
+    // One margin per book, averaged. Summing inside the outcome loop counted
+    // the first book's margin once per outcome (3x on a 1X2 market).
+    averageMargin: usable.reduce((sum, book) => {
+      const calc = fairFromPrices(Object.fromEntries(outcomes.map((k) => [k, book[k]])));
+      return sum + (calc ? calc.margin : 0);
+    }, 0) / usable.length,
   };
 }
 
@@ -1211,17 +1211,18 @@ const ASK_NOISE = new Set([
   'football', 'soccer', 'basketball', 'nba', 'hockey', 'nhl', 'baseball', 'mlb', 'nfl',
   'american', 'corner', 'corners', 'draw', 'win', 'winner', 'score', 'scoring', 'goal',
   'goals', 'team', 'teams', 'over', 'under', 'double', 'chance', 'handicap', 'total',
+  'tonight', 'weekend', 'now', 'some', 'any', 'good', 'solid', 'sure',
 ]);
 
 function askTeamQuery(question) {
-  return tokens(question).filter((token) => !ASK_NOISE.has(token) && !/^\d+$/.test(token)).join(' ');
+  return tokens(question)
+    .filter((token) => !ASK_NOISE.has(token) && !/^\d+k?$/.test(token) && !/^[o0]dds?$/.test(token) && !/^\d+[o0]dds?$/.test(token))
+    .join(' ');
 }
 
 function parseAskBuildRequest(question) {
   if (!/\b(build|make|create|generate|give me)\b/i.test(question)) return null;
-  const targetMatch = String(question).match(/\b(\d+(?:\.\d+)?)\s*(?:combined\s*)?odds\b/i);
-  if (!targetMatch) return null;
-  const target = Number(targetMatch[1]);
+  const target = askOddsTarget(question);
   if (!(target >= 1.2 && target <= 5000)) return null;
   const marketPreference = /\b(draw no bet|dnb)\b/i.test(question) ? 'draw-no-bet'
     : /\b(team to score|score a goal|to score a goal|1\+ goal)\b/i.test(question) ? 'team-to-score'
@@ -1230,20 +1231,79 @@ function parseAskBuildRequest(question) {
   return { target, marketPreference };
 }
 
-export function parseAskTrimRequest(question) {
-  const text = String(question || '');
-  if (!/\b(trim|shorten|reduce|cut down)\b/i.test(text)) return null;
-  const targetMatch = text.match(/\b(\d+(?:\.\d+)?)\s*(?:combined\s*)?odds\b/i);
-  if (!targetMatch) return null;
-  const target = Number(targetMatch[1]);
-  if (!(target >= 1.2 && target <= 100000)) return null;
+// "50 odds", "50-odds", "50odds", the common "50-0dds" typo, "1k odds", "20x odds".
+const ODDS_TARGET = /(?:^|[^\w.])(\d+(?:\.\d+)?)\s*(k)?[\s-]*(?:x\s*)?(?:combined\s*)?[o0]dds?\b/i;
 
+export function askOddsTarget(question) {
+  const match = String(question || '').match(ODDS_TARGET);
+  if (!match) return null;
+  const target = Number(match[1]) * (match[2] ? 1000 : 1);
+  return Number.isFinite(target) ? target : null;
+}
+
+const CAP_WORDS = /\b(below|under|at most|max(?:imum)?|no more than|not more than|less than|lower than|within|not above|not over)\b/i;
+const BOOK_WORDS = /^(sporty(?:bet)?|bet9ja|1xbet|22bet|betking|bet365|msport|nairabet|merrybet|betway|gokabet|paripesa|melbet|betano)$/i;
+
+// A code-shaped token in free text. Odds phrases ("50-0dds"), bookmaker names
+// and tipster handles written in mixed case ("SureOdds247") are not codes.
+export function askCodeIn(question) {
+  const text = String(question || '');
   const url = text.match(/https?:\/\/\S+/i)?.[0];
   const fromUrl = url ? extractBookingCode(url) : '';
-  const token = text.match(/\b[A-Za-z0-9-]{4,24}\b/g)?.find((value) => /[a-z]/i.test(value) && /\d/.test(value));
-  const code = (fromUrl || token || '').toUpperCase();
-  if (!code || !CODE_SHAPE.test(code)) return null;
-  return { code, target };
+  if (fromUrl && CODE_SHAPE.test(fromUrl)) return fromUrl.toUpperCase();
+  const token = (text.match(/\b[A-Za-z0-9]{4,24}\b/g) || []).find((value) => (
+    /[a-z]/i.test(value) && /\d/.test(value)
+    && !/[o0]dds?$/i.test(value)
+    && !BOOK_WORDS.test(value)
+    && !(/[a-z]/.test(value) && /[A-Z]/.test(value))
+  ));
+  return token ? token.toUpperCase() : '';
+}
+
+function lastCodeFrom(value) {
+  const code = extractBookingCode(value || '');
+  return code && CODE_SHAPE.test(code) ? code.toUpperCase() : '';
+}
+
+// Returns null when the question is not a trim, { needCode: true } when it is
+// one but no code was given or remembered, else { code, target, cap }.
+export function parseAskTrimRequest(question, { lastCode = '' } = {}) {
+  const text = String(question || '');
+  if (!/\b(trim|shorten|reduce|cut(?: down)?|bring (?:it )?down)\b/i.test(text)) return null;
+  const target = askOddsTarget(text);
+  if (!(target >= 1.2 && target <= 100000)) return null;
+  const cap = CAP_WORDS.test(text);
+  const code = askCodeIn(text) || lastCodeFrom(lastCode);
+  if (!code || !CODE_SHAPE.test(code)) return { needCode: true, target, cap };
+  return { code, target, cap };
+}
+
+// "how has SureOdds247 done this month", "is @tipster any good". Picks are not
+// logged before kickoff here, so there is no honest record to quote.
+export function parseAskTipster(question) {
+  const text = String(question || '');
+  const handle = text.match(/@([A-Za-z0-9_]{2,30})/)?.[1]
+    || (text.match(/\b[A-Za-z0-9_]{4,30}\b/g) || []).find((token) => (
+      /[a-z]/.test(token) && /[A-Z]/.test(token) && /\d/.test(token)
+    ));
+  const asksRecord = /\b(how (?:has|have|is|did|does)|record|win ?rate|hit ?rate|roi|done|doing|performed|performing|any good|legit|reliable)\b/i.test(text);
+  if (/\b(tipsters?|cappers?|punters?)\b/i.test(text) && asksRecord) return { handle: handle || null };
+  if (handle && asksRecord) return { handle };
+  return null;
+}
+
+// "convert 23C8KF9F to SportyBet", "convert this to bet9ja".
+export function parseAskConvert(question, { lastCode = '' } = {}) {
+  const text = String(question || '');
+  const verb = text.match(/\b(convert|transfer|move|switch|rebook)\b/i)?.[1]?.toLowerCase();
+  if (!verb) return null;
+  const to = text.match(/\b(?:to|into|for|on)\s+(sporty(?:bet)?|bet9ja|1xbet|22bet|betking|bet365|msport|nairabet|merrybet|betway|gokabet|paripesa|melbet|betano)\b/i)?.[1] || '';
+  // "move"/"switch" are everyday words ("will the odds move"); only treat them
+  // as a conversion when a destination book is named.
+  if ((verb === 'move' || verb === 'switch') && !to) return null;
+  const code = askCodeIn(text) || lastCodeFrom(lastCode);
+  const target = /^sporty/i.test(to) ? 'sportybet' : to.toLowerCase();
+  return { code: code || null, target: target || 'sportybet' };
 }
 
 function askLeagueKeys(sport, question) {
@@ -1272,7 +1332,49 @@ async function handleAsk(request, env) {
 
   const question = String(body.question || '').slice(0, 400).trim();
   if (!question) return json({ error: 'Ask a question first' }, 400);
-  const trimRequest = parseAskTrimRequest(question);
+  const lastCode = lastCodeFrom(String(body.lastCode || '').slice(0, 200));
+
+  const tipster = parseAskTipster(question);
+  if (tipster) {
+    const who = tipster.handle ? `${tipster.handle}'s` : 'a tipster\'s';
+    return json({
+      answer: `I can't give you ${who} record honestly. Sport Analyst doesn't log tipsters' picks before kickoff, and a record rebuilt from screenshots after the results are known is easy to cherry-pick. If you paste one of their codes, I'll read each leg against the live price, form and head-to-head. For your own bets, use My record, which keeps stake, odds and ROI.`,
+      aiError: null,
+      event: null,
+    });
+  }
+
+  const convertRequest = parseAskConvert(question, { lastCode });
+  if (convertRequest) {
+    if (!convertRequest.code) {
+      return json({ answer: 'Paste the booking code you want converted, e.g. "convert MAG1NM to SportyBet".', aiError: null, event: null });
+    }
+    if (convertRequest.target !== 'sportybet') {
+      return json({
+        answer: `I can't create a ${convertRequest.target === 'bet9ja' ? 'Bet9ja' : convertRequest.target} code. No Nigerian bookmaker apart from SportyBet lets outside apps book a slip, so SportyBet is the only destination here. I can read ${convertRequest.code} if it's a SportyBet or Bet9ja code and rebuild it as a SportyBet code. Ask "convert ${convertRequest.code} to SportyBet", or open it in Convert to copy the legs out by hand.`,
+        aiError: null,
+        event: null,
+        convert: { code: convertRequest.code, target: 'sportybet', run: false },
+        code: convertRequest.code,
+      });
+    }
+    return json({
+      answer: `Converting ${convertRequest.code} to SportyBet in the Convert panel. Every leg that carries over is matched to the same fixture and market. Anything that can't be matched is listed with the reason.`,
+      aiError: null,
+      event: null,
+      convert: { code: convertRequest.code, target: 'sportybet', run: true },
+      code: convertRequest.code,
+    });
+  }
+
+  const trimRequest = parseAskTrimRequest(question, { lastCode });
+  if (trimRequest?.needCode) {
+    return json({
+      answer: `Which slip? Paste the code with the request, e.g. "trim MAG1NM ${trimRequest.cap ? 'below' : 'to'} ${trimRequest.target} odds". Once you've opened or trimmed a code here, "this slip" means that code.`,
+      aiError: null,
+      event: null,
+    });
+  }
   if (trimRequest) {
     const targetUrl = new URL(request.url);
     targetUrl.pathname = '/api/trim';
@@ -1287,12 +1389,15 @@ async function handleAsk(request, env) {
     const trim = await trimResponse.json().catch(() => ({}));
     if (!trimResponse.ok) return json({ error: trim.error || 'Could not trim the slip' }, trimResponse.status);
     const result = Number(trim.combined).toFixed(2);
-    const reached = trim.reached ? 'met' : 'did not reach';
     const codeStatus = trim.bookingCode
-      ? 'A new SportyBet code is ready to load and review; no bet was placed.'
+      ? 'A new SportyBet code is ready to load and review. No bet was placed.'
       : 'No new SportyBet code was created.';
-    const answer = `I trimmed ${trimRequest.code} to ${result} combined odds, ${reached} the ${trimRequest.target} target, and kept ${trim.kept.length} leg(s). ${codeStatus}`;
-    return json({ answer, aiError: null, event: null, trim });
+    const answer = !trim.kept.length
+      ? `No leg on ${trimRequest.code} fits ${trimRequest.cap ? 'under' : 'toward'} ${trimRequest.target} odds, so there is nothing to keep.`
+      : trimRequest.cap
+        ? `I trimmed ${trimRequest.code} to ${result} combined odds, at or under your ${trimRequest.target} limit, and kept the ${trim.kept.length} safest leg(s). ${codeStatus}`
+        : `I trimmed ${trimRequest.code} to ${result} combined odds, ${trim.reached ? 'met' : 'did not reach'} the ${trimRequest.target} target, and kept ${trim.kept.length} leg(s). ${codeStatus}`;
+    return json({ answer, aiError: null, event: null, trim, code: trimRequest.code });
   }
   const sport = String(body.sport || 'all').toLowerCase();
   const buildRequest = parseAskBuildRequest(question);
@@ -3704,6 +3809,9 @@ async function handleTrim(request, env) {
 
   const code = extractBookingCode(body.code).slice(0, 24);
   const target = Number(body.target);
+  // cap: true keeps the slip at or under the target ("below 20 odds") instead
+  // of building up to it.
+  const cap = body.cap === true;
   if (!code) return json({ error: 'Paste the code first' }, 400);
   if (!(target >= 1.2 && target <= 100000)) return json({ error: 'Give a target combined price between 1.20 and 100,000' }, 400);
 
@@ -3778,7 +3886,9 @@ async function handleTrim(request, env) {
   const kept = [];
   let combined = 1;
   for (const leg of effective) {
-    if (combined >= target) break;
+    if (cap) {
+      if (combined * leg.odds > target) continue;
+    } else if (combined >= target) break;
     kept.push(leg);
     combined *= leg.odds;
   }
@@ -3815,8 +3925,9 @@ async function handleTrim(request, env) {
   return json({
     code,
     target,
+    cap,
     combined: trimmed,
-    reached: combined >= target,
+    reached: cap ? kept.length > 0 && combined <= target : combined >= target,
     bookingCode,
     bookingCodeMessage,
     kept: kept.map((leg) => ({
@@ -3843,7 +3954,9 @@ async function handleTrim(request, env) {
     swapMs: Date.now() - swapStartedAt,
     dropped: dropped.length,
     avoid: weakest,
-    note: 'Legs are kept safest-first by implied probability until the target is met. Where a pick is the side SportyBet\'s own de-vig leans against, the safer market on the same fixture is substituted from its live market tree — those prices and swaps are listed separately from the legs that were cut.',
+    note: cap
+      ? 'Legs are kept safest-first by implied probability while the combined price stays at or under the limit; a leg that would push it over is skipped. Where a pick is the side SportyBet\'s own de-vig leans against, the safer market on the same fixture is substituted from its live market tree.'
+      : 'Legs are kept safest-first by implied probability until the target is met. Where a pick is the side SportyBet\'s own de-vig leans against, the safer market on the same fixture is substituted from its live market tree — those prices and swaps are listed separately from the legs that were cut.',
   });
 }
 
