@@ -662,6 +662,10 @@ async function runCodeConvert(swaps = codeConvertSwaps) {
       note: data.note || data.error,
       supportMessage: 'SportyBet and Bet9ja source slips are supported. BetKing, GokaBet and 1xBet codes cannot yet be read or minted.',
     }, `${data.sourceBook} → ${data.targetBook}`);
+    // The report lands well below the form, so without this the button looks
+    // like it did nothing. Instant, not smooth: a jump is not lost when the
+    // animation cannot run (background tab, reduced motion, no frames yet).
+    out.scrollIntoView({ block: 'start', behavior: 'instant' });
   } catch (error) {
     out.className = 'panel empty-state';
     out.textContent = error.message;
