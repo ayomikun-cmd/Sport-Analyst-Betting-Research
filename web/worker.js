@@ -44,11 +44,11 @@ const LEAGUES = {
   portugal:   { label: 'Portuguese Primeira Liga', sport: 'soccer',    espn: 'por.1',          odds: null,                          sporty: 238 },
   turkey:     { label: 'Turkish Super Lig',     sport: 'soccer',     espn: 'tur.1',          odds: null,                          sporty: 52 },
   scotland:   { label: 'Scottish Premiership',  sport: 'soccer',     espn: 'sco.1',          odds: null,                          sporty: 36 },
-  austria:    { label: 'Austrian Bundesliga',   sport: 'soccer',     espn: 'aut.1',          odds: null,                          sporty: null },
+  austria:    { label: 'Austrian Bundesliga',   sport: 'soccer',     espn: 'aut.1',          odds: null,                          sporty: 45 },
   switzerland:{ label: 'Swiss Super League',    sport: 'soccer',     espn: 'sui.1',          odds: null,                          sporty: 215 },
   denmark:    { label: 'Danish Superliga',      sport: 'soccer',     espn: 'den.1',          odds: null,                          sporty: 39 },
   sweden:     { label: 'Swedish Allsvenskan',   sport: 'soccer',     espn: 'swe.1',          odds: null,                          sporty: 40 },
-  poland:     { label: 'Polish Ekstraklasa',    sport: 'soccer',     espn: 'pol.1',          odds: null,                          sporty: null },
+  poland:     { label: 'Polish Ekstraklasa',    sport: 'soccer',     espn: 'pol.1',          odds: null,                          sporty: 202 },
   nba:        { label: 'NBA',                   sport: 'basketball', espn: 'nba',            odds: 'basketball_nba',              sporty: null },
   nfl:        { label: 'NFL',                   sport: 'football',   espn: 'nfl',            odds: 'americanfootball_nfl',        sporty: null },
   mlb:        { label: 'MLB',                   sport: 'baseball',   espn: 'mlb',            odds: 'baseball_mlb',                sporty: null },
@@ -2098,7 +2098,7 @@ async function resolveBet9jaCode(code) {
 
 /* ------------------------------------- Bet9ja leg -> real SportyBet selection */
 
-const sportyIndexCache = { at: 0, events: [] };
+const sportySearchCache = new Map();
 
 const TEAM_TOKEN_ALIASES = { utd: 'united', fc: '', cf: '', afc: '', sc: '', ac: '', cd: '', club: '', calcio: '' };
 
@@ -2135,53 +2135,58 @@ function teamMatchScore(a, b) {
 }
 
 /** Soccer fixtures SportyBet is currently listing, paged once and cached. */
-async function sportyFixtureIndex() {
-  if (Date.now() - sportyIndexCache.at < 5 * 60_000 && sportyIndexCache.events.length) {
-    return sportyIndexCache.events;
-  }
-  const pages = await mapLimit([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 5, async (pageNum) => {
-    const url = new URL(`${SPORTYBET_BASE}/pcUpcomingEvents`);
-    url.searchParams.set('sportId', 'sr:sport:1');
-    url.searchParams.set('marketId', '1');
-    url.searchParams.set('pageSize', '100');
-    url.searchParams.set('pageNum', String(pageNum));
-    url.searchParams.set('option', '1');
-    url.searchParams.set('productId', '3');
-    try {
-      const res = await fetchWithTimeout(url.toString(), {
-        headers: SPORTYBET_HEADERS,
-        signal: AbortSignal.timeout(12_000),
-      });
-      const payload = await res.json().catch(() => null);
-      return Array.isArray(payload?.data?.tournaments) ? payload.data.tournaments : [];
-    } catch {
-      return [];
-    }
-  });
+/** SportyBet's own search, so a lookup never depends on paging the whole card. */
+async function searchSportyFixtures(term) {
+  const clean = String(term || '').trim();
+  const cacheKey = sportyTeamKey(clean);
+  if (!cacheKey) return [];
+  const cached = sportySearchCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 5 * 60_000) return cached.events;
 
-  const events = [];
-  const seen = new Set();
-  for (const tournaments of pages) {
-    for (const tournament of tournaments) {
-      for (const event of tournament.events || []) {
-        const id = String(event.eventId || '');
-        if (!id || seen.has(id)) continue;
-        seen.add(id);
+  const url = new URL(`${SPORTYBET_BASE}/search`);
+  url.searchParams.set('q', clean);
+  url.searchParams.set('productId', '3');
+  url.searchParams.set('pageSize', '10');
+  url.searchParams.set('pageNum', '1');
+  url.searchParams.set('sportId', 'sr:sport:1');
+  url.searchParams.set('marketId', '1');
+  url.searchParams.set('option', '1');
+
+  let events = [];
+  try {
+    const res = await fetchWithTimeout(url.toString(), {
+      headers: SPORTYBET_HEADERS,
+      signal: AbortSignal.timeout(12_000),
+    });
+    const payload = await res.json().catch(() => null);
+    for (const group of payload?.data?.results || []) {
+      for (const match of group.matches?.upcoming || []) {
+        if (!match.eventId) continue;
         events.push({
-          id,
-          home: event.homeTeamName || '',
-          away: event.awayTeamName || '',
-          start: Number(event.estimateStartTime) || null,
-          league: tournament.name || null,
+          id: String(match.eventId),
+          home: match.homeTeamName || '',
+          away: match.awayTeamName || '',
+          start: Number(match.estimateStartTime) || null,
+          league: match.sport?.category?.tournament?.name || null,
         });
       }
     }
+  } catch {
+    events = [];
   }
-  if (events.length) {
-    sportyIndexCache.at = Date.now();
-    sportyIndexCache.events = events;
-  }
+  if (sportySearchCache.size > 500) sportySearchCache.clear();
+  sportySearchCache.set(cacheKey, { at: Date.now(), events });
   return events;
+}
+
+async function findSportyFixture(leg) {
+  const cleaned = (name) => {
+    const tokens = teamTokens(name);
+    return [...tokens.base, tokens.age].filter(Boolean).join(' ');
+  };
+  const queries = [...new Set([cleaned(leg.home), cleaned(leg.away)].filter(Boolean))];
+  const results = await Promise.all(queries.map((term) => searchSportyFixtures(term)));
+  return matchSportyFixture(results.flat(), leg);
 }
 
 function matchSportyFixture(events, leg) {
@@ -2241,16 +2246,20 @@ function findSportyOutcome(leg, tree) {
   return null;
 }
 
-async function mapBet9jaLeg(leg, events) {
+async function mapBet9jaLeg(leg) {
   if (leg.sportId && leg.sportId !== 1) {
     return { ...leg, sourceSelection: null, mapReason: 'Only football legs can be carried to SportyBet here.' };
   }
-  const event = matchSportyFixture(events, leg);
+  const event = await findSportyFixture(leg);
   if (!event) {
+    const kickoff = leg.kickoff ? Date.parse(leg.kickoff) : NaN;
+    const started = Number.isFinite(kickoff) && kickoff < Date.now();
     return {
       ...leg,
       sourceSelection: null,
-      mapReason: `No SportyBet fixture matched "${leg.event}" — it may not be listed there, or the names differ too far.`,
+      mapReason: started
+        ? `"${leg.event}" has already kicked off, so SportyBet no longer lists it — a booking code cannot include a started match.`
+        : `No SportyBet fixture matched "${leg.event}" — it may not be listed there, or the names differ too far.`,
     };
   }
   const fixture = `${event.home} v ${event.away}`;
@@ -2360,8 +2369,7 @@ async function handleCodeConvert(request) {
   // to a real SportyBet fixture and market. Whatever maps is carried forward;
   // the rest keep a per-leg reason instead of failing the whole slip.
   if (sourceBook === 'Bet9ja') {
-    const events = await sportyFixtureIndex();
-    legs = await mapLimit(legs, 4, (leg) => mapBet9jaLeg(leg, events));
+    legs = await mapLimit(legs, 4, (leg) => mapBet9jaLeg(leg));
   }
 
   const complete = (leg) => Boolean(
@@ -2710,9 +2718,6 @@ async function handleOdds(url, env) {
         source: 'mixed',
         multiBook: false,
         pricedEvents: merged.length,
-        // Leagues that actually returned a priced fixture; the client hides
-        // chips for anything missing so no league opens on an empty board.
-        leagues: [...new Set(merged.map((event) => event.league))],
         updated: new Date().toISOString(),
         events: merged.slice(0, 240),
       };

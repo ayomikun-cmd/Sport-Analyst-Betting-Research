@@ -999,3 +999,4 @@ table.log tr:last-child td { border-bottom: 0; }
   .two-col { gap: 18px; }
   .stat-row { grid-template-columns: repeat(3, 1fr); }
 }
+

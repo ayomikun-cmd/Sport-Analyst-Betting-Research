@@ -119,18 +119,21 @@ assets live in `public/`; all routes and adapters live in `worker.js`.
 
 ---
 
-## Package layout
+## Repository layout
 
 ```
-worker.js              routes, feed adapters, maths and prompts
-public/                app shell, styles and browser logic
-migrations/            D1 schema foundation for the planned social feed
+worker.js              all routes, feed adapters, maths, prompts
+public/index.html      the app shell
+public/style.css       red/black theme, motion, layout
+public/app.js          client logic: feed, days, research, slip, build
+public/img/logo.svg    the shield mark
+migrations/            D1 schema for the planned manual tipster feed
 scripts/               AI key checks and setup helpers
-tests/                 Worker, booking and UI regression tests
+web/                   the Worker build published from this repo
 ```
 
-The original Reflex/Python research app remains in the parent repository's
-`../app/`, `../db_migrations/` and `../scripts/` directories.
+The original Reflex/Python research app remains in `app/`, `db_migrations/` and
+`scripts/` at the repository root.
 
 ---
 
