@@ -582,24 +582,54 @@ function bookingCodeHtml(bookingCode) {
   </div>`;
 }
 
+function conversionStatusTag(status) {
+  return status === 'carried'
+    ? '<span class="tag good">Carried</span>'
+    : '<span class="tag warn">Skipped</span>';
+}
+
+/** One row of the conversion report: the source pick, what it became on
+ * SportyBet, and why anything that did not move stayed behind. */
+function conversionLegRow(leg) {
+  const converted = leg.status === 'carried' ? leg.carriedAs : null;
+  const sourcePick = `${leg.market || 'Market'} · ${leg.selection || 'pick'}${leg.odds == null ? '' : ` · ${price(leg.odds)}`}`;
+  const renamed = converted && leg.mappedEvent && leg.mappedEvent !== leg.event ? ` on ${leg.mappedEvent}` : '';
+  const detail = converted
+    ? `<span class="hint">→ ${escapeHtml(`${converted.market || leg.market || 'Market'} · ${converted.selection || leg.selection || 'pick'}${renamed}`)}</span>`
+    : `<span class="hint">${escapeHtml(leg.reason || 'No SportyBet equivalent was found for this leg.')}</span>`;
+  const swaps = !converted && (leg.alternatives || []).length
+    ? `<span class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">${leg.alternatives.map((alt) => `<button class="btn btn-ghost btn-sm" type="button" title="${escapeHtml(alt.reason || '')}" data-swap-leg="${leg.index}" data-swap-event-id="${escapeHtml(leg.eventId || '')}" data-swap-market-id="${escapeHtml(alt.marketId || '')}" data-swap-outcome-id="${escapeHtml(alt.outcomeId || '')}" data-swap-specifier="${escapeHtml(alt.specifier ?? '')}" data-swap-market="${escapeHtml(alt.market || '')}" data-swap-selection="${escapeHtml(alt.selection || '')}" data-swap-odds="${alt.odds}">${escapeHtml(alt.selection || '')} · ${price(alt.odds)}</button>`).join('')}</span>`
+    : '';
+  return `<div class="leg">
+      <span>${escapeHtml(leg.event || 'Leg')}<br /><span class="hint">${escapeHtml(sourcePick)}</span>${detail}${swaps}</span>
+      <span>${conversionStatusTag(leg.status)}</span>
+      <span class="leg-price">${converted ? price(converted.odds ?? leg.odds) : '—'}</span>
+    </div>`;
+}
+
 function renderConversionResult(data, title) {
   const out = $('#conversion-out');
   out.className = 'panel';
   const legCount = Array.isArray(data.legs) ? data.legs.length : data.legs;
+  const perLeg = Array.isArray(data.perLeg) ? data.perLeg : [];
+  const carried = perLeg.filter((leg) => leg.status === 'carried').length;
+  const headTag = perLeg.length ? `${carried} of ${perLeg.length} legs carried` : `${legCount} legs`;
+  const legReport = perLeg.length
+    ? `<div class="legs">${perLeg.map(conversionLegRow).join('')}</div>`
+    : `${data.legsList?.length ? `<div class="legs">${data.legsList.map((leg) => `<div class="leg"><span>${escapeHtml(leg.event || '')}<br /><span class="hint">${escapeHtml(leg.market || '')} · ${escapeHtml(leg.selection || '')}</span></span><span class="leg-price">${price(leg.odds)}</span></div>`).join('')}</div>` : ''}
+    ${data.skipped?.length ? `<div class="warn-line"><b>${data.skipped.length} leg${data.skipped.length === 1 ? '' : 's'} not carried</b><span>${data.partial ? 'The new code is short of the source slip. Pick a swap to rebuild with that leg.' : ''}</span></div>
+    <div class="legs">${data.skipped.map((leg) => `<div class="leg"><span>${escapeHtml(leg.event || 'Leg')}<br /><span class="hint">${escapeHtml(leg.market || 'Market')} · ${escapeHtml(leg.selection || 'pick')}</span><span class="hint">${escapeHtml(leg.reason || '')}</span>${(leg.alternatives || []).length ? `<span class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">${leg.alternatives.map((alt) => `<button class="btn btn-ghost btn-sm" type="button" title="${escapeHtml(alt.reason || '')}" data-swap-leg="${leg.index}" data-swap-event-id="${escapeHtml(leg.eventId || '')}" data-swap-market-id="${escapeHtml(alt.marketId || '')}" data-swap-outcome-id="${escapeHtml(alt.outcomeId || '')}" data-swap-specifier="${escapeHtml(alt.specifier ?? '')}" data-swap-market="${escapeHtml(alt.market || '')}" data-swap-selection="${escapeHtml(alt.selection || '')}" data-swap-odds="${alt.odds}">${escapeHtml(alt.selection || '')} · ${price(alt.odds)}</button>`).join('')}</span>` : ''}</span><span class="leg-price">—</span></div>`).join('')}</div>` : ''}`;
   out.innerHTML = `
-    <div class="report-head"><span class="tag src">${escapeHtml(title)}</span><span class="tag">${legCount} legs</span></div>
-    <div class="verdict"><b>${price(data.combined)}</b><span>combined odds · confirm current prices in SportyBet</span></div>
+    <div class="report-head"><span class="tag src">${escapeHtml(title)}</span><span class="tag">${headTag}</span>${perLeg.length && carried < perLeg.length ? '<span class="tag warn">Partial</span>' : ''}</div>
+    ${data.combined == null ? '' : `<div class="verdict"><b>${price(data.combined)}</b><span>combined odds · confirm current prices in SportyBet</span></div>`}
     ${bookingCodeHtml(data.bookingCode)}
     ${data.note ? `<p class="hint" style="margin-top:10px">${escapeHtml(data.note)}</p>` : ''}
     ${data.duplicates?.length ? `<div class="warn-line"><b>Duplicates removed</b><span>${data.duplicates.map(escapeHtml).join(' · ')}</span></div>` : ''}
     ${data.started?.length ? `<div class="warn-line"><b>Started events excluded</b><span>${data.started.map(escapeHtml).join(' · ')}</span></div>` : ''}
-    ${data.legsList?.length ? `<div class="legs">${data.legsList.map((leg) => `<div class="leg"><span>${escapeHtml(leg.event || '')}<br /><span class="hint">${escapeHtml(leg.market || '')} · ${escapeHtml(leg.selection || '')}</span></span><span class="leg-price">${price(leg.odds)}</span></div>`).join('')}</div>` : ''}
-    ${data.skipped?.length ? `<div class="warn-line"><b>${data.skipped.length} leg${data.skipped.length === 1 ? '' : 's'} not carried</b><span>${data.partial ? 'The new code is short of the source slip. Pick a swap to rebuild with that leg.' : ''}</span></div>
-    <div class="legs">${data.skipped.map((leg) => `<div class="leg"><span>${escapeHtml(leg.event || 'Leg')}<br /><span class="hint">${escapeHtml(leg.market || 'Market')} · ${escapeHtml(leg.selection || 'pick')}</span><span class="hint">${escapeHtml(leg.reason || '')}</span>${(leg.alternatives || []).length ? `<span class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">${leg.alternatives.map((alt) => `<button class="btn btn-ghost btn-sm" type="button" title="${escapeHtml(alt.reason || '')}" data-swap-leg="${leg.index}" data-swap-event-id="${escapeHtml(leg.eventId || '')}" data-swap-market-id="${escapeHtml(alt.marketId || '')}" data-swap-outcome-id="${escapeHtml(alt.outcomeId || '')}" data-swap-specifier="${escapeHtml(alt.specifier ?? '')}" data-swap-market="${escapeHtml(alt.market || '')}" data-swap-selection="${escapeHtml(alt.selection || '')}" data-swap-odds="${alt.odds}">${escapeHtml(alt.selection || '')} · ${price(alt.odds)}</button>`).join('')}</span>` : ''}</span><span class="leg-price">—</span></div>`).join('')}</div>` : ''}
+    ${legReport}
     ${data.preview ? '<button class="btn btn-red" type="button" data-confirm-combine>Confirm and create code</button>' : ''}
     <p class="booking-note">${escapeHtml(data.supportMessage || 'This creates a shareable code only. No bet is placed.')}</p>`;
 }
-
 let codeConvertSwaps = [];
 
 async function runCodeConvert(swaps = codeConvertSwaps) {
@@ -612,14 +642,21 @@ async function runCodeConvert(swaps = codeConvertSwaps) {
   out.className = 'panel';
   out.innerHTML = '<div class="skeleton" style="height:130px"></div>';
   try {
-    const data = await api('/api/convert-code', {
+    const response = await fetch('/api/convert-code', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code, target: $('#conversion-target').value, swaps }),
     });
+    const data = await response.json().catch(() => ({}));
+    // A slip where nothing carried answers 422, but its per-leg report is still
+    // the thing to show, so render it instead of a bare error string.
+    if (!response.ok && !(data.perLeg || []).length) {
+      throw new Error(data.error || data.detail || `HTTP ${response.status}`);
+    }
     renderConversionResult({
       ...data,
-      supportMessage: 'SportyBet is the only supported source and destination today. Bet9ja, BetKing, GokaBet and 1xBet codes cannot yet be read or minted.',
+      note: data.note || data.error,
+      supportMessage: 'SportyBet and Bet9ja source slips are supported. BetKing, GokaBet and 1xBet codes cannot yet be read or minted.',
     }, `${data.sourceBook} → ${data.targetBook}`);
   } catch (error) {
     out.className = 'panel empty-state';
