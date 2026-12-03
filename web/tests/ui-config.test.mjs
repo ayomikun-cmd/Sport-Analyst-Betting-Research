@@ -10,21 +10,25 @@ import {
   recordMetrics,
 } from '../public/record-store.js';
 
-test('AI provider defaults are consistent', async () => {
-  const [envExample, setKey, worker] = await Promise.all([
+test('Claude model defaults are consistent', async () => {
+  const [envExample, setKey, worker, proxy] = await Promise.all([
     readFile('.env.example', 'utf8'),
     readFile('scripts/set-key.mjs', 'utf8'),
     readFile('worker.js', 'utf8'),
+    readFile('vercel-proxy.js', 'utf8'),
   ]);
-  const endpoint = 'https://freebuff.com/api/v1/paid';
-  const model = 'gpt-4o-mini';
+  for (const text of [envExample, setKey, worker]) assert.match(text, /claude-opus-5-5/);
+  for (const text of [envExample, setKey, proxy]) assert.match(text, /ANTHROPIC_API_KEY/);
+  for (const text of [worker, proxy]) assert.doesNotMatch(text, /OPENAI_API_KEY|chat\/completions/);
+});
 
-  assert.match(envExample, new RegExp(endpoint));
-  assert.match(envExample, new RegExp(model));
-  assert.match(setKey, new RegExp(endpoint));
-  assert.match(setKey, new RegExp(model));
-  assert.match(worker, new RegExp(endpoint));
-  assert.match(worker, new RegExp(model));
+test('no Cloudflare deploy path remains', async () => {
+  const [workflow, pkg] = await Promise.all([
+    readFile('../.github/workflows/web.yml', 'utf8'),
+    readFile('package.json', 'utf8'),
+  ]);
+  assert.doesNotMatch(workflow, /wrangler|CLOUDFLARE/);
+  assert.doesNotMatch(pkg, /wrangler/);
 });
 
 test('mobile and accessible navigation are present', async () => {

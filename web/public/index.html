@@ -115,7 +115,14 @@
           </select>
           <input class="input" id="trim-target" type="number" min="1.2" step="1" placeholder="Trim to odds · e.g. 100" />
           <button class="btn btn-ghost" id="trim-run" type="button">Trim slip</button>
-          <button class="btn btn-ghost" id="split-run" type="button">Split by kickoff</button>
+          <select class="select" id="split-window" aria-label="Kickoff window for splitting">
+            <option value="0">Same kickoff</option>
+            <option value="60" selected>Within 1 hour</option>
+            <option value="120">Within 2 hours</option>
+            <option value="180">Within 3 hours</option>
+            <option value="720">Within 12 hours</option>
+          </select>
+          <button class="btn btn-ghost" id="split-run" type="button">Split into codes</button>
         </div>
         <div id="trim-out" class="panel empty-state">Set a price and trim. "At least" keeps the safest legs until the target is met; "At most" keeps the safest legs that fit under it. The legs not worth playing are listed.</div>
         <div id="slip-out" class="panel empty-state" style="margin-top:14px" aria-live="polite">

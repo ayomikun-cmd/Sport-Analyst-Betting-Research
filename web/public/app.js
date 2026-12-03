@@ -835,6 +835,7 @@ const ASK_EXAMPLES = [
   'convert MAG1NM to SportyBet',
   'which football games today have corner data?',
   'trim MAG1NM to 10 odds',
+  'split this slip by kickoff time',
   "is there value in Arsenal's next game?",
 ];
 function rotateAskPlaceholder() {
@@ -849,6 +850,31 @@ function rotateAskPlaceholder() {
   setInterval(() => {
     if (document.activeElement !== input && !input.value) show();
   }, 4000);
+}
+
+function splitGroupsHtml(split) {
+  if (!split?.groups?.length) return '';
+  const when = (group) =>
+    group.from
+      ? new Date(group.from).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) +
+        (group.to && group.to !== group.from
+          ? `–${new Date(group.to).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+          : '')
+      : 'Kickoff unknown';
+  const groups = split.groups
+    .map(
+      (group) => `<div class="split-group">
+      <div class="split-head"><b>${escapeHtml(when(group))}</b><span>${group.legs.length} legs · ${price(group.combined)}</span></div>
+      <ul class="res-list">${group.legs.map((leg) => `<li><span>${escapeHtml(leg.event || '')} · ${escapeHtml(leg.selection || '')}</span><b>${price(leg.odds)}</b></li>`).join('')}</ul>
+      ${bookingCodeHtml(group.bookingCode)}
+      ${group.error ? `<p class="booking-note">${escapeHtml(group.error)}</p>` : ''}
+    </div>`,
+    )
+    .join('');
+  const started = split.started?.length
+    ? `<div class="warn-line"><b>Started, left out</b><span>${split.started.map(escapeHtml).join(' · ')}</span></div>`
+    : '';
+  return groups + started;
 }
 
 function renderAskThread() {
@@ -874,7 +900,8 @@ function renderAskThread() {
       <div class="legs">${trim.kept.map((leg) => `<div class="leg${leg.swapped ? ' risk-ok' : ''}"><span>${escapeHtml(leg.event || '')}<br /><span class="hint">${escapeHtml(leg.market || 'Market')} · ${escapeHtml(leg.selection || 'pick')}</span>${leg.swapped ? `<span class="swap-from">was ${escapeHtml(leg.from.market || '')} · ${escapeHtml(leg.from.selection || '')} @ ${price(leg.from.odds)}</span>` : ''}</span><span class="leg-price">${price(leg.odds)}</span><span class="tag">${leg.implied}%</span></div>`).join('')}</div>
       ${trim.note ? `<p class="hint">${escapeHtml(trim.note)}</p>` : ''}`
         : '';
-      return `<article class="ask-message ${role}"><span class="who">${label}</span>${escapeHtml(message.content)}${buildHtml}${trimHtml}</article>`;
+      const splitHtml = splitGroupsHtml(message.split);
+      return `<article class="ask-message ${role}"><span class="who">${label}</span>${escapeHtml(message.content)}${buildHtml}${trimHtml}${splitHtml}</article>`;
     })
     .join('');
   thread.scrollTop = thread.scrollHeight;
@@ -933,6 +960,7 @@ async function runAsk(question) {
       content: data.answer,
       build: data.build || null,
       trim: data.trim || null,
+      split: data.split || null,
     });
     renderAskThread();
   } catch (error) {
@@ -1336,34 +1364,29 @@ function bind() {
     renderFeed();
   });
 
-  $('#split-run').addEventListener('click', () => {
-    const data = state.lastSlip;
+  $('#split-run').addEventListener('click', async () => {
+    const code = state.lastSlip?.resolved ? state.lastSlip.code : $('#slip-input').value.trim();
+    if (!code) return toast('Paste or open a code first');
     const out = $('#trim-out');
-    if (!data || !data.resolved) return toast('Open a code first');
-    const groups = {};
-    for (const leg of data.legs) {
-      const key = leg.kickoff ? new Date(leg.kickoff).toISOString().slice(0, 13) : 'unknown';
-      (groups[key] = groups[key] || []).push(leg);
-    }
-    const keys = Object.keys(groups).sort();
+    const button = $('#split-run');
     out.className = 'panel';
     out.hidden = false;
-    out.innerHTML =
-      `<p class="label" style="margin:0 0 10px">Split by kickoff</p>` +
-      keys
-        .map((key) => {
-          const legs = groups[key];
-          const odds = legs.reduce((total, leg) => total * (leg.odds || 1), 1);
-          const when =
-            key === 'unknown'
-              ? 'Kickoff unknown'
-              : new Date(`${key}:00:00Z`).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-          return `<div class="split-group">
-        <div class="split-head"><b>${escapeHtml(when)}</b><span>${legs.length} legs · ${price(odds)}</span></div>
-        <ul class="res-list">${legs.map((leg) => `<li><span>${escapeHtml(leg.event || '')} · ${escapeHtml(leg.selection || '')}</span><b>${price(leg.odds)}</b></li>`).join('')}</ul>
-      </div>`;
-        })
-        .join('');
+    out.innerHTML = '<div class="skeleton" style="height:120px"></div>';
+    setBusy(button, true, 'Splitting…');
+    try {
+      const data = await api('/api/split', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code, windowMinutes: Number($('#split-window').value) }),
+      });
+      rememberCode(code);
+      out.innerHTML = `<p class="label" style="margin:0 0 10px">Split by kickoff · ${data.groups.length} slip(s)</p>${splitGroupsHtml(data)}<p class="booking-note">${escapeHtml(data.note || '')}</p>`;
+    } catch (error) {
+      out.className = 'panel empty-state';
+      out.textContent = error.message;
+    } finally {
+      setBusy(button, false);
+    }
   });
 
   $('#build-run').addEventListener('click', async () => {

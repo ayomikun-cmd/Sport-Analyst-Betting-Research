@@ -472,13 +472,21 @@ test('health lists the supplemental research competitions without adding them to
 test('Ask answers broad sports questions with conversation history and no selected fixture', async () => {
   const originalFetch = globalThis.fetch;
   let submittedMessages;
+  let submitted;
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url);
     if (url.pathname.endsWith('/scoreboard')) return jsonResponse({ events: [] });
-    if (url.pathname.endsWith('/chat/completions')) {
-      submittedMessages = JSON.parse(init.body || '{}').messages;
+    if (url.host === 'api.anthropic.com' && url.pathname === '/v1/messages') {
+      submitted = JSON.parse(init.body || '{}');
+      submittedMessages = submitted.messages;
       return jsonResponse({
-        choices: [{ message: { content: 'No upcoming NBA fixtures were returned by the feed.' } }],
+        id: 'msg_test',
+        type: 'message',
+        role: 'assistant',
+        model: submitted.model,
+        content: [{ type: 'text', text: 'No upcoming NBA fixtures were returned by the feed.' }],
+        stop_reason: 'end_turn',
+        usage: { input_tokens: 10, output_tokens: 10 },
       });
     }
     return jsonResponse({});
@@ -498,15 +506,17 @@ test('Ask answers broad sports questions with conversation history and no select
           ],
         }),
       }),
-      { OPENAI_API_KEY: 'test-key', AI_BASE_URL: 'https://ai.example/v1' },
+      { ANTHROPIC_API_KEY: 'test-key' },
     );
     assert.equal(response.status, 200);
     const data = await response.json();
     assert.match(data.answer, /No upcoming NBA fixtures/);
     assert.ok(Array.isArray(submittedMessages));
-    assert.equal(submittedMessages[1].role, 'user');
-    assert.equal(submittedMessages[2].role, 'assistant');
-    assert.match(submittedMessages[3].content, /currentFixtures/);
+    assert.equal(submitted.model, 'claude-opus-5-5');
+    assert.match(submitted.system[0].text, /Sport Analyst/);
+    assert.equal(submittedMessages[0].role, 'user');
+    assert.equal(submittedMessages[1].role, 'assistant');
+    assert.match(submittedMessages[2].content, /currentFixtures/);
   } finally {
     globalThis.fetch = originalFetch;
   }

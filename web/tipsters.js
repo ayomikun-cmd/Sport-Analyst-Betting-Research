@@ -24,7 +24,7 @@ const TELEGRAM_SHAPE = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
 
 /* ------------------------------------------------------------------ store */
 
-/** Upstash Redis over its REST API: works on Vercel and Cloudflare alike. */
+/** Upstash Redis over its REST API: works from any serverless runtime. */
 export function createRedisStore({ url, token, fetchImpl = globalThis.fetch }) {
   const endpoint = String(url || '').replace(/\/+$/, '');
   if (!/^https:\/\//.test(endpoint) || !token) throw new Error('Upstash Redis URL and token are required');

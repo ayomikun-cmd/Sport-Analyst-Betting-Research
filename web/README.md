@@ -31,7 +31,7 @@ so instead of filling the space with confident-sounding text.
 | Leg research | Each pick checked against price, form, H2H and corners, with reasons |
 | Avoid list | Legs the data argues against, named rather than buried |
 | Trim to a target | *At least* keeps the safest legs until a combined price is reached; *at most* keeps the safest legs that fit under it ("trim this slip below 20 odds" in Ask). Legs that have kicked off are left out and listed. Swaps swaps a pick for a safer market when the book leans against it, lists swaps and cuts, and creates a new SportyBet code when all kept picks are bookable |
-| Split by kickoff | Groups a slip by the hour each match starts |
+| Split by kickoff | Splits a SportyBet slip into one new code per kickoff window (same kickoff, 1h, 2h, 3h or 12h; Lagos time). Legs that have kicked off are left out. Reader button, or ask "split this slip by kickoff time" / "split ABC123 into 2 hour groups" |
 | Build a slip | "Give me 10 odds" (today/tomorrow understood, Lagos time) → draws on every SportyBet football match that day, not only the tracked leagues, skipping anything that has kicked off and pricing senior competitions before youth and lower-tier ones; compares SportyBet match result, double chance, half-point handicaps, half-step goal totals, both-teams-to-score and win-to-nil markets; creates a native code when every chosen market is bookable |
 | Ask desk | Plain-English questions answered from the same computed numbers |
 | Slip lab | Audit, convert at equivalent odds, EV and Kelly stake sizing |
@@ -46,7 +46,7 @@ so instead of filling the space with confident-sounding text.
 - **Booking codes:** SportyBet's own slip endpoint (`/orders/share/<code>`).
 - **SportyBet code generation:** SportyBet's share endpoint (`POST /orders/share`); creates a loadable slip code only, never places a bet.
 - **Form, head-to-head, corners:** ESPN team feeds and match summaries.
-- **Narration:** an OpenAI-compatible gateway, configured with `AI_BASE_URL`, `AI_MODEL` and `OPENAI_API_KEY`.
+- **Narration:** Anthropic's Claude API (`@anthropic-ai/sdk`), configured with `ANTHROPIC_API_KEY` and optionally `ANTHROPIC_MODEL` (default `claude-opus-5-5`).
 
 The model receives a DATA block and is instructed to quote it exactly. It has no
 permission to invent a referee, an injury, a line-up or a price.
@@ -88,11 +88,12 @@ permission to invent a referee, an injury, a line-up or a price.
 
 ```bash
 npm install
-cp .env.example .env      # add AI keys if you want narration
-npm run dev               # http://127.0.0.1:8787
+cp .env.example .env      # add ANTHROPIC_API_KEY if you want narration
+npm run dev               # Node dev server on http://127.0.0.1:8787 (Node 22+)
+npm run check-ai          # optional: confirm the Claude key and model work
 ```
 
-No key is required to browse prices. Without `OPENAI_API_KEY` the market tables
+No key is required to browse prices. Without `ANTHROPIC_API_KEY` the market tables
 still work and the AI panels report that narration is disabled.
 
 Run `npm test` for focused checks and `npm run check` for JavaScript syntax validation.
@@ -106,17 +107,19 @@ lab and record.
 Create a Vercel project for this repository and set its **Root Directory** to
 `web/`. The Vercel configuration publishes only `public/` as static assets and
 runs `vercel-proxy.js` on `/api/*`, `/convert/*`, and `/go/*`, forwarding those
-requests to the existing Worker router. Cloudflare deployment remains
-available through Wrangler.
+requests to the Worker-style router in `worker.js`. Vercel is the only
+deployment target; there is no Cloudflare/Wrangler path.
 
 Create an Upstash Redis database and set `UPSTASH_REDIS_REST_URL` and
 `UPSTASH_REDIS_REST_TOKEN` in the Vercel project settings for every environment
-you intend to use. Also configure `OPENAI_API_KEY` (optional narration),
-`AI_BASE_URL`, `AI_MODEL`, and `ODDS_API_KEY` (optional extra odds) as needed.
+you intend to use. Also configure `ANTHROPIC_API_KEY` (optional Claude
+narration), `ANTHROPIC_MODEL` (optional override), and `ODDS_API_KEY`
+(optional extra odds) as needed.
 Never put production credentials in `.env.example` or commit them. The adapter
 uses atomic Redis counters with 60-second expiry and preserves the existing
-limits: 120 API requests/minute, 10 research/action requests/minute, and 20
-public conversions/minute per client IP and route.
+limits: 120 API requests/minute, 10 research/action requests/minute (research,
+Ask, slip reading, conversion, combining, trimming, splitting and building), and
+20 public conversions/minute per client IP and route.
 
 Tipster records live in the same Upstash database. Set `CRON_SECRET` to a long
 random string so Vercel's daily cron (`vercel.json`) can call
@@ -138,28 +141,19 @@ Settled ROI excludes open stakes, while total staked still includes them.
 
 ## Social feed foundation
 
-`migrations/0001_manual_tipster_feed.sql` defines the initial D1 schema for
+`migrations/0001_manual_tipster_feed.sql` defines the initial SQL schema for
 profiles, follows, manual slip posts and their legs, stars, comments and custom
-feed filters. It is not wired into the Worker yet: a D1 binding and authenticated
+feed filters. It is not wired into the app yet: a database and authenticated
 user identity must be configured before social feed routes can safely read or
 write this data.
 
-Cloudflare rate limits are approximate per location and per client IP + API route:
-120 requests/minute for API routes and an additional 10/minute for research,
-Ask, slip reading, conversion, combining, trimming and building. Change the two `namespace_id` values in
-`wrangler.toml` if they are already used by another rate-limit binding in your account.
-
-Deploy with Wrangler (`npm run deploy`), the Freebuff Sites deployer, or Vercel
-as described above. Static assets live in `public/`; Cloudflare routes and
-adapters live in `worker.js`, with a Vercel routing adapter in
-`vercel-proxy.js`.
+Deployment happens through Vercel's Git integration: every pull request gets a
+preview deployment and `main` deploys to production.
 
 GitHub Actions (`.github/workflows/web.yml`) runs `npm run check`, `npm run
 lint`, `npm run format:check` and `npm test` on relevant pushes and pull
-requests, and deploys `main` with `wrangler deploy` once the repository has
-`CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" token template) and
-`CLOUDFLARE_ACCOUNT_ID` secrets. Without them the deploy is skipped. AI and odds
-keys stay Cloudflare secrets (`wrangler secret put`), not GitHub ones.
+requests. It does not deploy. Keep the Claude, odds, Redis and cron secrets in
+Vercel's environment variables, not in GitHub.
 
 ---
 
@@ -171,8 +165,10 @@ public/index.html      the app shell
 public/style.css       red/black theme, motion, layout
 public/app.js          client logic: feed, days, research, slip, build
 public/img/logo.svg    the shield mark
-migrations/            D1 schema for the planned manual tipster feed
-scripts/               AI key checks and setup helpers
+migrations/            SQL schema for the planned manual tipster feed
+scripts/               Node dev server, Claude key checks and setup helpers
+vercel-proxy.js        Vercel routing adapter for the API routes
+vercel-rate-limit.js   Upstash Redis rate limiters
 web/                   the Worker build published from this repo
 ```
 

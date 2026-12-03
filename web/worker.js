@@ -1,5 +1,6 @@
+import Anthropic from '@anthropic-ai/sdk';
 /**
- * Sport Analyst — Cloudflare Worker
+ * Sport Analyst — request router (runs on Vercel via vercel-proxy.js)
  *
  * Football-first research. Prices come from SportyBet's Nigerian 1X2 feed;
  * The Odds API and ESPN are fallbacks / extra books.
@@ -1037,11 +1038,7 @@ Reply with ONE JSON object and nothing else:
 "confidence" is 0-100 and refers to your confidence in the market read, not a win guarantee.`;
 
 async function aiNarrate(env, event, context) {
-  const apiKey = env.OPENAI_API_KEY;
-  if (!apiKey) return { ai: null, aiError: 'OPENAI_API_KEY is not configured' };
-
-  const base = (env.AI_BASE_URL || 'https://freebuff.com/api/v1/paid').replace(/\/+$/, '');
-  const model = env.AI_MODEL || 'gpt-4o-mini';
+  if (!aiConfigured(env)) return { ai: null, aiError: 'ANTHROPIC_API_KEY is not configured' };
 
   const pct = (value) => `${(value * 100).toFixed(1)}%`;
   const money = (value) => `${(value * 100).toFixed(1)}%`;
@@ -1071,28 +1068,11 @@ async function aiNarrate(env, event, context) {
         : 'Only one bookmaker available, so no line-shopping signal.',
   };
 
-  const body = {
-    model,
-    temperature: 0.2,
-    messages: [
-      { role: 'system', content: AI_SYSTEM },
-      { role: 'user', content: `DATA:\n${JSON.stringify(data, null, 2)}` },
-    ],
-  };
-
-  const ask = async () => {
-    const res = await fetch(`${base}/chat/completions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(25_000),
+  const ask = () =>
+    claudeText(env, {
+      system: AI_SYSTEM,
+      messages: [{ role: 'user', content: `DATA:\n${JSON.stringify(data, null, 2)}` }],
     });
-    if (!res.ok) throw new Error(`AI provider returned HTTP ${res.status}`);
-    const payload = await res.json();
-    const text = payload.choices?.[0]?.message?.content;
-    if (!text) throw new Error('AI returned no content');
-    return text;
-  };
 
   const parse = (text) => {
     const cleaned = String(text)
@@ -1379,45 +1359,56 @@ Rules:
 Markets you cover:
 ${MARKET_GLOSSARY}`;
 
-async function aiCall(env, system, user) {
-  if (!env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not configured');
-  const base = (env.AI_BASE_URL || 'https://freebuff.com/api/v1/paid').replace(/\/+$/, '');
-  const model = env.AI_MODEL || 'gpt-4o-mini';
-  const res = await fetch(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
-    body: JSON.stringify({
-      model,
-      temperature: 0.2,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ],
-    }),
-    signal: AbortSignal.timeout(30_000),
+/* Research narration runs on Anthropic's Claude API. The model only narrates
+ * numbers in the DATA block; it never produces prices or probabilities. */
+const CLAUDE_MODEL = 'claude-opus-5-5';
+
+export function aiConfigured(env) {
+  return Boolean(env?.ANTHROPIC_API_KEY);
+}
+
+function aiModel(env) {
+  return env?.ANTHROPIC_MODEL || CLAUDE_MODEL;
+}
+
+/** One Claude request: `system` is the fixed instruction block, `messages`
+ * alternate user/assistant. Returns the reply text or throws. */
+export async function claudeText(env, { system, messages, maxTokens = 4000, effort = 'medium' }) {
+  if (!aiConfigured(env)) throw new Error('ANTHROPIC_API_KEY is not configured');
+  const client = new Anthropic({
+    apiKey: env.ANTHROPIC_API_KEY,
+    timeout: 45_000,
+    maxRetries: 1,
+    // Resolve fetch per call so the serverless runtime (and tests) supply it.
+    fetch: (...args) => globalThis.fetch(...args),
   });
-  if (!res.ok) throw new Error(`AI provider returned HTTP ${res.status}`);
-  const payload = await res.json();
-  const text = payload.choices?.[0]?.message?.content;
+  const response = await client.beta.messages.create({
+    model: aiModel(env),
+    max_tokens: maxTokens,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    output_config: { effort },
+    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+    messages,
+  });
+  if (response.stop_reason === 'refusal') throw new Error('The model declined this request');
+  const text = (response.content || [])
+    .filter((block) => block.type === 'text')
+    .map((block) => block.text)
+    .join('')
+    .trim();
   if (!text) throw new Error('AI returned no content');
-  return String(text).trim();
+  return text;
+}
+
+async function aiCall(env, system, user) {
+  return claudeText(env, { system, messages: [{ role: 'user', content: user }] });
 }
 
 async function aiConversationCall(env, messages) {
-  if (!env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not configured');
-  const base = (env.AI_BASE_URL || 'https://freebuff.com/api/v1/paid').replace(/\/+$/, '');
-  const model = env.AI_MODEL || 'gpt-4o-mini';
-  const res = await fetch(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
-    body: JSON.stringify({ model, temperature: 0.2, messages }),
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!res.ok) throw new Error(`AI provider returned HTTP ${res.status}`);
-  const payload = await res.json();
-  const text = payload.choices?.[0]?.message?.content;
-  if (!text) throw new Error('AI returned no content');
-  return String(text).trim();
+  const [first, ...rest] = messages;
+  if (first?.role === 'system') return claudeText(env, { system: first.content, messages: rest });
+  return claudeText(env, { system: '', messages });
 }
 
 function askContext(event, context, markets) {
@@ -1702,6 +1693,37 @@ async function handleAsk(request, env) {
     });
   }
 
+  const splitRequest = parseAskSplit(question, { lastCode });
+  if (splitRequest?.needCode) {
+    return json({
+      answer: 'Which slip? Paste the code with the request, e.g. "split MAG1NM by kickoff time".',
+      aiError: null,
+      event: null,
+    });
+  }
+  if (splitRequest) {
+    const targetUrl = new URL(request.url);
+    targetUrl.pathname = '/api/split';
+    const splitResponse = await handleSplit(
+      new Request(targetUrl, {
+        method: 'POST',
+        headers: { origin: request.headers.get('origin') || targetUrl.origin, 'content-type': 'application/json' },
+        body: JSON.stringify(splitRequest),
+      }),
+    );
+    const split = await splitResponse.json().catch(() => ({}));
+    if (!splitResponse.ok) {
+      return json({ answer: split.error || `I couldn't split ${splitRequest.code}.`, aiError: null, event: null });
+    }
+    return json({
+      answer: splitAnswer(splitRequest.code, splitRequest.windowMinutes, split),
+      aiError: null,
+      event: null,
+      split,
+      code: splitRequest.code,
+    });
+  }
+
   const convertRequest = parseAskConvert(question, { lastCode });
   if (convertRequest) {
     if (!convertRequest.code) {
@@ -1881,8 +1903,8 @@ async function handleAsk(request, env) {
   }
 
   const fixture = selected ? { id: selected.id, name: selected.name, start: selected.start } : null;
-  if (!env.OPENAI_API_KEY) {
-    return json({ answer: null, aiError: 'OPENAI_API_KEY is not configured', event: fixture });
+  if (!aiConfigured(env)) {
+    return json({ answer: null, aiError: 'ANTHROPIC_API_KEY is not configured', event: fixture });
   }
 
   try {
@@ -2760,7 +2782,7 @@ async function handleSlip(request, env) {
   const beforeAi = Date.now();
   let ai = null;
   let aiError = null;
-  if (env.OPENAI_API_KEY) {
+  if (aiConfigured(env)) {
     try {
       ai = readAiJson(
         await aiCall(
@@ -3570,6 +3592,155 @@ async function handleCombine(request) {
   }
 }
 
+/* ------------------------------------------------------- split by kickoff */
+
+/** Group legs by kickoff. A group opens at its first kickoff and takes every
+ * later leg that starts within `windowMinutes` of it; 0 means identical
+ * kickoff times only. Legs without a kickoff form their own group. Pure. */
+export function groupLegsByKickoff(legs, windowMinutes = 0) {
+  const windowMs = Math.max(0, Number(windowMinutes) || 0) * 60_000;
+  const timed = legs
+    .map((leg, index) => ({ leg, index, at: Date.parse(leg.kickoff || '') }))
+    .filter((row) => Number.isFinite(row.at))
+    .sort((a, b) => a.at - b.at || a.index - b.index);
+  const groups = [];
+  for (const row of timed) {
+    const current = groups[groups.length - 1];
+    if (current && row.at - current.startAt <= windowMs) {
+      current.rows.push(row);
+      current.endAt = row.at;
+    } else {
+      groups.push({ startAt: row.at, endAt: row.at, rows: [row] });
+    }
+  }
+  const shaped = groups.map((group) => ({
+    from: new Date(group.startAt).toISOString(),
+    to: new Date(group.endAt).toISOString(),
+    legs: group.rows.map((row) => row.leg),
+  }));
+  const untimed = legs.filter((leg) => !Number.isFinite(Date.parse(leg.kickoff || '')));
+  if (untimed.length) shaped.push({ from: null, to: null, legs: untimed });
+  return shaped;
+}
+
+// Returns null when the question is not a split, { needCode: true } when it is
+// one but no code was given or remembered, else { code, windowMinutes }.
+export function parseAskSplit(question, { lastCode = '' } = {}) {
+  const text = String(question || '');
+  const lower = text.toLowerCase();
+  const splitWord = /\b(split|separate|break (?:it |this |the slip )?(?:up|down)|group)\b/.test(lower);
+  const timeWord = /\b(kick ?-?off|kickoffs?|time|times|start|starting|hours?|hrs?|mins?|minutes)\b/.test(lower);
+  if (!splitWord || !timeWord) return null;
+  const hours = lower.match(/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b/);
+  const minutes = lower.match(/\b(\d+)\s*(?:minutes?|mins?)\b/);
+  const exact = /\b(same|exact|identical) (kick ?-?off|time|start)/.test(lower);
+  const windowMinutes = exact ? 0 : hours ? Math.round(Number(hours[1]) * 60) : minutes ? Number(minutes[1]) : 60;
+  const code = askCodeIn(text) || lastCodeFrom(lastCode);
+  if (!code || !CODE_SHAPE.test(code)) return { needCode: true, windowMinutes };
+  return { code, windowMinutes };
+}
+
+async function handleSplit(request) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  const code = extractBookingCode(body.code).slice(0, 24);
+  if (!code || !CODE_SHAPE.test(code)) return json({ error: 'Paste a valid SportyBet code or share link.' }, 400);
+  const windowMinutes = Math.min(24 * 60, Math.max(0, Math.round(Number(body.windowMinutes ?? 60) || 0)));
+
+  let resolved;
+  try {
+    resolved = await resolveSportyCode(code);
+  } catch (error) {
+    logError('Split lookup failed:', error);
+    return json({ error: 'The SportyBet slip reader is unavailable right now. Try again shortly.' }, 502);
+  }
+  if (!resolved.ok) {
+    return json(
+      { error: `The SportyBet reader could not resolve ${code}. Only SportyBet codes can be split right now.` },
+      400,
+    );
+  }
+
+  const now = Date.now();
+  const started = resolved.legs.filter((leg) => leg.kickoff && Date.parse(leg.kickoff) <= now);
+  const open = resolved.legs.filter((leg) => !started.includes(leg));
+  if (!open.length) {
+    return json(
+      {
+        error: 'Every match on this slip has already started, so there is nothing to split.',
+        started: started.map((leg) => leg.event),
+      },
+      422,
+    );
+  }
+
+  const groups = [];
+  for (const group of groupLegsByKickoff(open, windowMinutes)) {
+    const combined = group.legs.reduce((total, leg) => total * (Number(leg.odds) || 1), 1);
+    const row = {
+      from: group.from,
+      to: group.to,
+      combined: Number(combined.toFixed(2)),
+      legs: group.legs.map(({ event, market, selection, odds, kickoff }) => ({
+        event,
+        market,
+        selection,
+        odds,
+        kickoff,
+      })),
+      bookingCode: null,
+      error: null,
+    };
+    const selections = group.legs
+      .map((leg) => leg.sourceSelection)
+      .filter((sel) => sel?.eventId && sel?.marketId && sel?.outcomeId);
+    if (selections.length !== group.legs.length) {
+      row.error = 'A leg in this group has no native selection IDs, so no code was created.';
+    } else if (selections.length > 20) {
+      row.error = 'More than 20 selections; SportyBet share codes are limited to 20.';
+    } else {
+      try {
+        row.bookingCode = await createSportyBetBookingCode(selections);
+      } catch (error) {
+        row.error = String(error?.message || 'SportyBet could not create this code.').slice(0, 200);
+      }
+    }
+    groups.push(row);
+  }
+
+  return json({
+    sourceCode: code,
+    windowMinutes,
+    groups,
+    started: started.map((leg) => leg.event || 'Started event'),
+    note: 'Each group is a separate SportyBet code holding the legs that kick off together. Prices may have moved; check each slip before staking. No bet was placed.',
+  });
+}
+
+function splitAnswer(code, windowMinutes, data) {
+  const span =
+    windowMinutes === 0
+      ? 'identical kickoff times'
+      : windowMinutes % 60 === 0
+        ? `${windowMinutes / 60}-hour kickoff windows`
+        : `${windowMinutes}-minute kickoff windows`;
+  const made = data.groups.filter((group) => group.bookingCode).length;
+  const lines = data.groups.map((group) => {
+    const when = group.from
+      ? `${new Date(group.from).toLocaleTimeString('en-GB', { timeZone: 'Africa/Lagos', hour: '2-digit', minute: '2-digit' })} WAT`
+      : 'unknown kickoff';
+    const odds = Number(group.combined).toFixed(2);
+    return `${when}: ${group.legs.length} leg(s) at ${odds}${group.bookingCode ? ` → ${group.bookingCode.code}` : ''}`;
+  });
+  const startedNote = data.started.length ? ` ${data.started.length} started leg(s) were left out.` : '';
+  return `Split ${code} into ${data.groups.length} slip(s) by ${span}; ${made} new SportyBet code(s) created.${startedNote}\n${lines.join('\n')}\nNo bet was placed.`;
+}
+
 /* --------------------------------------------------------------- helpers */
 
 function fetchWithTimeout(input, init = {}, timeoutMs = 10_000) {
@@ -3827,7 +3998,7 @@ const BUILD_MAX_LEG_PRICE = 4.0;
 const BUILD_MAX_FAIR = 0.9;
 const MAX_BUILD_LEGS = 10;
 // Market-tree lookups per build. Keeps a build (feed pages + trees + the code
-// itself) under Cloudflare's 50-subrequest limit on the free plan.
+// itself) within a bounded number of outbound requests per invocation.
 const BUILD_TREE_BUDGET = 24;
 
 // Youth, women's-qualifier, reserve and lower-tier markets are thin: prices
@@ -5572,8 +5743,8 @@ async function buildReport(env, event) {
   if (!event.market) {
     notes.push('No moneyline prices were published yet, so probabilities are unavailable.');
   }
-  if (!env.OPENAI_API_KEY) {
-    notes.push('AI narrative is off. Add OPENAI_API_KEY to enable it — market numbers are computed either way.');
+  if (!aiConfigured(env)) {
+    notes.push('AI narrative is off. Add ANTHROPIC_API_KEY to enable it — market numbers are computed either way.');
   }
 
   return {
@@ -5867,6 +6038,7 @@ async function route(request, env) {
     }
 
     const usesAiRateLimit = [
+      '/api/split',
       '/api/research',
       '/api/ask',
       '/api/slip',
@@ -5903,8 +6075,8 @@ async function route(request, env) {
     return json({
       ok: true,
       name: 'Sport Analyst',
-      ai: Boolean(env.OPENAI_API_KEY),
-      model: env.OPENAI_API_KEY ? env.AI_MODEL || 'gpt-4o-mini' : null,
+      ai: aiConfigured(env),
+      model: aiConfigured(env) ? aiModel(env) : null,
       rateLimiting: {
         api: Boolean(env.API_RATE_LIMITER),
         ai: Boolean(env.AI_RATE_LIMITER),
@@ -5930,6 +6102,7 @@ async function route(request, env) {
   if (pathname === '/api/combine' && request.method === 'POST') return handleCombine(request);
   if (pathname === '/api/trim' && request.method === 'POST') return handleTrim(request);
   if (pathname === '/api/build' && request.method === 'POST') return handleBuild(request, env);
+  if (pathname === '/api/split' && request.method === 'POST') return handleSplit(request);
   if (pathname === '/api/settle' && request.method === 'POST') return handleSettle(request);
   if (pathname === '/api/tipsters' || pathname.startsWith('/api/tipsters/'))
     return handleTipsters(request, env, pathname);
@@ -6005,11 +6178,6 @@ async function route(request, env) {
 }
 
 export default {
-  // Cloudflare cron trigger: same sweep as Vercel's /api/tipsters/refresh.
-  async scheduled(_controller, env) {
-    const service = tipsterService(env);
-    if (service) await service.refreshAll();
-  },
   async fetch(request, env) {
     try {
       return withSecurityHeaders(await route(request, env));
