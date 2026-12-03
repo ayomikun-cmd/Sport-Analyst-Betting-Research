@@ -208,6 +208,18 @@ development. Its values are examples; uncomment only one AI provider preset.
 | `AI_MODEL` | No | Model name for the configured narration provider. |
 | `ODDS_API_KEY` | No | Optional The Odds API fallback/multi-book prices. |
 | `ODDS_REGIONS` | No | Regions requested from The Odds API; example default is `uk,eu`. |
+| `UPSTASH_REDIS_REST_URL` | Vercel only | HTTPS REST endpoint for the distributed Vercel rate limiter. |
+| `UPSTASH_REDIS_REST_TOKEN` | Vercel only | Upstash bearer token for rate-limit commands; store in Vercel settings, never source control. |
+
+For Vercel, configure the project root as `web/`, create an Upstash Redis
+database, and set both Upstash variables in each Vercel environment. The
+adapter protects the existing API, research/action, and public-conversion
+routes with the same 120/10/20 per-minute limits used by the Worker.
+Application API and conversion routes fail closed with HTTP 503 when Redis is
+missing or unavailable; `/api/health` reports whether limiters are configured.
+See [`web/README.md`](web/README.md#deploy-the-web-app-to-vercel) for setup and
+preview instructions. The separate Python/Reflex app is not part of this
+deployment and should remain on a WebSocket-capable host.
 
 ### Python (`.env.example`)
 
@@ -232,6 +244,9 @@ web/
   public/app.js          browser interactions and API client
   public/style.css       responsive styling
   tests/                 Worker unit/integration tests
+  vercel-proxy.js        Vercel routing adapter for Worker endpoints
+  vercel-rate-limit.js   Upstash Redis fixed-window rate limiters
+  vercel.json            Static output and Vercel route matching
   migrations/            initial D1 social-feed schema (not wired into routes)
   wrangler.toml          Worker and asset configuration
   .env.example           local Worker variable template

@@ -6,14 +6,15 @@
   "description": "Football-first market research: SportyBet prices, de-vigged probabilities, form and head-to-head context, grounded LLM narration.",
   "scripts": {
     "dev": "wrangler dev",
+    "dev:vercel": "vercel dev",
     "deploy": "wrangler deploy",
     "set-key": "node scripts/set-key.mjs",
     "check-ai": "node scripts/check-ai.mjs",
-    "check": "node --check worker.js && node --check public/app.js && node --check public/record-store.js && node --check public/ui-behavior.js && node --check public/feed-state.js",
+    "check": "node --check worker.js && node --check vercel-proxy.js && node --check vercel-rate-limit.js && node --check public/app.js && node --check public/record-store.js && node --check public/ui-behavior.js && node --check public/feed-state.js",
     "test": "node --test tests/*.test.mjs",
     "lint": "eslint .",
-    "format": "prettier --write worker.js \"public/**/*.js\" \"scripts/**/*.mjs\" \"tests/**/*.mjs\" eslint.config.js",
-    "format:check": "prettier --check worker.js \"public/**/*.js\" \"scripts/**/*.mjs\" \"tests/**/*.mjs\" eslint.config.js"
+    "format": "prettier --write worker.js vercel-proxy.js vercel-rate-limit.js \"public/**/*.js\" \"scripts/**/*.mjs\" \"tests/**/*.mjs\" eslint.config.js",
+    "format:check": "prettier --check worker.js vercel-proxy.js vercel-rate-limit.js \"public/**/*.js\" \"scripts/**/*.mjs\" \"tests/**/*.mjs\" eslint.config.js"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

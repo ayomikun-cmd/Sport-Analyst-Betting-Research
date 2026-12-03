@@ -28,7 +28,7 @@ export default [
     },
   },
   {
-    files: ['scripts/**/*.mjs', 'tests/**/*.mjs', 'eslint.config.js'],
+    files: ['scripts/**/*.mjs', 'tests/**/*.mjs', 'eslint.config.js', 'vercel-*.js'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',

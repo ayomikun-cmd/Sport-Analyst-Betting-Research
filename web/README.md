@@ -100,6 +100,30 @@ also enforced by the Worker GitHub Actions workflow. On mobile, use the fixed
 bottom navigation to move between the feed, research, code reader, Ask, slip
 lab and record.
 
+## Deploy the web app to Vercel
+
+Create a Vercel project for this repository and set its **Root Directory** to
+`web/`. The Vercel configuration publishes only `public/` as static assets and
+runs `vercel-proxy.js` on `/api/*`, `/convert/*`, and `/go/*`, forwarding those
+requests to the existing Worker router. Cloudflare deployment remains
+available through Wrangler.
+
+Create an Upstash Redis database and set `UPSTASH_REDIS_REST_URL` and
+`UPSTASH_REDIS_REST_TOKEN` in the Vercel project settings for every environment
+you intend to use. Also configure `OPENAI_API_KEY` (optional narration),
+`AI_BASE_URL`, `AI_MODEL`, and `ODDS_API_KEY` (optional extra odds) as needed.
+Never put production credentials in `.env.example` or commit them. The adapter
+uses atomic Redis counters with 60-second expiry and preserves the existing
+limits: 120 API requests/minute, 10 research/action requests/minute, and 20
+public conversions/minute per client IP and route.
+
+API and public-conversion requests fail closed with HTTP 503 when Redis is
+unconfigured or unavailable. `/api/health` remains available to report
+whether rate limiters are configured. Static pages can still load while the
+API is unavailable. Preview locally with `npm run dev:vercel` after installing
+the Vercel CLI, or deploy through Vercel's Git integration. The separate
+Python/Reflex application remains on a WebSocket-capable host.
+
 The bet record stays in this browser. Use **Export backup** before changing devices;
 **Import backup** merges by record ID and never overwrites an existing entry.
 Settled ROI excludes open stakes, while total staked still includes them.
@@ -117,8 +141,10 @@ Cloudflare rate limits are approximate per location and per client IP + API rout
 Ask, slip reading, conversion, combining, trimming and building. Change the two `namespace_id` values in
 `wrangler.toml` if they are already used by another rate-limit binding in your account.
 
-Deploy with Wrangler (`npm run deploy`) or the Freebuff Sites deployer. Static
-assets live in `public/`; all routes and adapters live in `worker.js`.
+Deploy with Wrangler (`npm run deploy`), the Freebuff Sites deployer, or Vercel
+as described above. Static assets live in `public/`; Cloudflare routes and
+adapters live in `worker.js`, with a Vercel routing adapter in
+`vercel-proxy.js`.
 
 GitHub Actions (`.github/workflows/web.yml`) runs `npm run check`, `npm run
 lint`, `npm run format:check` and `npm test` on relevant pushes and pull
