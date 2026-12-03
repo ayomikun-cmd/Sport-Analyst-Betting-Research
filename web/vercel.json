@@ -3,6 +3,16 @@
   "outputDirectory": "public",
   "proxy": {
     "entrypoint": "vercel-proxy.js",
-    "matcher": ["/api/:path*", "/convert/:path*", "/go/:path*"]
-  }
+    "matcher": [
+      "/api/:path*",
+      "/convert/:path*",
+      "/go/:path*"
+    ]
+  },
+  "crons": [
+    {
+      "path": "/api/tipsters/refresh",
+      "schedule": "0 6 * * *"
+    }
+  ]
 }

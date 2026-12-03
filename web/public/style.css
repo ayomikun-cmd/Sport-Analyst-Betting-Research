@@ -1039,3 +1039,15 @@ table.log tr:last-child td { border-bottom: 0; }
   .stat-row { grid-template-columns: repeat(3, 1fr); }
 }
 
+
+/* ---------------------------------------------------------------- tipsters */
+
+.tipster-add { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 14px; }
+.tipster-form { display: flex; flex-direction: column; gap: 6px; }
+.tipster-form .row { margin-top: 6px; flex-wrap: wrap; }
+.tipster-form .input { flex: 1 1 140px; min-width: 0; }
+table.log tr[data-tipster] { cursor: pointer; }
+table.log tr[data-tipster]:hover td { background: var(--panel-2); }
+.pill.manual { color: var(--muted); background: var(--panel-2); }
+.pill.late { color: var(--muted); background: var(--panel-2); text-decoration: line-through; }
+.tipster-key { font-family: var(--mono); word-break: break-all; }

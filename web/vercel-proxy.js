@@ -36,6 +36,10 @@ export function createProxyHandler({
       AI_MODEL: environment.AI_MODEL,
       ODDS_API_KEY: environment.ODDS_API_KEY,
       ODDS_REGIONS: environment.ODDS_REGIONS,
+      // Tipster records share the rate limiter's Upstash database.
+      UPSTASH_REDIS_REST_URL: environment.UPSTASH_REDIS_REST_URL,
+      UPSTASH_REDIS_REST_TOKEN: environment.UPSTASH_REDIS_REST_TOKEN,
+      CRON_SECRET: environment.CRON_SECRET,
       ...rateLimiters,
       REQUIRE_RATE_LIMITING: true,
     };

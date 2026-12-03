@@ -18,6 +18,8 @@
  * probabilities, prices or edges. That is what keeps the research honest.
  */
 
+import { createTipsterService, monthStart, storeFromEnv } from './tipsters.js';
+
 const ESPN_BASE = 'https://site.api.espn.com/apis/site/v2/sports';
 const ODDS_BASE = 'https://api.the-odds-api.com/v4';
 
@@ -1677,11 +1679,24 @@ async function handleAsk(request, env) {
   if (!question) return json({ error: 'Ask a question first' }, 400);
   const lastCode = lastCodeFrom(String(body.lastCode || '').slice(0, 200));
 
-  const tipster = parseAskTipster(question);
+  const tipsters = tipsterService(env);
+  let tipster = parseAskTipster(question);
+  // A followed tipster named in plain words ("how has naijatips done").
+  if (!tipster && tipsters && /\b(how|record|done|doing|win ?rate|roi|legit|any good)\b/i.test(question)) {
+    const known = new Set((await tipsters.list().catch(() => [])).map((row) => row.handle));
+    const named = tokens(question).find((token) => known.has(token) || known.has(`x_${token}`));
+    if (named) tipster = { handle: named };
+  }
+  if (tipster?.handle && tipsters) {
+    const record = await tipsters.find(tipster.handle).catch(() => null);
+    if (record) {
+      return json({ answer: tipsterAnswer(record, question), aiError: null, event: null, tipster: record.handle });
+    }
+  }
   if (tipster) {
     const who = tipster.handle ? `${tipster.handle}'s` : "a tipster's";
     return json({
-      answer: `I can't give you ${who} record honestly. Sport Analyst doesn't log tipsters' picks before kickoff, and a record rebuilt from screenshots after the results are known is easy to cherry-pick. If you paste one of their codes, I'll read each leg against the live price, form and head-to-head. For your own bets, use My record, which keeps stake, odds and ROI.`,
+      answer: `I can't give you ${who} record honestly. Sport Analyst doesn't log tipsters' picks before kickoff, and a record rebuilt from screenshots after the results are known is easy to cherry-pick. If you paste one of their codes, I'll read each leg against the live price, form and head-to-head. ${tipsters ? ' To start a fair record, add their Telegram channel or an X post in Tipsters: only picks posted before kickoff are counted.' : ''} For your own bets, use My record, which keeps stake, odds and ROI.`,
       aiError: null,
       event: null,
     });
@@ -2002,6 +2017,90 @@ export function settleShareEvents(events, selections = []) {
       ? Number(legs.reduce((total, leg) => total * (leg.result === 'won' && leg.odds ? leg.odds : 1), 1).toFixed(2))
       : null;
   return { status, settledOdds, legs, pending: count('pending'), voids: count('void') };
+}
+
+/* -------------------------------------------------------------- tipsters */
+
+function tipsterService(env) {
+  const store = storeFromEnv(env);
+  if (!store) return null;
+  return createTipsterService({
+    store,
+    settle: settleShareEvents,
+    fetchShare: async (code) => {
+      const res = await fetchWithTimeout(`https://www.sportybet.com/api/ng/orders/share/${encodeURIComponent(code)}`, {
+        headers: SPORTYBET_HEADERS,
+      });
+      const payload = await res.json().catch(() => null);
+      return payload?.data || null;
+    },
+    fetchText: async (target) => {
+      const res = await fetchWithTimeout(target, { headers: { accept: 'text/html' } });
+      if (!res.ok) throw new Error(`${new URL(target).hostname} returned ${res.status}`);
+      return res.text();
+    },
+    fetchJson: async (target) => {
+      const res = await fetchWithTimeout(target, { headers: { accept: 'application/json' } });
+      if (!res.ok) throw new Error(res.status === 404 ? 'X did not return that post.' : `X returned ${res.status}`);
+      return res.json();
+    },
+  });
+}
+
+function tipsterAnswer(record, question) {
+  const monthly = /\b(this|the) month\b|monthly/i.test(question);
+  const stats = monthly ? record.thisMonth : record.allTime;
+  const period = monthly ? 'This month' : 'Since we started tracking';
+  const where = record.source === 'telegram' ? 'Telegram' : record.source === 'x' ? 'X' : 'posted here';
+  if (!stats.settled) {
+    return `${record.name} (${where}): ${period.toLowerCase()} there are no settled picks yet. ${stats.open} open, ${stats.late} posted after kickoff and not counted.`;
+  }
+  const roi = stats.roi === null ? 'n/a' : `${stats.roi > 0 ? '+' : ''}${stats.roi}%`;
+  return `${record.name} (${where}). ${period}: ${stats.settled} settled slip(s), ${stats.won} won (${stats.winRate}%), ${stats.profitUnits > 0 ? '+' : ''}${stats.profitUnits} units at one unit a slip, ROI ${roi}${stats.roiSlips < stats.settled - (stats.settled - stats.won - stats.lost) ? ` (from ${stats.roiSlips} slips priced before kickoff)` : ''}${stats.averageOdds ? `, average odds ${stats.averageOdds}` : ''}. ${stats.open} still open.${stats.late ? ` ${stats.late} posted after kickoff and not counted.` : ''} Only codes posted before their first kickoff count, settled from SportyBet's results.`;
+}
+
+const NO_TIPSTER_STORE =
+  'Tipster records need a database. Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (the same Upstash database the Vercel rate limits use).';
+
+async function handleTipsters(request, env, pathname) {
+  const service = tipsterService(env);
+  if (!service) return json({ error: NO_TIPSTER_STORE }, 503);
+  const rest = pathname.slice('/api/tipsters'.length).replace(/^\//, '');
+
+  if (request.method === 'GET' && rest === 'refresh') {
+    // Scheduled sweep (Vercel cron sends the CRON_SECRET as a bearer token).
+    if (!env.CRON_SECRET || request.headers.get('authorization') !== `Bearer ${env.CRON_SECRET}`) {
+      return json({ error: 'Not allowed' }, 401);
+    }
+    return json(await service.refreshAll());
+  }
+  if (request.method === 'GET' && !rest) return json({ tipsters: await service.list(), monthStart: monthStart() });
+  if (request.method === 'GET') {
+    const record = await service.get(decodeURIComponent(rest), { refresh: true });
+    return record ? json(record) : json({ error: 'No tipster with that handle.' }, 404);
+  }
+  if (request.method !== 'POST') return json({ error: 'Not found' }, 404);
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  try {
+    if (rest === 'follow') return json(await service.followTelegram(body.channel));
+    if (rest === 'x') return json(await service.addXPost(body.url));
+    if (rest === 'post') {
+      const code = extractBookingCode(body.code).toUpperCase();
+      if (!code || !CODE_SHAPE.test(code)) return json({ error: 'Paste a SportyBet code or link.' }, 400);
+      return json(
+        await service.postOwn({ handle: String(body.handle || ''), code, key: body.key ? String(body.key) : null }),
+      );
+    }
+  } catch (error) {
+    return json({ error: String(error?.message || 'That did not work.') }, 400);
+  }
+  return json({ error: 'Not found' }, 404);
 }
 
 async function handleSettle(request) {
@@ -5832,6 +5931,8 @@ async function route(request, env) {
   if (pathname === '/api/trim' && request.method === 'POST') return handleTrim(request);
   if (pathname === '/api/build' && request.method === 'POST') return handleBuild(request, env);
   if (pathname === '/api/settle' && request.method === 'POST') return handleSettle(request);
+  if (pathname === '/api/tipsters' || pathname.startsWith('/api/tipsters/'))
+    return handleTipsters(request, env, pathname);
 
   if (pathname.startsWith('/api/')) return json({ error: 'Not found' }, 404);
 
@@ -5904,6 +6005,11 @@ async function route(request, env) {
 }
 
 export default {
+  // Cloudflare cron trigger: same sweep as Vercel's /api/tipsters/refresh.
+  async scheduled(_controller, env) {
+    const service = tipsterService(env);
+    if (service) await service.refreshAll();
+  },
   async fetch(request, env) {
     try {
       return withSecurityHeaders(await route(request, env));

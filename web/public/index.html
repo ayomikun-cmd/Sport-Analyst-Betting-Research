@@ -24,6 +24,7 @@
       <a href="#build">Build</a>
       <a href="#research">Research</a>
       <a href="#record">Record</a>
+      <a href="#tipsters">Tipsters</a>
       <a href="#methodology">Methodology</a>
     </nav>
     <div class="status" id="status"><span class="dot"></span><span id="status-text">connecting</span></div>
@@ -275,6 +276,35 @@
     </div>
   </section>
 
+  <section id="tipsters" class="section reveal">
+    <div class="section-head">
+      <span class="sec-index" aria-hidden="true">09</span>
+      <h2>Tipsters</h2>
+      <p class="hint">Records kept honestly: a code counts only if it was posted before its first match kicked off, and it is settled from SportyBet's own results at one unit a slip.</p>
+    </div>
+    <div class="panel">
+      <div id="tipster-list" aria-live="polite"><p class="empty-state">Loading tipsters…</p></div>
+    </div>
+    <div class="tipster-add">
+      <form class="panel tipster-form" id="tipster-follow">
+        <b>Follow a Telegram channel</b>
+        <span class="hint">Public channels only. New posts are read from the channel's own timestamps.</span>
+        <div class="row"><input class="input" id="tipster-channel" placeholder="t.me/channel or @channel" autocomplete="off" spellcheck="false" aria-label="Telegram channel" /><button class="btn btn-ghost" type="submit">Follow</button></div>
+      </form>
+      <form class="panel tipster-form" id="tipster-x">
+        <b>Add an X post</b>
+        <span class="hint">Paste the post link. Its time comes from the post itself, so it cannot be backdated.</span>
+        <div class="row"><input class="input" id="tipster-x-url" placeholder="https://x.com/name/status/…" autocomplete="off" spellcheck="false" aria-label="X post link" /><button class="btn btn-ghost" type="submit">Add</button></div>
+      </form>
+      <form class="panel tipster-form" id="tipster-post">
+        <b>Post your own slip</b>
+        <span class="hint">Build a public record under a handle. Your first post gives you a key, kept in this browser.</span>
+        <div class="row"><input class="input" id="tipster-handle" placeholder="Handle" autocomplete="off" spellcheck="false" maxlength="32" aria-label="Your handle" /><input class="input" id="tipster-code" placeholder="SportyBet code" autocomplete="off" spellcheck="false" aria-label="SportyBet code" /><button class="btn btn-red" type="submit">Post</button></div>
+      </form>
+    </div>
+    <div id="tipster-detail" class="panel empty-state" style="margin-top:14px">Pick a tipster to see every counted pick, its kickoff and how it settled.</div>
+  </section>
+
   <section id="methodology" class="section reveal">
     <div class="section-head">
       <span class="sec-index" aria-hidden="true">09</span>
@@ -336,5 +366,6 @@
   <a href="#methodology"><span aria-hidden="true">i</span><small>Method</small></a>
 </nav>
 <script type="module" src="/app.js"></script>
+<script type="module" src="/tipsters-ui.js"></script>
 </body>
 </html>

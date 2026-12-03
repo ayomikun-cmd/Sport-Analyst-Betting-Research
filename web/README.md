@@ -35,6 +35,7 @@ so instead of filling the space with confident-sounding text.
 | Build a slip | "Give me 10 odds" (today/tomorrow understood, Lagos time) → draws on every SportyBet football match that day, not only the tracked leagues, skipping anything that has kicked off and pricing senior competitions before youth and lower-tier ones; compares SportyBet match result, double chance, half-point handicaps, half-step goal totals, both-teams-to-score and win-to-nil markets; creates a native code when every chosen market is bookable |
 | Ask desk | Plain-English questions answered from the same computed numbers |
 | Slip lab | Audit, convert at equivalent odds, EV and Kelly stake sizing |
+| Tipsters | Records for Telegram channels (read from their public preview), X posts (added by link, dated from the post id) and users posting their own codes under a handle. A code counts only if posted before its first kickoff; it settles from SportyBet's results at one unit a slip. Ask answers "how has X done this month" from these records |
 | My record | Local bet log with settled ROI and win rate. Bets logged with their SportyBet code settle themselves from the book's own results (void legs re-price a winner) |
 
 ---
@@ -116,6 +117,13 @@ Never put production credentials in `.env.example` or commit them. The adapter
 uses atomic Redis counters with 60-second expiry and preserves the existing
 limits: 120 API requests/minute, 10 research/action requests/minute, and 20
 public conversions/minute per client IP and route.
+
+Tipster records live in the same Upstash database. Set `CRON_SECRET` to a long
+random string so Vercel's daily cron (`vercel.json`) can call
+`/api/tipsters/refresh`, which rescans followed Telegram channels and settles
+open picks; records are also refreshed whenever one is opened. Without Redis
+the Tipsters section reports that it needs a database and the rest of the app
+is unaffected.
 
 API and public-conversion requests fail closed with HTTP 503 when Redis is
 unconfigured or unavailable. `/api/health` remains available to report

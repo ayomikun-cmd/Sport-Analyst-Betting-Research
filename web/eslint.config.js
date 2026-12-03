@@ -12,7 +12,7 @@ export default [
     },
   },
   {
-    files: ['worker.js'],
+    files: ['worker.js', 'tipsters.js'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',
