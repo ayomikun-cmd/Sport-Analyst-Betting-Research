@@ -21,7 +21,7 @@
     "eslint": "10.16.0",
     "globals": "17.15.0",
     "prettier": "3.10.1",
-    "wrangler": "4.158.0"
+    "wrangler": "4.169.1"
   },
   "overrides": {
     "miniflare": {
