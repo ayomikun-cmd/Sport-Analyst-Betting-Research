@@ -24,6 +24,7 @@ so instead of filling the space with confident-sounding text.
 | De-vigged probability | `p = (1/price) / Σ(1/price)`, averaged across books |
 | Single-book honesty | Fixtures with one price are labelled *no line-shop* and show no edge |
 | Research report | Price, form, head-to-head, corners per game, plus explicit gaps |
+| Methodology and evidence | Explains market-derived probabilities, backtest rules and the absence of validated performance results |
 | Booking code reader | Opens SportyBet codes into legs: fixture, market, pick, price |
 | Convert code | Re-issues a SportyBet slip as a loadable SportyBet code; other source/destination books are explicitly unsupported |
 | Combine codes | Merges up to 8 SportyBet codes, reports duplicate and already-started legs, and creates a new code |

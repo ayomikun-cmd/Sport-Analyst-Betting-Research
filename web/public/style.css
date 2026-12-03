@@ -315,6 +315,26 @@ html { scroll-behavior: smooth; }
 .odds-snapshot.stale { color: var(--warn); }
 .feed-disclaimer { margin-top: 14px; color: var(--muted-2); font-size: 11px; }
 .feed-alert { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.methodology-status {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 14px 16px;
+  border: 1px solid rgba(245, 165, 36, 0.32);
+  border-left: 3px solid var(--warn);
+  border-radius: 10px;
+  background: rgba(245, 165, 36, 0.06);
+  font-size: 13px;
+}
+.methodology-status strong { color: var(--warn); }
+.methodology-status span, .methodology-card p, .methodology-card li { color: var(--muted); }
+.methodology-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.methodology-card { display: grid; align-content: start; gap: 10px; }
+.methodology-card h3 { font-size: 16px; }
+.methodology-card p, .methodology-card li { font-size: 13px; }
+.methodology-card ul { margin: 0; padding-left: 19px; display: grid; gap: 7px; }
+.methodology-card a { color: var(--red-bright); text-decoration: underline; text-underline-offset: 3px; }
+.methodology-responsible { margin-top: 14px; color: var(--muted-2); font-size: 12px; }
 
 .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 .chip {
@@ -939,6 +959,7 @@ table.log tr:last-child td { border-bottom: 0; }
   .hero-board { order: 2; }
   .hero-stats { grid-template-columns: repeat(2, 1fr); }
   .report-grid, .two-col { grid-template-columns: 1fr; }
+  .methodology-grid { grid-template-columns: 1fr; }
   .nav { order: 3; width: 100%; margin-left: 0; }
   .topbar-inner { height: auto; padding: 10px 0; flex-wrap: wrap; gap: 10px; }
   .status { margin-left: auto; }
@@ -959,7 +980,7 @@ table.log tr:last-child td { border-bottom: 0; }
     bottom: max(10px, env(safe-area-inset-bottom));
     z-index: 55;
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     border: 1px solid rgba(255, 255, 255, 0.09);
     border-radius: 16px;
     background: rgba(17, 17, 22, 0.96);

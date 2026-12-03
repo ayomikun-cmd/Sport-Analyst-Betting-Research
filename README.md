@@ -303,10 +303,11 @@ per event/market/outcome/model version, with the predicted probability and a
 de-vigged market baseline, settled result, model/feature source attribution,
 and UTC prediction, collection, kickoff and settlement timestamps. The
 evaluator validates the records; splits events chronologically by prediction
-time; evaluates one market/outcome and one prediction per event; and purges
-training/validation labels that were not settled before the next split began.
-It reports Brier score and log loss against the market baseline, equal-width
-calibration bins, and 95% Wilson intervals for observed outcome rates. Lower
+time (60% train, 20% validation, 20% held-out test by default); evaluates one
+market/outcome and one prediction per event; and purges training/validation
+labels that were not settled before the next split began. It reports Brier
+score and log loss against the market baseline on each split, plus equal-width
+calibration bins and 95% Wilson intervals for observed outcome rates. Lower
 Brier/log loss is better; train metrics are diagnostic, validation is for
 model selection, and test is the held-out comparison.
 
