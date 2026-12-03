@@ -126,8 +126,7 @@ async function post(url, body) {
   return { status: response.status, body: await response.json() };
 }
 
-const convertEnvelope = (body) =>
-  post('https://sport-analyst.example/api/convert-code?format=json', body);
+const convertEnvelope = (body) => post('https://sport-analyst.example/api/convert-code?format=json', body);
 const convertDefault = (body) => post('https://sport-analyst.example/api/convert-code', body);
 
 const CODE = { code: 'B9ENV1', target: 'sportybet', from: 'bet9ja' };

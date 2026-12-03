@@ -72,7 +72,16 @@ test('11 points of separation is not sure even at 62% fair', () => {
 test('corners take the fallback when they beat the best straight pick by exactly three points', () => {
   const decision = chooseMarket(
     [
-      option({ family: 'totals', side: 'over', line: 2.5, marketId: '18', outcomeId: 'o', pick: 'Over 2.5', fair: 0.55, price: 1.8 }),
+      option({
+        family: 'totals',
+        side: 'over',
+        line: 2.5,
+        marketId: '18',
+        outcomeId: 'o',
+        pick: 'Over 2.5',
+        fair: 0.55,
+        price: 1.8,
+      }),
       corners({ fair: 0.58 }),
     ],
     { cornerEvidence: { impliedTotal: 10.4 } },

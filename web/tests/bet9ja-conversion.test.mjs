@@ -568,8 +568,22 @@ test('swap suggestions put the equivalent pick above cheaper, different bets', a
     // plain Under 4.5 is shorter still, so ranking on price alone buried it.
     markets: [
       totalsMarket({ id: '18', total: 4.5, overId: '13', underId: '14', underOdds: '1.10', overOdds: '6.50' }),
-      comboMarket({ id: '37', total: 4.5, homeUnderId: '794', homeUnderOdds: '1.65', homeOverId: '795', homeOverOdds: '2.40' }),
-      comboMarket({ id: '38', total: 3.5, homeUnderId: '796', homeUnderOdds: '3.20', homeOverId: '797', homeOverOdds: '5.00' }),
+      comboMarket({
+        id: '37',
+        total: 4.5,
+        homeUnderId: '794',
+        homeUnderOdds: '1.65',
+        homeOverId: '795',
+        homeOverOdds: '2.40',
+      }),
+      comboMarket({
+        id: '38',
+        total: 3.5,
+        homeUnderId: '796',
+        homeUnderOdds: '3.20',
+        homeOverId: '797',
+        homeOverOdds: '5.00',
+      }),
       resultMarket(),
     ],
   });

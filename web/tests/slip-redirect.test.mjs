@@ -12,10 +12,7 @@ test('a valid slip code redirects to the SportyBet share page', async () => {
   const response = await worker.fetch(slipRequest('PZ2XJC'), {});
 
   assert.equal(response.status, 302);
-  assert.equal(
-    response.headers.get('location'),
-    'https://www.sportybet.com/ng/?shareCode=PZ2XJC',
-  );
+  assert.equal(response.headers.get('location'), 'https://www.sportybet.com/ng/?shareCode=PZ2XJC');
   assert.equal(response.headers.get('cache-control'), 'no-store');
 
   // Codes are shared in lower case too, and the redirect should not hand the
@@ -33,10 +30,7 @@ test('a malformed slip code is a 404, not a redirect to nowhere', async () => {
 });
 
 test('a non-GET slip request is rejected with 405', async () => {
-  const response = await worker.fetch(
-    slipRequest('PZ2XJC', { method: 'POST' }),
-    {},
-  );
+  const response = await worker.fetch(slipRequest('PZ2XJC', { method: 'POST' }), {});
 
   assert.equal(response.status, 405);
   assert.equal(response.headers.get('location'), null);
