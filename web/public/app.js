@@ -7,7 +7,7 @@ import {
   parseRecordExport,
   recordMetrics,
 } from './record-store.js';
-import { setBusy } from './ui-behavior.js';
+import { askHistory, setBusy } from './ui-behavior.js';
 import { oddsSnapshot } from './feed-state.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -169,6 +169,13 @@ async function boot() {
     state.football = health.football || [];
     state.other = health.other || [];
     setStatus('live', health.ai ? `AI · ${health.model}` : 'AI off');
+    const askStatus = $('#ask-ai-status');
+    if (askStatus) {
+      askStatus.hidden = Boolean(health.ai);
+      askStatus.textContent = health.ai
+        ? ''
+        : 'AI chat is offline: OPENAI_API_KEY is not configured on the server. Slip building still uses bookmaker data; AI discussion and research need that key.';
+    }
     renderChips();
   } catch {
     setStatus('down', 'offline');
@@ -313,17 +320,6 @@ function renderFeed() {
     return favB - favA || new Date(a.start || 0) - new Date(b.start || 0);
   });
 
-  $('#build-out').addEventListener('click', async (event) => {
-    const button = event.target.closest('[data-copy-code]');
-    if (!button) return;
-    try {
-      await navigator.clipboard.writeText(button.dataset.copyCode);
-      toast('Booking code copied');
-    } catch {
-      toast('Copy unavailable — select the code and copy it manually');
-    }
-  });
-
   const label =
     wanted === dateKey(new Date())
       ? 'today'
@@ -385,7 +381,7 @@ function fixtureCard(event, index) {
     <div class="fx-foot">
       <span class="tag src">${event.source === 'sportybet' ? 'SportyBet' : event.source === 'oddsapi' ? 'OddsAPI' : 'ESPN'}</span>
       <span class="tag${single ? ' warn' : ' good'}">${single ? 'single book · no line-shop' : `${event.books.length} books`}</span>
-      <button class="btn btn-sm fx-research" data-research="${escapeHtml(event.id)}">Research →</button>
+      <button class="btn btn-sm fx-research" data-ask-event="${escapeHtml(event.id)}">Ask about this match</button>
     </div>
   </article>`;
 }
@@ -830,6 +826,7 @@ function recallCode() {
 }
 
 const ASK_EXAMPLES = [
+  'build a game from Friday to Sunday with about 200 odds',
   'trim this slip below 20 odds',
   'give me 50 odds soccer today',
   'convert MAG1NM to SportyBet',
@@ -861,6 +858,8 @@ function renderAskThread() {
       const trim = message.trim;
       const buildHtml = build
         ? `
+      <div class="report-head"><span class="tag src">market-aware build</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span><span class="tag good">${build.picks?.length || 0} picks</span><span class="tag">target ${price(build.target)}</span></div>
+      <div class="verdict"><b>${price(build.combined)}</b><span>combined odds · ${build.reachedTarget ? 'target met' : 'target not reached'} · ${build.considered || 0} options checked</span></div>
       ${build.picks?.length ? `<div class="legs">${build.picks.map((pick) => `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}% market</span></div>`).join('')}</div>` : ''}
       ${build.bookingCode ? `<div class="booking-result"><div><span class="booking-label">Verified SportyBet booking code</span><strong class="booking-code">${escapeHtml(build.bookingCode.code)}</strong></div><div class="row"><button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(build.bookingCode.code)}">Copy code</button><a class="btn btn-red btn-sm" href="${escapeHtml(build.bookingCode.url)}" target="_blank" rel="noopener noreferrer">Open on SportyBet ↗</a></div></div>` : ''}
       ${build.bookingCodeMessage ? `<p class="booking-note">${escapeHtml(build.bookingCodeMessage)}</p>` : ''}
@@ -882,11 +881,7 @@ function renderAskThread() {
 }
 
 function askRequestBody(question) {
-  const history = state.askMessages
-    .slice(0, -1)
-    .slice(-4)
-    .filter((message) => message && ['user', 'assistant'].includes(message.role) && typeof message.content === 'string')
-    .map(({ role, content }) => ({ role, content: content.slice(0, 800) }));
+  const history = askHistory(state.askMessages);
   const payload = {
     question,
     sport: $('#ask-sport').value,
@@ -903,9 +898,10 @@ function askRequestBody(question) {
   return body;
 }
 
-async function runAsk(question) {
+async function runAsk(question, context = {}) {
   const requestId = ++latestAskRequest;
   const askQuestion = String(question || '').slice(0, 400);
+  if (context.eventId) state.askEvent = { id: context.eventId, name: context.eventName || '' };
   const submit = $('#ask-form button[type="submit"]');
   setBusy(submit, true, 'Asking…');
   state.askMessages.push({ role: 'user', content: askQuestion });
@@ -918,6 +914,7 @@ async function runAsk(question) {
     });
     if (requestId !== latestAskRequest) return;
     if (data.code) rememberCode(data.code);
+    if (data.event) state.askEvent = { id: data.event.id, name: data.event.name };
     if (data.convert) {
       $('#conversion-code').value = data.convert.code;
       if ($('#conversion-target')) $('#conversion-target').value = data.convert.target;
@@ -1433,8 +1430,15 @@ function bind() {
     if (retry) return loadFeed(state.sport);
     const add = event.target.closest('[data-add]');
     if (add) return addToSlip(add.dataset.team, add.dataset.side, Number(add.dataset.price));
-    const research = event.target.closest('[data-research]');
-    if (research) return analyse({ sport: state.sport, eventId: research.dataset.research });
+    const askAboutEvent = event.target.closest('[data-ask-event]');
+    if (askAboutEvent) {
+      const fixture = state.events.find((row) => row.id === askAboutEvent.dataset.askEvent);
+      $('#ask').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return runAsk('Research the selected match: price, recent form, head-to-head, corners, and what is missing.', {
+        eventId: askAboutEvent.dataset.askEvent,
+        eventName: fixture?.name || '',
+      });
+    }
   });
 
   $('#report').addEventListener('click', (event) => {
@@ -1603,9 +1607,7 @@ function bind() {
   const sections = [
     ['ask', '#ask'],
     ['scan', '#scan'],
-    ['build', '#build'],
-    ['feed', '#build'],
-    ['research', '#research'],
+    ['feed', '#feed'],
     ['record', '#record'],
   ].map(([id, navTarget]) => ({ element: document.getElementById(id), navTarget }));
   const observer = new IntersectionObserver(

@@ -32,8 +32,8 @@ so instead of filling the space with confident-sounding text.
 | Avoid list | Legs the data argues against, named rather than buried |
 | Trim to a target | *At least* keeps the safest legs until a combined price is reached; *at most* keeps the safest legs that fit under it ("trim this slip below 20 odds" in Ask). Legs that have kicked off are left out and listed. Swaps swaps a pick for a safer market when the book leans against it, lists swaps and cuts, and creates a new SportyBet code when all kept picks are bookable |
 | Split by kickoff | Groups a slip by the hour each match starts |
-| Build a slip | "Give me 10 odds" (today/tomorrow understood, Lagos time) → draws on every SportyBet football match that day, not only the tracked leagues, skipping anything that has kicked off and pricing senior competitions before youth and lower-tier ones; compares SportyBet match result, double chance, half-point handicaps, half-step goal totals, both-teams-to-score and win-to-nil markets; creates a native code when every chosen market is bookable |
-| Ask desk | Plain-English questions answered from the same computed numbers |
+| Ask and build | Ask handles research, date-range slip builds (for example, "build a game from Friday to Sunday with about 200 odds"), and follow-up questions about the selected slip. Builds scan upcoming SportyBet football fixtures across leagues, skip started matches, use at most 20 legs, and state actual combined odds, whether the target was reached, and whether a loadable code was created. |
+| Fixture research | The Fixtures board's match action opens that event in Ask. The Worker supplies available price, form, head-to-head, corner and market context to the configured model; missing context is not invented. |
 | Slip lab | Audit, convert at equivalent odds, EV and Kelly stake sizing |
 | Tipsters | Records for Telegram channels (read from their public preview), X posts (added by link, dated from the post id) and users posting their own codes under a handle. A code counts only if posted before its first kickoff; it settles from SportyBet's results at one unit a slip. Ask answers "how has X done this month" from these records |
 | My record | Local bet log with settled ROI and win rate. Bets logged with their SportyBet code settle themselves from the book's own results (void legs re-price a winner) |
@@ -92,14 +92,15 @@ cp .env.example .env      # add AI keys if you want narration
 npm run dev               # http://127.0.0.1:8787
 ```
 
-No key is required to browse prices. Without `OPENAI_API_KEY` the market tables
-still work and the AI panels report that narration is disabled.
+No key is required to browse prices or build a deterministic market-based slip.
+Without `OPENAI_API_KEY`, Ask still builds slips from bookmaker data and reports
+actual prices, but conversational analysis and narrated fixture research are
+unavailable; the page displays this configuration status.
 
 Run `npm test` for focused checks and `npm run check` for JavaScript syntax validation.
 Run `npm run lint` and `npm run format:check` before opening a change; these are
 also enforced by the Worker GitHub Actions workflow. On mobile, use the fixed
-bottom navigation to move between the feed, research, code reader, Ask, slip
-lab and record.
+bottom navigation to move between Ask, Convert, Fixtures, and Record.
 
 ## Deploy the web app to Vercel
 

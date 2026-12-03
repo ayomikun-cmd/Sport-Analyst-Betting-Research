@@ -452,17 +452,18 @@ const WIDE_FEED_MAX_PAGES = 8;
 /** Every priced football match SportyBet lists for one Lagos day, across all
  * competitions, not just the tracked leagues. A Tuesday can have one fixture
  * in the tracked leagues and well over a hundred on SportyBet. */
-async function fetchSportyFootballDay(day) {
+async function fetchSportyFootballRange(startDay, endDay = startDay) {
   const today = lagosDay();
-  const wanted = day || today;
-  const cacheKey = `sporty-day:${wanted}`;
+  const start = startDay || today;
+  const end = endDay || start;
+  const cacheKey = start === end ? `sporty-day:${start}` : `sporty-range:${start}:${end}`;
   const cached = memoGet(cacheKey);
   if (cached) {
     const updated = memoTimestamp(cacheKey);
     return cached.map((event) => ({ ...event, oddsUpdated: updated }));
   }
 
-  const dayEnd = Date.parse(`${wanted}T00:00:00Z`) - LAGOS_OFFSET_MS + 86_400_000;
+  const dayEnd = Date.parse(`${end}T00:00:00Z`) - LAGOS_OFFSET_MS + 86_400_000;
   const hours = Math.ceil((dayEnd - Date.now()) / 3_600_000);
   if (!(hours > 0)) return [];
 
@@ -473,7 +474,7 @@ async function fetchSportyFootballDay(day) {
     url.searchParams.set('pageSize', '100');
     url.searchParams.set('pageNum', String(pageNum));
     url.searchParams.set('option', '1');
-    if (wanted === today) url.searchParams.set('todayGames', 'true');
+    if (start === today && end === today) url.searchParams.set('todayGames', 'true');
     else url.searchParams.set('timeline', String(Math.min(hours, 24 * 7)));
     const res = await fetchWithTimeout(url.toString(), { headers: SPORTYBET_HEADERS });
     if (!res.ok) throw new Error(`SportyBet ${res.status}`);
@@ -508,7 +509,8 @@ async function fetchSportyFootballDay(day) {
     const category = raw.sport?.category;
     const label = [category?.name, category?.tournament?.name].filter(Boolean).join(' · ') || null;
     const event = normaliseSportyEvent(raw, null, label);
-    if (event && event.start && lagosDay(Date.parse(event.start)) === wanted) events.push(event);
+    const eventDay = event?.start ? lagosDay(Date.parse(event.start)) : null;
+    if (eventDay && eventDay >= start && eventDay <= end) events.push(event);
   }
   memoSet(cacheKey, events, 120 * 1000);
   const updated = memoTimestamp(cacheKey);
@@ -1481,9 +1483,16 @@ const ASK_NOISE = new Set([
   'which',
   'what',
   'about',
+  'approximately',
+  'around',
+  'between',
   'from',
+  'through',
+  'until',
   'with',
   'for',
+  'this',
+  'next',
   'have',
   'has',
   'are',
@@ -1527,6 +1536,13 @@ const ASK_NOISE = new Set([
   'total',
   'tonight',
   'weekend',
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
   'now',
   'some',
   'any',
@@ -1544,7 +1560,69 @@ function askTeamQuery(question) {
     .join(' ');
 }
 
-function parseAskBuildRequest(question) {
+function addIsoDays(day, offset) {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+function askBuildDateRange(question, now = Date.now()) {
+  const text = String(question || '');
+  const isoRange = text.match(/\b(?:from\s+)?(\d{4}-\d{2}-\d{2})\s+(?:to|through|until|and)\s+(\d{4}-\d{2}-\d{2})\b/i);
+  if (isoRange) return { startDay: isoRange[1], endDay: isoRange[2] };
+
+  const weekdays = {
+    sunday: 0,
+    monday: 1,
+    tuesday: 2,
+    wednesday: 3,
+    thursday: 4,
+    friday: 5,
+    saturday: 6,
+  };
+  const dayRange = text.match(
+    /\b(?:from|between)\s+(today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\s+(?:to|through|until|and)\s+(today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i,
+  );
+  if (dayRange) {
+    const today = lagosDay(now);
+    const currentWeekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+    const offsetFor = (value) => {
+      const lower = value.toLowerCase();
+      if (lower === 'today') return 0;
+      if (lower === 'tomorrow') return 1;
+      return (weekdays[lower] - currentWeekday + 7) % 7;
+    };
+    const startOffset = offsetFor(dayRange[1]);
+    let endOffset = offsetFor(dayRange[2]);
+    if (endOffset < startOffset) endOffset += 7;
+    return {
+      startDay: addIsoDays(today, startOffset),
+      endDay: addIsoDays(today, endOffset),
+    };
+  }
+
+  if (/\bweekend\b/i.test(text)) {
+    const today = lagosDay(now);
+    const currentWeekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+    const fridayOffset = (5 - currentWeekday + 7) % 7;
+    return {
+      startDay: addIsoDays(today, fridayOffset),
+      endDay: addIsoDays(today, fridayOffset + 2),
+    };
+  }
+
+  if (/\btomorrow\b/i.test(text)) {
+    const day = lagosDay(now + 86_400_000);
+    return { startDay: day, endDay: day };
+  }
+  if (/\btoday\b|\btonight\b/i.test(text)) {
+    const day = lagosDay(now);
+    return { startDay: day, endDay: day };
+  }
+  return null;
+}
+
+export function parseAskBuildRequest(question, { now = Date.now() } = {}) {
   if (!/\b(build|make|create|generate|give me)\b/i.test(question)) return null;
   const target = askOddsTarget(question);
   if (!(target >= 1.2 && target <= 5000)) return null;
@@ -1555,7 +1633,7 @@ function parseAskBuildRequest(question) {
       : /\b(3|three) goals? in a row\b/i.test(question) && /\bno\b/i.test(question)
         ? 'three-in-a-row-no'
         : 'any';
-  return { target, marketPreference };
+  return { target, marketPreference, ...askBuildDateRange(question, now) };
 }
 
 // "50 odds", "50-odds", "50odds", the common "50-0dds" typo, "1k odds", "20x odds".
@@ -1767,7 +1845,10 @@ async function handleAsk(request, env) {
   const buildRequest = parseAskBuildRequest(question);
   const explicitFootball = sport === 'football' || /\b(football|soccer)\b/i.test(question);
   const teamQuery = askTeamQuery(question);
-  if (buildRequest && !teamQuery && explicitFootball) {
+  const unsupportedBuildSport =
+    /\b(basketball|nba|hockey|nhl|baseball|mlb|nfl|american football)\b/i.test(question) ||
+    (sport !== 'all' && sport !== 'football' && !explicitFootball);
+  if (buildRequest && !teamQuery && !unsupportedBuildSport) {
     const targetUrl = new URL(request.url);
     targetUrl.pathname = '/api/build';
     const buildResponse = await handleBuild(
@@ -1779,23 +1860,30 @@ async function handleAsk(request, env) {
         },
         body: JSON.stringify({
           ...buildRequest,
-          day: /\btomorrow\b/i.test(question)
-            ? lagosDay(Date.now() + 86_400_000)
-            : /\b(today|tonight)\b/i.test(question)
-              ? lagosDay()
-              : String(body.day || '').slice(0, 10),
+          day:
+            buildRequest.startDay ||
+            (/\btomorrow\b/i.test(question)
+              ? lagosDay(Date.now() + 86_400_000)
+              : /\b(today|tonight)\b/i.test(question)
+                ? lagosDay()
+                : String(body.day || '').slice(0, 10)),
         }),
       }),
       env,
     );
     const build = await buildResponse.json().catch(() => ({}));
     if (!buildResponse.ok) return json({ error: build.error || 'Could not build a slip' }, buildResponse.status);
-    const answer = build.bookingCode
-      ? `I built a verified SportyBet football slip at ${Number(build.combined).toFixed(2)} combined odds${build.reachedTarget ? `, meeting your ${build.target} target` : `; the ${build.target} target was not reached`}. Check every leg and price before loading it.`
-      : build.bookingCodeMessage || 'I could not create a verified booking code from the available markets.';
+    const dateRange =
+      build.startDay === build.endDay ? `for ${build.startDay}` : `from ${build.startDay} through ${build.endDay}`;
+    const result = Number(build.combined).toFixed(2);
+    const targetStatus = build.reachedTarget ? 'the target was met' : 'the target was not reached';
+    const codeStatus = build.bookingCode
+      ? 'A verified SportyBet booking code is ready to review; no bet was placed.'
+      : build.bookingCodeMessage || 'A SportyBet booking code could not be created.';
+    const answer = `I built a SportyBet football shortlist ${dateRange} at ${result} combined odds; your ${build.target} target: ${targetStatus}. ${codeStatus} Check every leg and current price before loading it.`;
     return json({ answer, aiError: null, event: null, build });
   }
-  if (buildRequest && !teamQuery && !explicitFootball) {
+  if (buildRequest && !teamQuery && unsupportedBuildSport) {
     return json({
       answer:
         'I can discuss available sports from their feeds, but native booking-code generation is currently verified only for supported SportyBet football markets. Select Football and ask for a target if you want a code; I will not turn NBA or other sports prices into an unverified SportyBet code.',
@@ -3825,7 +3913,7 @@ const BUILD_MARKET_PREFERENCES = new Set(['any', 'draw-no-bet', 'team-to-score',
 const BUILD_MIN_LEG_PRICE = 1.2;
 const BUILD_MAX_LEG_PRICE = 4.0;
 const BUILD_MAX_FAIR = 0.9;
-const MAX_BUILD_LEGS = 10;
+const MAX_BUILD_LEGS = 20;
 // Market-tree lookups per build. Keeps a build (feed pages + trees + the code
 // itself) under Cloudflare's 50-subrequest limit on the free plan.
 const BUILD_TREE_BUDGET = 24;
@@ -4071,7 +4159,8 @@ async function handleBuild(request, env) {
   }
 
   const target = Number(body.target);
-  const day = String(body.day || '').slice(0, 10);
+  const requestedStart = String(body.startDay || body.day || '').slice(0, 10);
+  const requestedEnd = String(body.endDay || requestedStart).slice(0, 10);
   const marketPreference = String(body.marketPreference || 'any');
   if (!(target >= 1.2 && target <= 5000)) {
     return json({ error: 'Give a target price between 1.20 and 5,000' }, 400);
@@ -4080,7 +4169,19 @@ async function handleBuild(request, env) {
     return json({ error: 'Choose a supported market preference' }, 400);
   }
 
-  const wantedDay = /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : lagosDay();
+  const validDay = (value) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  };
+  const startDay = requestedStart || lagosDay();
+  const endDay = requestedEnd || startDay;
+  if (!validDay(startDay) || !validDay(endDay) || endDay < startDay) {
+    return json({ error: 'Choose a valid start and end date for the build' }, 400);
+  }
+  const dayCount = (Date.parse(`${endDay}T00:00:00Z`) - Date.parse(`${startDay}T00:00:00Z`)) / 86_400_000 + 1;
+  if (dayCount > 7) return json({ error: 'A build can cover at most 7 days' }, 400);
+
   // Only fixtures that can still be booked: a leg that has kicked off cannot
   // go on a pre-match code.
   const bookable = (event) =>
@@ -4088,13 +4189,13 @@ async function handleBuild(request, env) {
     event.market &&
     event.start &&
     Date.parse(event.start) > Date.now() + 5 * 60 * 1000 &&
-    lagosDay(Date.parse(event.start)) === wantedDay;
+    lagosDay(Date.parse(event.start)) >= startDay &&
+    lagosDay(Date.parse(event.start)) <= endDay;
 
-  // All of SportyBet's football for the day first; the tracked leagues are a
-  // subset of it, so they are only fetched when the wide feed is thin.
+  // The wide SportyBet feed covers the complete date window in one bounded scan.
   let wide = [];
   try {
-    wide = (await fetchSportyFootballDay(wantedDay)).filter(bookable);
+    wide = (await fetchSportyFootballRange(startDay, endDay)).filter(bookable);
   } catch (error) {
     logError('SportyBet wide football feed failed:', error);
   }
@@ -4116,7 +4217,8 @@ async function handleBuild(request, env) {
   for (const event of [...tracked, ...wide]) if (!byId.has(event.id)) byId.set(event.id, event);
   const pool = [...byId.values()];
   if (!pool.length) {
-    return json({ error: `No football fixtures left to book on ${wantedDay}. Try a later day.` }, 404);
+    const when = startDay === endDay ? startDay : `${startDay} through ${endDay}`;
+    return json({ error: `No football fixtures left to book from ${when}. Try a later date.` }, 404);
   }
 
   let marketTreeFailures = 0;
@@ -4277,7 +4379,9 @@ async function handleBuild(request, env) {
     target,
     marketPreference,
     reachedTarget,
-    day: wantedDay,
+    day: startDay === endDay ? startDay : null,
+    startDay,
+    endDay,
     combined: Number(combined.toFixed(2)),
     picks: picked,
     considered: candidates.length,

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Sport Analyst — convert or build a slip</title>
-<meta name="description" content="Paste a booking code to rebuild a supported slip, or create a researched SportyBet football slip." />
+<title>Sport Analyst — ask, research and build a slip</title>
+<meta name="description" content="Ask about football fixtures, research a match, or build a SportyBet slip from live prices." />
 <meta name="theme-color" content="#08080a" />
 <link rel="icon" href="/img/logo.svg" type="image/svg+xml" />
 <link rel="stylesheet" href="/style.css" />
@@ -21,8 +21,7 @@
     <nav class="nav" id="nav" aria-label="Primary navigation">
       <a href="#ask" class="active">Ask</a>
       <a href="#scan">Convert</a>
-      <a href="#build">Build</a>
-      <a href="#research">Research</a>
+      <a href="#feed">Fixtures</a>
       <a href="#record">Record</a>
       <a href="#tipsters">Tipsters</a>
       <a href="#methodology">Methodology</a>
@@ -37,7 +36,7 @@
     <div class="section-head">
       <span class="sec-index" aria-hidden="true">01</span>
       <h2>Ask Sport Analyst</h2>
-      <p class="hint">Ask about today’s fixtures, draw chances, corners, markets, or a target-odds shortlist. Replies use available data and name what is missing.</p>
+      <p class="hint">Build a slip for a date range and target odds, ask follow-up questions about it, or research a fixture. Prices and analysis use available data and name what is missing.</p>
     </div>
     <div class="ask">
       <label class="ask-scope" for="ask-sport"><span class="label">Search scope</span>
@@ -53,11 +52,13 @@
       <div class="ask-thread" id="ask-thread" aria-live="polite">
         <div class="ask-message assistant"><span class="who">analyst</span>Tell me what you’re looking for. I can compare supported fixtures and available markets; I won’t invent odds or promise outcomes.</div>
       </div>
+      <p class="hint ask-ai-status" id="ask-ai-status" role="status" hidden></p>
       <form class="ask-form" id="ask-form">
-        <textarea class="textarea" id="ask-input" rows="2" placeholder="e.g. Which football games today have corner data? Or build me a 10-odds shortlist." autocomplete="off" aria-label="Ask Sport Analyst"></textarea>
+        <textarea class="textarea" id="ask-input" rows="2" placeholder="e.g. Build a game from Friday to Sunday with about 200 odds. Then ask me anything about the slip." autocomplete="off" aria-label="Ask Sport Analyst"></textarea>
         <button class="btn btn-red" type="submit">Ask</button>
       </form>
       <div class="row ask-suggest" id="ask-suggest" style="margin-top:10px">
+        <button class="chip" data-q="Build a game from Friday to Sunday with about 200 odds">Weekend · 200 odds</button>
         <button class="chip" data-q="Which upcoming football games have recent corner data?">Corner research</button>
         <button class="chip" data-q="Which upcoming football games look most draw-prone from the prices?">Draw candidates</button>
         <button class="chip" data-q="What alternatives to match winner are available for today’s football games?">Other markets</button>
@@ -126,7 +127,7 @@
     </div>
   </section>
 
-  <section id="build" class="section reveal">
+  <section id="build" class="section reveal" hidden>
     <div class="section-head">
       <span class="sec-index" aria-hidden="true">03</span>
       <h2>Build a new slip</h2>
@@ -178,7 +179,7 @@
     <p class="feed-disclaimer">Prices are bookmaker snapshots; displayed percentages are market-derived, not independent forecasts. Confirm the current price before making any decision.</p>
   </section>
 
-  <section id="research" class="section reveal">
+  <section id="research" class="section reveal" hidden>
     <div class="section-head">
       <span class="sec-index" aria-hidden="true">05</span>
       <h2>Research desk</h2>
@@ -360,8 +361,7 @@
 <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile navigation">
   <a href="#ask" class="active"><span aria-hidden="true">✦</span><small>Ask</small></a>
   <a href="#scan"><span aria-hidden="true">↗</span><small>Convert</small></a>
-  <a href="#build"><span aria-hidden="true">＋</span><small>Build</small></a>
-  <a href="#research"><span aria-hidden="true">⌕</span><small>Research</small></a>
+  <a href="#feed"><span aria-hidden="true">⚽</span><small>Fixtures</small></a>
   <a href="#record"><span aria-hidden="true">✓</span><small>Record</small></a>
   <a href="#methodology"><span aria-hidden="true">i</span><small>Method</small></a>
 </nav>

@@ -5,6 +5,7 @@ import worker, {
   askCodeIn,
   askOddsTarget,
   parseAskConvert,
+  parseAskBuildRequest,
   parseAskTipster,
   parseAskTrimRequest,
 } from '../worker.js';
@@ -31,6 +32,18 @@ test('odds targets survive common spellings', () => {
   assert.equal(askOddsTarget('trim to 1k odds'), 1000);
   assert.equal(askOddsTarget('safest 2.5 combined odds'), 2.5);
   assert.equal(askOddsTarget('over 2.5 goals'), null);
+});
+
+test('Ask parses a Friday-to-Sunday build request without treating weekdays as team names', () => {
+  const parsed = parseAskBuildRequest('build a game from Friday to Sunday with about 200 odds', {
+    now: Date.parse('2026-12-03T12:00:00Z'),
+  });
+  assert.deepEqual(parsed, {
+    target: 200,
+    marketPreference: 'any',
+    startDay: '2026-12-04',
+    endDay: '2026-12-06',
+  });
 });
 
 test('codes are not confused with odds, books or tipster handles', () => {
@@ -173,6 +186,95 @@ test('the builder draws on every SportyBet football match that day and skips sta
     assert.ok(!ids.includes('sporty:sr:match:1'));
     assert.ok(!ids.includes('sporty:sr:match:99'));
     assert.ok(urls.some((url) => url.searchParams.get('todayGames') === 'true' || url.searchParams.get('timeline')));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Ask routes the Friday-to-Sunday 200-odds prompt to the date-range builder', async () => {
+  const originalFetch = globalThis.fetch;
+  const today = lagosDay(Date.now());
+  const currentWeekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+  const fridayOffset = (5 - currentWeekday + 7) % 7;
+  const start = new Date(`${today}T12:00:00Z`);
+  start.setUTCDate(start.getUTCDate() + fridayOffset);
+  const rawEvents = Array.from({ length: 3 }, (_, index) => {
+    const kickoff = new Date(start);
+    kickoff.setUTCDate(kickoff.getUTCDate() + index);
+    return {
+      eventId: `sr:match:weekend-${index}`,
+      homeTeamName: `Home ${index}`,
+      awayTeamName: `Away ${index}`,
+      estimateStartTime: kickoff.getTime(),
+      sport: { category: { name: 'Testland', tournament: { name: 'Cup' } } },
+      markets: [
+        {
+          id: '1',
+          outcomes: [
+            { desc: 'Home', odds: '1.50' },
+            { desc: 'Draw', odds: '5.00' },
+            { desc: 'Away', odds: '9.00' },
+          ],
+        },
+      ],
+    };
+  });
+  globalThis.fetch = async (input) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.pathname.endsWith('/pcUpcomingEvents')) {
+      if (url.searchParams.get('tournamentId')) {
+        return new Response(JSON.stringify({ data: { tournaments: [] } }));
+      }
+      return new Response(
+        JSON.stringify({ data: { totalNum: rawEvents.length, tournaments: [{ events: rawEvents }] } }),
+      );
+    }
+    return new Response('{}', { status: 503 });
+  };
+  try {
+    const response = await worker.fetch(
+      new Request('https://sa.test/api/ask', {
+        method: 'POST',
+        headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+        body: JSON.stringify({ question: 'build a game from Friday to Sunday with about 200 odds' }),
+      }),
+      {},
+    );
+    const data = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(data));
+    assert.equal(data.build.startDay, lagosDay(start.getTime()));
+    assert.equal(data.build.endDay, lagosDay(start.getTime() + 2 * 86_400_000));
+    assert.equal(data.build.target, 200);
+    assert.ok(data.build.picks.length > 0);
+    assert.equal(data.build.reachedTarget, false);
+    assert.match(data.answer, /target was not reached/i);
+    assert.match(data.answer, /combined odds/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('build rejects invalid and overlong date windows before fetching fixtures', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new Error('Fixture feed should not be called for invalid dates');
+  };
+  try {
+    for (const body of [
+      { target: 20, startDay: '2026-12-08', endDay: '2026-12-07' },
+      { target: 20, startDay: '2026-12-01', endDay: '2026-12-08' },
+      { target: 20, startDay: '2026-02-31', endDay: '2026-03-01' },
+    ]) {
+      const response = await worker.fetch(
+        new Request('https://sa.test/api/build', {
+          method: 'POST',
+          headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+        {},
+      );
+      assert.equal(response.status, 400);
+    }
   } finally {
     globalThis.fetch = originalFetch;
   }

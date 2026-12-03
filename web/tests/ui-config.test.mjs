@@ -28,12 +28,18 @@ test('AI provider defaults are consistent', async () => {
 });
 
 test('mobile and accessible navigation are present', async () => {
-  const html = await readFile('public/index.html', 'utf8');
+  const [html, app] = await Promise.all([readFile('public/index.html', 'utf8'), readFile('public/app.js', 'utf8')]);
 
   assert.match(html, /class="skip-link"/);
   assert.match(html, /aria-label="Primary navigation"/);
   assert.match(html, /class="mobile-nav"/);
   assert.match(html, /id="main-content"/);
+  const primaryNav = html.match(/<nav[^>]*id="nav"[^>]*>([\s\S]*?)<\/nav>/)?.[1] || '';
+  assert.match(primaryNav, /href="#feed"[^>]*>Fixtures/);
+  assert.doesNotMatch(primaryNav, /href="#(?:build|research)"/);
+  assert.match(html, /id="build"[^>]*hidden/);
+  assert.match(html, /id="research"[^>]*hidden/);
+  assert.match(app, /data-ask-event=/);
 });
 
 test('API failures do not expose a worker detail field', async () => {
