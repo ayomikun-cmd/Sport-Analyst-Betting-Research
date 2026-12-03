@@ -53,6 +53,12 @@ export function createRedisStore({ url, token, fetchImpl = globalThis.fetch }) {
     async members(key) {
       return (await command('SMEMBERS', key)) || [];
     },
+    async append(key, value) {
+      await command('RPUSH', key, JSON.stringify(value));
+    },
+    async list(key) {
+      return ((await command('LRANGE', key, 0, -1)) || []).map((raw) => JSON.parse(raw));
+    },
   };
 }
 
@@ -60,6 +66,7 @@ export function createRedisStore({ url, token, fetchImpl = globalThis.fetch }) {
 export function createMemoryStore() {
   const values = new Map();
   const sets = new Map();
+  const lists = new Map();
   return {
     async getJson(key) {
       return values.has(key) ? structuredClone(values.get(key)) : null;
@@ -73,6 +80,13 @@ export function createMemoryStore() {
     },
     async members(key) {
       return [...(sets.get(key) || [])];
+    },
+    async append(key, value) {
+      if (!lists.has(key)) lists.set(key, []);
+      lists.get(key).push(structuredClone(value));
+    },
+    async list(key) {
+      return structuredClone(lists.get(key) || []);
     },
   };
 }

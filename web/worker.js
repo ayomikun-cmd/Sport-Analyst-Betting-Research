@@ -20,6 +20,7 @@ import Anthropic from '@anthropic-ai/sdk';
  */
 
 import { createTipsterService, monthStart, storeFromEnv } from './tipsters.js';
+import { createLedger, ledgerCsv } from './ledger.js';
 
 const ESPN_BASE = 'https://site.api.espn.com/apis/site/v2/sports';
 const ODDS_BASE = 'https://api.the-odds-api.com/v4';
@@ -2043,19 +2044,21 @@ export function settleShareEvents(events, selections = []) {
 
 /* -------------------------------------------------------------- tipsters */
 
+async function fetchSportyShare(code) {
+  const res = await fetchWithTimeout(`https://www.sportybet.com/api/ng/orders/share/${encodeURIComponent(code)}`, {
+    headers: SPORTYBET_HEADERS,
+  });
+  const payload = await res.json().catch(() => null);
+  return payload?.data || null;
+}
+
 function tipsterService(env) {
   const store = storeFromEnv(env);
   if (!store) return null;
   return createTipsterService({
     store,
     settle: settleShareEvents,
-    fetchShare: async (code) => {
-      const res = await fetchWithTimeout(`https://www.sportybet.com/api/ng/orders/share/${encodeURIComponent(code)}`, {
-        headers: SPORTYBET_HEADERS,
-      });
-      const payload = await res.json().catch(() => null);
-      return payload?.data || null;
-    },
+    fetchShare: fetchSportyShare,
     fetchText: async (target) => {
       const res = await fetchWithTimeout(target, { headers: { accept: 'text/html' } });
       if (!res.ok) throw new Error(`${new URL(target).hostname} returned ${res.status}`);
@@ -2094,7 +2097,15 @@ async function handleTipsters(request, env, pathname) {
     if (!env.CRON_SECRET || request.headers.get('authorization') !== `Bearer ${env.CRON_SECRET}`) {
       return json({ error: 'Not allowed' }, 401);
     }
-    return json(await service.refreshAll());
+    // The same daily cron settles the prediction ledger.
+    const ledger = ledgerService(env);
+    const ledgerSettled = ledger
+      ? await ledger.settle({ budget: 40 }).catch((error) => {
+          logError('Ledger settle failed:', error);
+          return null;
+        })
+      : null;
+    return json({ ...(await service.refreshAll()), ledger: ledgerSettled });
   }
   if (request.method === 'GET' && !rest) return json({ tipsters: await service.list(), monthStart: monthStart() });
   if (request.method === 'GET') {
@@ -2121,6 +2132,52 @@ async function handleTipsters(request, env, pathname) {
     }
   } catch (error) {
     return json({ error: String(error?.message || 'That did not work.') }, 400);
+  }
+  return json({ error: 'Not found' }, 404);
+}
+
+/* ---------------------------------------------------- prediction ledger */
+
+function ledgerService(env) {
+  const store = storeFromEnv(env);
+  if (!store?.append) return null;
+  return createLedger({ store, fetchShare: fetchSportyShare, settle: settleShareEvents });
+}
+
+/** Writes a minted slip to the ledger. Never fails the request it rides on. */
+async function recordToLedger(env, input) {
+  const ledger = ledgerService(env);
+  if (!ledger) return null;
+  try {
+    return await ledger.record(input);
+  } catch (error) {
+    logError('Ledger write failed:', error);
+    return null;
+  }
+}
+
+async function handleLedger(request, env, pathname) {
+  const ledger = ledgerService(env);
+  if (!ledger) {
+    return json(
+      { error: 'The prediction ledger needs the Upstash Redis database (UPSTASH_REDIS_REST_URL and TOKEN).' },
+      503,
+    );
+  }
+  const rest = pathname.slice('/api/ledger'.length).replace(/^\//, '');
+  if (rest === 'export.csv') {
+    return new Response(ledgerCsv(await ledger.rows()), {
+      headers: {
+        'content-type': 'text/csv; charset=utf-8',
+        'content-disposition': 'attachment; filename="sport-analyst-ledger.csv"',
+        'cache-control': 'no-store',
+      },
+    });
+  }
+  if (!rest) {
+    // A small settle on read keeps the numbers current between cron runs.
+    await ledger.settle({ budget: 6 }).catch((error) => logError('Ledger settle failed:', error));
+    return json(await ledger.report());
   }
   return json({ error: 'Not found' }, 404);
 }
@@ -4438,6 +4495,7 @@ async function handleBuild(request, env) {
     try {
       bookingCode = await createSportyBetBookingCode(picked.map((row) => row.sportySelection));
       bookingCodeMessage = `Native SportyBet booking code created. ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
+      await recordToLedger(env, { source: 'build', code: bookingCode, picks: picked, target, marketPreference });
     } catch (error) {
       logError('SportyBet booking code creation failed:', error);
       bookingCodeMessage = `${String(error?.message || 'SportyBet could not create the booking code.')} ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
@@ -6104,6 +6162,8 @@ async function route(request, env) {
   if (pathname === '/api/build' && request.method === 'POST') return handleBuild(request, env);
   if (pathname === '/api/split' && request.method === 'POST') return handleSplit(request);
   if (pathname === '/api/settle' && request.method === 'POST') return handleSettle(request);
+  if ((pathname === '/api/ledger' || pathname.startsWith('/api/ledger/')) && request.method === 'GET')
+    return handleLedger(request, env, pathname);
   if (pathname === '/api/tipsters' || pathname.startsWith('/api/tipsters/'))
     return handleTipsters(request, env, pathname);
 

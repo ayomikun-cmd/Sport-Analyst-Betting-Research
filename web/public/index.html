@@ -320,8 +320,18 @@
     </div>
     <div class="methodology-status" role="note">
       <strong>No validated backtest results are published.</strong>
-      <span>There is no licensed historical odds archive or settled evaluation dataset in this project. A method and sample output are not evidence of predictive performance.</span>
+      <span>There is no licensed historical odds archive. The builder's own slips are now logged and settled below, but until a few hundred legs have settled they are not evidence of predictive performance.</span>
     </div>
+    <article class="panel ledger-panel" id="ledger" aria-live="polite">
+      <div class="ledger-head">
+        <div>
+          <h3>Builder track record</h3>
+          <p class="hint">Every slip the builder mints is logged before kickoff and settled from SportyBet's results. This is the dataset a better model will be trained and tested on.</p>
+        </div>
+        <a class="btn btn-ghost" href="/api/ledger/export.csv" download>Download CSV</a>
+      </div>
+      <div id="ledger-body"><p class="hint">Loading the track record…</p></div>
+    </article>
     <div class="methodology-grid">
       <article class="panel methodology-card">
         <h3>Prices and market probabilities</h3>

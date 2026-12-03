@@ -1648,5 +1648,56 @@ function bind() {
   trackScroll();
 }
 
+/* --------------------------------------------------------------- ledger */
+
+function ledgerHtml(data) {
+  const { slips, legs } = data;
+  const ratio = (n) => (n === null || n === undefined ? '—' : pct(n));
+  const num = (n, places = 3) => (n === null || n === undefined ? '—' : Number(n).toFixed(places));
+  const stats = `<div class="stat-row">
+      <div><b>${slips.logged}</b><span>Slips logged</span></div>
+      <div><b>${slips.settled ? `${slips.won}/${slips.settled}` : '—'}</b><span>Slips won</span></div>
+      <div><b>${legs.legs ? `${legs.won}/${legs.legs}` : '—'}</b><span>Legs won</span></div>
+      <div><b>${ratio(legs.averageFair)}</b><span>Avg. fair chance</span></div>
+      <div><b>${ratio(legs.hitRate)}</b><span>Actual hit rate</span></div>
+      <div><b>${num(legs.brier)}</b><span>Brier (fair) · implied ${num(legs.brierImplied)}</span></div>
+    </div>`;
+  const rows = legs.calibration
+    .map(
+      (row) =>
+        `<tr><td>${escapeHtml(row.range)}</td><td class="num">${row.legs}</td><td class="num">${pct(row.expected)}</td><td class="num">${pct(row.actual)}</td></tr>`,
+    )
+    .join('');
+  const table = rows
+    ? `<div class="table-scroll"><table class="log"><thead><tr><th>Fair chance</th><th class="num">Legs</th><th class="num">Expected</th><th class="num">Actual</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : '';
+  const pending = legs.pending ? ` ${legs.pending} leg(s) still waiting for results.` : '';
+  return `${stats}${table}<p class="hint">${escapeHtml(data.note)}${pending}</p>`;
+}
+
+function initLedger() {
+  const body = $('#ledger-body');
+  if (!body) return;
+  let loaded = false;
+  const load = async () => {
+    if (loaded) return;
+    loaded = true;
+    try {
+      body.innerHTML = ledgerHtml(await api('/api/ledger'));
+    } catch (error) {
+      body.innerHTML = `<p class="hint">${escapeHtml(error.message)}</p>`;
+    }
+  };
+  if (!('IntersectionObserver' in window)) return load();
+  const observer = new IntersectionObserver((entries) => {
+    if (entries.some((entry) => entry.isIntersecting)) {
+      observer.disconnect();
+      load();
+    }
+  });
+  observer.observe(body);
+}
+
 state.day = dateKey(new Date());
 boot();
+initLedger();
