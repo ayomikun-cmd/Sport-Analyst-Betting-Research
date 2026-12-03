@@ -47,26 +47,52 @@ test('API failures do not expose a worker detail field', async () => {
 
 test('worker adds security headers and hides internal exception details', async () => {
   const originalError = console.error;
-  console.error = () => {};
+  const logs = [];
+  console.error = (...args) => logs.push(args.join(' '));
   try {
-    const response = await worker.fetch(
-      new Request('https://sport-analyst.example/'),
-      {
-        ASSETS: {
-          fetch: async () => {
-            throw new Error('private upstream response');
-          },
+    const response = await worker.fetch(new Request('https://sport-analyst.example/'), {
+      ASSETS: {
+        fetch: async () => {
+          throw new Error('https://provider.test/data?apiKey=secret-value&token=token-value');
         },
       },
-    );
+    });
     const body = await response.text();
 
     assert.equal(response.status, 500);
     assert.match(body, /could not complete this request/i);
-    assert.doesNotMatch(body, /private upstream response/);
+    assert.doesNotMatch(body, /secret-value|token-value/);
+    assert.doesNotMatch(logs.join(' '), /secret-value|token-value/);
+    assert.match(logs.join(' '), /\[redacted\]/);
     assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(response.headers.get('x-frame-options'), 'DENY');
     assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  } finally {
+    console.error = originalError;
+  }
+});
+
+test('public conversion fails closed when its configured limiter is unavailable', async () => {
+  const originalError = console.error;
+  const logs = [];
+  console.error = (...args) => logs.push(args.join(' '));
+  try {
+    const response = await worker.fetch(
+      new Request('https://sport-analyst.example/convert/sportybet-to-sportybet/ABCD1234.json'),
+      {
+        PUBLIC_RATE_LIMITER: {
+          limit: async () => {
+            throw new Error('limiter failed for apiKey=secret-value');
+          },
+        },
+      },
+    );
+    const body = await response.json();
+
+    assert.equal(response.status, 503);
+    assert.match(body.error, /rate limiting is temporarily unavailable/i);
+    assert.equal(response.headers.get('retry-after'), '60');
+    assert.doesNotMatch(logs.join(' '), /secret-value/);
   } finally {
     console.error = originalError;
   }
@@ -88,19 +114,24 @@ test('record validation skips malformed and duplicate rows', () => {
     { ...valid, id: 'bad-status', status: 'pending' },
   ]);
 
-  assert.deepEqual(result.records.map((row) => row.id), ['one']);
+  assert.deepEqual(
+    result.records.map((row) => row.id),
+    ['one'],
+  );
   assert.equal(result.skipped, 3);
 });
 
 test('record import merges by id without replacing existing entries', () => {
-  const current = [{
-    id: 'same',
-    slip: 'Existing slip',
-    odds: 2,
-    stake: 100,
-    status: 'open',
-    date: '2026-01-01T10:00:00Z',
-  }];
+  const current = [
+    {
+      id: 'same',
+      slip: 'Existing slip',
+      odds: 2,
+      stake: 100,
+      status: 'open',
+      date: '2026-01-01T10:00:00Z',
+    },
+  ];
   const incoming = [
     { ...current[0], slip: 'Changed by imported file' },
     { ...current[0], id: 'new', slip: 'Imported slip' },
@@ -150,6 +181,17 @@ test('configured rate limiters reject with 429 before route work', async () => {
   assert.deepEqual(calls, [{ key: '203.0.113.8:/api/health' }]);
 });
 
+test('health reports which rate-limit bindings are configured', async () => {
+  const response = await worker.fetch(new Request('https://sport-analyst.example/api/health'), {
+    API_RATE_LIMITER: { limit: async () => ({ success: true }) },
+    AI_RATE_LIMITER: {},
+    PUBLIC_RATE_LIMITER: {},
+  });
+  const body = await response.json();
+
+  assert.deepEqual(body.rateLimiting, { api: true, ai: true, publicConversion: true });
+});
+
 test('AI routes use the additional AI rate limit', async () => {
   const calls = [];
   const response = await worker.fetch(
@@ -159,8 +201,18 @@ test('AI routes use the additional AI rate limit', async () => {
       body: JSON.stringify({ question: 'Explain the market' }),
     }),
     {
-      API_RATE_LIMITER: { limit: async (input) => { calls.push(['api', input]); return { success: true }; } },
-      AI_RATE_LIMITER: { limit: async (input) => { calls.push(['ai', input]); return { success: false }; } },
+      API_RATE_LIMITER: {
+        limit: async (input) => {
+          calls.push(['api', input]);
+          return { success: true };
+        },
+      },
+      AI_RATE_LIMITER: {
+        limit: async (input) => {
+          calls.push(['ai', input]);
+          return { success: false };
+        },
+      },
     },
   );
 

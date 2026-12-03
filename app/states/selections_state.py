@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app import repositories
 from app.models import SavedSelection
-from app.odds_service import (
+from app.services.odds_service import (
     BOOKMAKERS,
     FixtureView,
     QuoteView,
@@ -26,9 +26,8 @@ from app.odds_service import (
     search_fixtures,
     selection_view,
     timestamp,
-    utc_input,
 )
-from app.research_service import ChatView, MessageView
+from app.services.research_service import ChatView, MessageView
 
 DRAFT_DEFAULTS = {
     "home": "",
@@ -99,17 +98,14 @@ class SelectionsState(rx.State):
             row
             for row in self.fixtures
             if not query
-            or query
-            in f"{row['home']} {row['away']} {row['competition']}".casefold()
+            or query in f"{row['home']} {row['away']} {row['competition']}".casefold()
         ]
 
     @rxe.var(initial_value=[])
     def bookmaker_coverage(self) -> list[dict[str, str]]:
         rows: list[dict[str, str]] = []
         for book in BOOKMAKERS:
-            offered = [
-                quote for quote in self.quotes if quote["bookmaker"] == book
-            ]
+            offered = [quote for quote in self.quotes if quote["bookmaker"] == book]
             if book == "BetKing":
                 status = "Verified feed unavailable · manual entry only"
             elif self.demo:
@@ -173,12 +169,8 @@ class SelectionsState(rx.State):
                 self.linked_title = ""
                 self.messages = []
                 self.draft["chat"] = ""
-            messages = (
-                await repositories.load_messages(chat_id) if chat_id else []
-            )
-            title = next(
-                (chat["title"] for chat in chats if chat["id"] == chat_id), ""
-            )
+            messages = await repositories.load_messages(chat_id) if chat_id else []
+            title = next((chat["title"] for chat in chats if chat["id"] == chat_id), "")
             async with self:
                 self.linked_chat = chat_id
                 self.linked_title = title
@@ -206,17 +198,11 @@ class SelectionsState(rx.State):
             self.loading = True
             chat_id = self._pending.get("chat", "")
         try:
-            messages = (
-                await repositories.load_messages(chat_id) if chat_id else []
-            )
+            messages = await repositories.load_messages(chat_id) if chat_id else []
             async with self:
                 self.linked_chat = chat_id
                 self.linked_title = next(
-                    (
-                        chat["title"]
-                        for chat in self.chats
-                        if chat["id"] == chat_id
-                    ),
+                    (chat["title"] for chat in self.chats if chat["id"] == chat_id),
                     "",
                 )
                 self.messages = messages
@@ -224,7 +210,9 @@ class SelectionsState(rx.State):
                 self.error = ""
         except (SQLAlchemyError, PermissionError, ValueError):
             async with self:
-                self.error = "This research is unavailable or does not belong to your account."
+                self.error = (
+                    "This research is unavailable or does not belong to your account."
+                )
         finally:
             async with self:
                 self.loading = False
@@ -278,17 +266,11 @@ class SelectionsState(rx.State):
             if self.fetching or self.demo or self.saving:
                 return
             fixture = next(
-                (
-                    dict(row)
-                    for row in self._fixture_cache
-                    if row["id"] == identity
-                ),
+                (dict(row) for row in self._fixture_cache if row["id"] == identity),
                 {},
             )
             if not fixture:
-                self.error = (
-                    "Select an exact fixture from your current search results."
-                )
+                self.error = "Select an exact fixture from your current search results."
                 return
             self.fetching = True
             self.error = ""
@@ -324,21 +306,16 @@ class SelectionsState(rx.State):
     def choose_quote(self, identity: str):
         if self.fetching or self.saving:
             return
-        quote = next(
-            (row for row in self._quote_cache if row["id"] == identity), None
-        )
+        quote = next((row for row in self._quote_cache if row["id"] == identity), None)
         if not quote or not quote["eligible"]:
             self.error = "This price is unavailable, stale, or unsupported. Refresh the feed or use a reviewed manual price."
             return
         self.chosen_quote = identity
         self.chosen_label = f"{quote['home']} vs {quote['away']} · {quote['bookmaker']} · {quote['market']} / {quote['outcome']} {quote['line']} · {quote['period']} · {quote['price']}"
         self._calc = {
-            key: str(quote[key])
-            for key in ("price", "observed", "kickoff", "status")
+            key: str(quote[key]) for key in ("price", "observed", "kickoff", "status")
         }
-        self.calculator_context = (
-            f"{quote['status'].upper()} · {self.chosen_label}"
-        )
+        self.calculator_context = f"{quote['status'].upper()} · {self.chosen_label}"
         self.result = {"maximum": "", "stake": "", "gross": "", "profit": ""}
         self.calculator_error = ""
 
@@ -376,16 +353,13 @@ class SelectionsState(rx.State):
         if self.saving:
             return
         self.draft = {
-            key: str(form_data.get(key, "")).strip()[:4000]
-            for key in DRAFT_DEFAULTS
+            key: str(form_data.get(key, "")).strip()[:4000] for key in DRAFT_DEFAULTS
         }
         self.error = ""
         self.saving = True
         return SelectionsState.persist_manual
 
-    def _manual_model(
-        self, draft: dict[str, str], sample: bool
-    ) -> SavedSelection:
+    def _manual_model(self, draft: dict[str, str], sample: bool) -> SavedSelection:
         for key in (
             "home",
             "away",
@@ -400,10 +374,7 @@ class SelectionsState(rx.State):
                 raise ValueError(
                     "Enter exact teams, competition, kickoff with timezone, market, outcome, period, and your personally reviewed rationale. No bet is a valid outcome."
                 )
-        if (
-            draft["home"] == draft["away"]
-            or draft["bookmaker"] not in BOOKMAKERS
-        ):
+        if draft["home"] == draft["away"] or draft["bookmaker"] not in BOOKMAKERS:
             raise ValueError(
                 "Choose different home and away teams and a supported bookmaker."
             )
@@ -416,9 +387,7 @@ class SelectionsState(rx.State):
                     "Kickoff has passed. Do not use live or settled fixtures for pre-match prices; record no bet without odds instead."
                 )
             if observed > datetime.now(timezone.utc):
-                raise ValueError(
-                    "A manual observation cannot be in the future."
-                )
+                raise ValueError("A manual observation cannot be in the future.")
         line = None
         if draft["line"]:
             try:
@@ -458,9 +427,11 @@ class SelectionsState(rx.State):
             data_status="sample" if sample else "manual",
             is_sample=sample,
             is_live=False,
-            source_provider="Fictional demonstration"
-            if sample
-            else "User-entered manual observation",
+            source_provider=(
+                "Fictional demonstration"
+                if sample
+                else "User-entered manual observation"
+            ),
             research_rationale=draft["rationale"],
             evidence_provenance={
                 "method": "personally reviewed user entry; not feed verified",
@@ -477,8 +448,7 @@ class SelectionsState(rx.State):
             draft = dict(self.draft)
             identity = self.editing_id
             sample = self._editing_status == "sample" or (
-                draft["home"] == "Northbridge FC"
-                and draft["away"] == "Riverside FC"
+                draft["home"] == "Northbridge FC" and draft["away"] == "Riverside FC"
             )
         try:
             model = self._manual_model(draft, sample)
@@ -564,9 +534,7 @@ class SelectionsState(rx.State):
                 quote = matched
             sample = quote["status"] == "sample"
             model = SavedSelection(
-                research_chat_id=UUID(details["chat"])
-                if details["chat"]
-                else None,
+                research_chat_id=UUID(details["chat"]) if details["chat"] else None,
                 event_name=f"{quote['home']} vs {quote['away']}",
                 home_team=quote["home"],
                 away_team=quote["away"],
@@ -585,6 +553,7 @@ class SelectionsState(rx.State):
                 bookmaker=quote["bookmaker"],
                 decimal_odds=decimal_price(quote["price"]),
                 observed_at=timestamp(quote["observed"]),
+                collected_at=timestamp(quote["collected_at"]),
                 data_status="sample" if sample else "verified",
                 is_sample=sample,
                 is_live=False,
@@ -596,11 +565,14 @@ class SelectionsState(rx.State):
                 bookmaker_event_url=quote["url"] or None,
                 research_rationale=details["rationale"],
                 evidence_provenance={
-                    "method": "fixed fictional sample"
-                    if sample
-                    else "server refetched exact provider quote",
+                    "method": (
+                        "fixed fictional sample"
+                        if sample
+                        else "server refetched exact provider quote"
+                    ),
                     "raw_labels": quote["raw"],
                     "observed_at": quote["observed"],
+                    "collected_at": quote["collected_at"],
                     "settlement_gap": not bool(quote["rules"]),
                     "user_settlement_notes": details["rules"],
                     "research_is_not_endorsement": True,
@@ -613,7 +585,9 @@ class SelectionsState(rx.State):
             ]
             async with self:
                 self.selections = selections
-                self.notice = f"{model.data_status.upper()} selection saved. No bet was placed."
+                self.notice = (
+                    f"{model.data_status.upper()} selection saved. No bet was placed."
+                )
         except (ValueError, OddsUnavailable) as error:
             async with self:
                 self.error = str(error)
@@ -660,16 +634,13 @@ class SelectionsState(rx.State):
     @rxe.event(background=True)
     async def use_saved(self, identity: str):
         try:
-            view = selection_view(
-                await repositories.get_saved_selection(identity)
-            )
+            view = selection_view(await repositories.get_saved_selection(identity))
             async with self:
                 if not view["eligible"]:
                     self.calculator_error = "Odds are missing/stale or kickoff has passed. Edit with a current reviewed manual observation, refresh the feed, or choose no bet."
                     return
                 self._calc = {
-                    key: view[key]
-                    for key in ("price", "observed", "kickoff", "status")
+                    key: view[key] for key in ("price", "observed", "kickoff", "status")
                 }
                 self.calculator_context = f"{view['status'].upper()} · {view['home']} vs {view['away']} · {view['bookmaker']} · {view['market']} / {view['outcome']} {view['line']} · {view['price']}"
                 self.result = {
@@ -681,9 +652,7 @@ class SelectionsState(rx.State):
                 self.calculator_error = ""
         except (SQLAlchemyError, PermissionError, ValueError):
             async with self:
-                self.calculator_error = (
-                    "This saved selection could not be loaded."
-                )
+                self.calculator_error = "This saved selection could not be loaded."
 
     @rxe.event
     def calculate_return(self, form_data: dict[str, Any]):
@@ -699,9 +668,9 @@ class SelectionsState(rx.State):
                 )
             if self._calc["status"] != "sample":
                 _, fresh = freshness(self._calc["observed"])
-                if not fresh or timestamp(
-                    self._calc["kickoff"]
-                ) <= datetime.now(timezone.utc):
+                if not fresh or timestamp(self._calc["kickoff"]) <= datetime.now(
+                    timezone.utc
+                ):
                     raise ValueError(
                         "This observation is stale or kickoff has passed. Refresh or edit the price before calculating."
                     )

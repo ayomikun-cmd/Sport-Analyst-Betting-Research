@@ -2,7 +2,12 @@ import reflex as rx
 
 from app.components.navigation import navigation
 from app.components.research_workspace import message_card
-from app.odds_service import BOOKMAKERS, FixtureView, QuoteView, SelectionView
+from app.services.odds_service import (
+    BOOKMAKERS,
+    FixtureView,
+    QuoteView,
+    SelectionView,
+)
 from app.states.selections_state import SelectionsState
 
 BUTTON = "inline-flex items-center justify-center gap-2 rounded-lg border border-white/15 bg-[#141416] px-3 py-2 text-xs font-medium text-[#F4F4F5] hover:border-white/30 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[#EF233C]"
@@ -230,9 +235,7 @@ def live_search() -> rx.Component:
 def quote_row(quote: QuoteView) -> rx.Component:
     return rx.el.tr(
         rx.el.td(
-            rx.el.p(
-                quote["bookmaker"], class_name="font-medium text-[#F4F4F5]"
-            ),
+            rx.el.p(quote["bookmaker"], class_name="font-medium text-[#F4F4F5]"),
             rx.el.span(
                 quote["status"].upper(),
                 class_name="mt-1 inline-block w-fit rounded bg-white/5 px-1.5 py-0.5 text-[9px] text-zinc-300",
@@ -285,7 +288,12 @@ def quote_row(quote: QuoteView) -> rx.Component:
         rx.el.td(
             rx.el.p(quote["freshness"], class_name="text-[10px] text-zinc-300"),
             rx.el.p(
-                quote["observed"], class_name="mt-1 text-[10px] text-zinc-400"
+                f"Provider updated: {quote['observed']}",
+                class_name="mt-1 text-[10px] text-zinc-400",
+            ),
+            rx.el.p(
+                f"Fetched: {quote['collected_at']}",
+                class_name="mt-1 text-[10px] text-zinc-400",
             ),
             rx.cond(
                 quote["url"] != "",
@@ -402,9 +410,7 @@ def comparison() -> rx.Component:
                                 )
                             )
                         ),
-                        rx.el.tbody(
-                            rx.foreach(SelectionsState.quotes, quote_row)
-                        ),
+                        rx.el.tbody(rx.foreach(SelectionsState.quotes, quote_row)),
                         class_name="table-auto w-full text-xs",
                     ),
                     class_name="max-h-[420px] overflow-auto",
@@ -550,9 +556,7 @@ def manual_form() -> rx.Component:
                     "Exact line (if applicable)",
                     "2.5 or exact split-line label",
                 ),
-                field(
-                    "period", "Period", "match / first half / 90 minutes", True
-                ),
+                field("period", "Period", "match / first half / 90 minutes", True),
                 field("subject", "Subject (team / player, if applicable)"),
                 field(
                     "cards",
@@ -733,9 +737,7 @@ def stake_calculator() -> rx.Component:
             SelectionsState.result["gross"] != "",
             rx.el.dl(
                 rx.el.div(
-                    rx.el.dt(
-                        "Suggested maximum", class_name="text-xs text-zinc-400"
-                    ),
+                    rx.el.dt("Suggested maximum", class_name="text-xs text-zinc-400"),
                     rx.el.dd(
                         SelectionsState.result["maximum"],
                         class_name="text-sm font-semibold text-[#F4F4F5]",
@@ -762,9 +764,7 @@ def stake_calculator() -> rx.Component:
                     class_name="flex items-center justify-between gap-2",
                 ),
                 rx.el.div(
-                    rx.el.dt(
-                        "Potential profit", class_name="text-xs text-zinc-400"
-                    ),
+                    rx.el.dt("Potential profit", class_name="text-xs text-zinc-400"),
                     rx.el.dd(
                         SelectionsState.result["profit"],
                         class_name="text-sm text-[#F4F4F5]",
@@ -846,7 +846,7 @@ def saved_item(selection: SelectionView) -> rx.Component:
                 class_name="mt-2 text-[11px] text-zinc-400",
             ),
             rx.el.p(
-                f"Source: {selection['source']} · Observed: {selection['observed']}",
+                f"Source: {selection['source']} · Provider updated: {selection['observed']} · Fetched: {selection['collected_at']}",
                 class_name="mt-2 text-[11px] text-zinc-400",
             ),
             rx.cond(
@@ -984,9 +984,7 @@ def selections_workspace() -> rx.Component:
                         class_name="grid gap-3 xl:grid-cols-2",
                     ),
                     rx.el.div(
-                        rx.icon(
-                            "bookmark", class_name="mb-3 h-5 w-5 text-zinc-500"
-                        ),
+                        rx.icon("bookmark", class_name="mb-3 h-5 w-5 text-zinc-500"),
                         rx.el.p(
                             "No saved selections yet",
                             class_name="text-sm text-zinc-300",

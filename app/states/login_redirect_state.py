@@ -8,9 +8,7 @@ class LoginRedirectState(rx.State):
         raw = self.router.page.params.get("redirect_to", "/")
         target = (
             raw
-            if isinstance(raw, str)
-            and raw.startswith("/")
-            and not raw.startswith("//")
+            if isinstance(raw, str) and raw.startswith("/") and not raw.startswith("//")
             # Browsers normalize backslashes and control characters in URLs.
             and not any(c in raw for c in "\t\r\n\\")
             else "/"

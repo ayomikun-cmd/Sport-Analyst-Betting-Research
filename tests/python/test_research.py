@@ -1,6 +1,3 @@
-import reflex as rx
-
-import asyncio
 import sys
 import unittest
 from uuid import uuid4
@@ -8,7 +5,7 @@ from uuid import uuid4
 from sqlalchemy.dialects import postgresql
 
 from app.repositories import owned_messages_statement
-from app.research_service import (
+from app.services.research_service import (
     ResearchUnavailable,
     extract_result,
     research,
@@ -84,9 +81,7 @@ class URLSafetyTests(unittest.TestCase):
                     },
                     {
                         "type": "web_search_call",
-                        "action": {
-                            "sources": [{"url": "https://example.org/context"}]
-                        },
+                        "action": {"sources": [{"url": "https://example.org/context"}]},
                     },
                 ],
             }
@@ -163,9 +158,7 @@ if __name__ == "__main__":
     compile_requested = "--compile" in sys.argv
     if compile_requested:
         sys.argv.remove("--compile")
-    suite = unittest.defaultTestLoader.loadTestsFromModule(
-        sys.modules[__name__]
-    )
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
     outcome = unittest.TextTestRunner(verbosity=2).run(suite)
     if not outcome.wasSuccessful():
         raise SystemExit(1)

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import reflex as rx
-
 from datetime import datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -44,9 +42,7 @@ class ResearchChat(Base):
         UniqueConstraint("id", "owner_sub", name="uq_research_chat_id_owner"),
         CheckConstraint("length(btrim(owner_sub)) > 0", name="owner_required"),
         CheckConstraint("updated_at >= created_at", name="timestamp_order"),
-        Index(
-            "ix_research_chat_owner_updated", "owner_sub", "updated_at", "id"
-        ),
+        Index("ix_research_chat_owner_updated", "owner_sub", "updated_at", "id"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
@@ -95,9 +91,7 @@ class ChatMessage(Base):
         ForeignKey("research_chat.id", ondelete="CASCADE"),
         default=uuid4,
     )
-    role: Mapped[str] = mapped_column(
-        String(16), default="user", server_default="user"
-    )
+    role: Mapped[str] = mapped_column(String(16), default="user", server_default="user")
     content: Mapped[str] = mapped_column(Text, default="", server_default="")
     evidence_metadata: Mapped[dict[str, object]] = mapped_column(
         JSONB,
@@ -143,9 +137,7 @@ class SavedSelection(Base):
             "is_sample = (data_status = 'sample')",
             name="sample_status_consistent",
         ),
-        CheckConstraint(
-            "NOT (is_sample AND is_live)", name="sample_never_live"
-        ),
+        CheckConstraint("NOT (is_sample AND is_live)", name="sample_never_live"),
         CheckConstraint(
             "decimal_odds IS NULL OR decimal_odds > 1",
             name="valid_decimal_odds",
@@ -165,9 +157,7 @@ class SavedSelection(Base):
             name="verified_evidence_required",
         ),
         CheckConstraint("updated_at >= created_at", name="timestamp_order"),
-        Index(
-            "ix_saved_selection_owner_created", "owner_sub", "created_at", "id"
-        ),
+        Index("ix_saved_selection_owner_created", "owner_sub", "created_at", "id"),
         Index("ix_saved_selection_chat_owner", "research_chat_id", "owner_sub"),
         Index(
             "ix_saved_selection_event_market",
@@ -182,6 +172,11 @@ class SavedSelection(Base):
             "bookmaker",
             "observed_at",
         ),
+        Index(
+            "ix_saved_selection_source_collected",
+            "source_provider",
+            "collected_at",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
@@ -191,9 +186,7 @@ class SavedSelection(Base):
         String(32), default="football", server_default="football"
     )
     event_name: Mapped[str] = mapped_column(Text, default="", server_default="")
-    competition: Mapped[str] = mapped_column(
-        Text, default="", server_default=""
-    )
+    competition: Mapped[str] = mapped_column(Text, default="", server_default="")
     home_team: Mapped[str] = mapped_column(Text, default="", server_default="")
     away_team: Mapped[str] = mapped_column(Text, default="", server_default="")
     kickoff_at: Mapped[datetime | None] = mapped_column(
@@ -201,16 +194,12 @@ class SavedSelection(Base):
     )
     canonical_event_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     market_key: Mapped[str | None] = mapped_column(Text, nullable=True)
-    market_name: Mapped[str] = mapped_column(
-        Text, default="", server_default=""
-    )
+    market_name: Mapped[str] = mapped_column(Text, default="", server_default="")
     market_period: Mapped[str] = mapped_column(
         Text, default="match", server_default="match"
     )
     outcome_key: Mapped[str | None] = mapped_column(Text, nullable=True)
-    outcome_name: Mapped[str] = mapped_column(
-        Text, default="", server_default=""
-    )
+    outcome_name: Mapped[str] = mapped_column(Text, default="", server_default="")
     line: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     line_label: Mapped[str | None] = mapped_column(
         Text,
@@ -232,9 +221,7 @@ class SavedSelection(Base):
     bookmaker_country: Mapped[str] = mapped_column(
         String(2), default="NG", server_default="NG"
     )
-    decimal_odds: Mapped[Decimal | None] = mapped_column(
-        Numeric(18, 6), nullable=True
-    )
+    decimal_odds: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     data_status: Mapped[str] = mapped_column(
         String(16), default="manual", server_default="manual"
     )
@@ -250,18 +237,22 @@ class SavedSelection(Base):
     observed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    source_provider: Mapped[str] = mapped_column(
-        Text, default="", server_default=""
+    collected_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment=(
+            "When the application fetched this observation; null for "
+            "historical/manual records without a trustworthy collection time."
+        ),
     )
+    source_provider: Mapped[str] = mapped_column(Text, default="", server_default="")
     source_url: Mapped[str] = mapped_column(Text, default="", server_default="")
     source_event_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_market_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_outcome_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     bookmaker_event_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     bookmaker_market_id: Mapped[str | None] = mapped_column(Text, nullable=True)
-    bookmaker_outcome_id: Mapped[str | None] = mapped_column(
-        Text, nullable=True
-    )
+    bookmaker_outcome_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     bookmaker_event_url: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
@@ -273,9 +264,7 @@ class SavedSelection(Base):
         server_default=text("'{}'::jsonb"),
         comment="Evidence references, verified feed identity, observation context and mapping/settlement gaps.",
     )
-    research_rationale: Mapped[str] = mapped_column(
-        Text, default="", server_default=""
-    )
+    research_rationale: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

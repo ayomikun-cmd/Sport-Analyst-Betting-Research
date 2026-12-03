@@ -20,9 +20,7 @@ def brand() -> rx.Component:
 
 def navigation(active: str = "research") -> rx.Component:
     return rx.el.header(
-        rx.el.div(
-            brand(), class_name="col-start-1 row-start-1 flex items-center"
-        ),
+        rx.el.div(brand(), class_name="col-start-1 row-start-1 flex items-center"),
         rx.el.nav(
             rx.el.a(
                 rx.icon("messages-square", class_name="h-4 w-4"),
@@ -48,9 +46,7 @@ def navigation(active: str = "research") -> rx.Component:
             rx.el.a(
                 "Booking Codes",
                 href="/booking-codes",
-                aria_current=rx.cond(
-                    active == "booking-codes", "page", "false"
-                ),
+                aria_current=rx.cond(active == "booking-codes", "page", "false"),
                 class_name=rx.cond(
                     active == "booking-codes",
                     "border-b-2 border-[#EF233C] px-3 py-4 text-sm font-medium text-[#F4F4F5] focus-visible:outline-2 focus-visible:outline-[#EF233C]",

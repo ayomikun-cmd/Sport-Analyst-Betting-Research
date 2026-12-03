@@ -1,16 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, {
-  h2hRecordForTeam,
-  marketGuideFor,
-  marketModel,
-  parseAskTrimRequest,
-} from '../worker.js';
+import worker, { h2hRecordForTeam, marketGuideFor, marketModel, parseAskTrimRequest } from '../worker.js';
 
-const jsonResponse = (value, status = 200) => new Response(JSON.stringify(value), {
-  status,
-  headers: { 'content-type': 'application/json' },
-});
+const jsonResponse = (value, status = 200) =>
+  new Response(JSON.stringify(value), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
 
 async function oddsWithTeamCatalog({ sport, homeTeamName, awayTeamName, catalogs }) {
   const originalFetch = globalThis.fetch;
@@ -19,22 +15,28 @@ async function oddsWithTeamCatalog({ sport, homeTeamName, awayTeamName, catalogs
     if (url.pathname.endsWith('/pcUpcomingEvents')) {
       return jsonResponse({
         data: {
-          tournaments: [{
-            events: [{
-              eventId: `sr:match:${sport === 'ukraine' ? 990101 : 990102}`,
-              homeTeamName,
-              awayTeamName,
-              estimateStartTime: Date.now() + 86_400_000,
-              markets: [{
-                id: '1',
-                outcomes: [
-                  { desc: 'home', odds: '1.50' },
-                  { desc: 'draw', odds: '3.50' },
-                  { desc: 'away', odds: '5.00' },
-                ],
-              }],
-            }],
-          }],
+          tournaments: [
+            {
+              events: [
+                {
+                  eventId: `sr:match:${sport === 'ukraine' ? 990101 : 990102}`,
+                  homeTeamName,
+                  awayTeamName,
+                  estimateStartTime: Date.now() + 86_400_000,
+                  markets: [
+                    {
+                      id: '1',
+                      outcomes: [
+                        { desc: 'home', odds: '1.50' },
+                        { desc: 'draw', odds: '3.50' },
+                        { desc: 'away', odds: '5.00' },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
         },
       });
     }
@@ -42,20 +44,22 @@ async function oddsWithTeamCatalog({ sport, homeTeamName, awayTeamName, catalogs
     const catalog = Object.entries(catalogs).find(([league]) => url.pathname.endsWith(`/${league}/teams`));
     if (catalog) {
       return jsonResponse({
-        sports: [{
-          leagues: [{
-            teams: catalog[1].map((team) => ({ team })),
-          }],
-        }],
+        sports: [
+          {
+            leagues: [
+              {
+                teams: catalog[1].map((team) => ({ team })),
+              },
+            ],
+          },
+        ],
       });
     }
     return jsonResponse({});
   };
 
   try {
-    const response = await worker.fetch(new Request(
-      `https://sport-analyst.example/api/odds?sport=${sport}`,
-    ), {});
+    const response = await worker.fetch(new Request(`https://sport-analyst.example/api/odds?sport=${sport}`), {});
     assert.equal(response.status, 200);
     return response.json();
   } finally {
@@ -64,13 +68,16 @@ async function oddsWithTeamCatalog({ sport, homeTeamName, awayTeamName, catalogs
 }
 
 test('head-to-head record counts wins, draws and losses only for the matched team id', () => {
-  const record = h2hRecordForTeam([
-    { homeId: '10', awayId: '20', homeScore: 2, awayScore: 0 },
-    { homeId: '20', awayId: '10', homeScore: 1, awayScore: 1 },
-    { homeId: '10', awayId: '20', homeScore: 0, awayScore: 1 },
-    { homeId: '30', awayId: '20', homeScore: 3, awayScore: 0 },
-    { homeId: '10', awayId: '20', homeScore: null, awayScore: 0 },
-  ], 10);
+  const record = h2hRecordForTeam(
+    [
+      { homeId: '10', awayId: '20', homeScore: 2, awayScore: 0 },
+      { homeId: '20', awayId: '10', homeScore: 1, awayScore: 1 },
+      { homeId: '10', awayId: '20', homeScore: 0, awayScore: 1 },
+      { homeId: '30', awayId: '20', homeScore: 3, awayScore: 0 },
+      { homeId: '10', awayId: '20', homeScore: null, awayScore: 0 },
+    ],
+    10,
+  );
 
   assert.deepEqual(record, { wins: 1, draws: 1, losses: 1, meetings: 3 });
 });
@@ -81,10 +88,12 @@ test('Ukrainian team logos fall back to UEFA team lists when ESPN has no domesti
     homeTeamName: 'Shakhtar D',
     awayTeamName: 'Dynamo Kyiv',
     catalogs: {
-      'uefa.champions': [{
-        displayName: 'Shakhtar Donetsk',
-        logos: [{ href: 'https://logos.example/shakhtar.png' }],
-      }],
+      'uefa.champions': [
+        {
+          displayName: 'Shakhtar Donetsk',
+          logos: [{ href: 'https://logos.example/shakhtar.png' }],
+        },
+      ],
       'uefa.europa': [],
     },
   });
@@ -98,10 +107,12 @@ test('logo lookup matches Lillestroem to ESPN Lillestrom', async () => {
     homeTeamName: 'Lillestroem SK',
     awayTeamName: 'Bodo/Glimt',
     catalogs: {
-      'nor.1': [{
-        displayName: 'Lillestrom',
-        logos: [{ href: 'https://logos.example/lillestrom.png' }],
-      }],
+      'nor.1': [
+        {
+          displayName: 'Lillestrom',
+          logos: [{ href: 'https://logos.example/lillestrom.png' }],
+        },
+      ],
     },
   });
 
@@ -109,16 +120,22 @@ test('logo lookup matches Lillestroem to ESPN Lillestrom', async () => {
 });
 
 test('special-market guides retain the book rule and avoid unsupported full-time proxies', () => {
-  const settlementGuide = 'If two goals are scored by minute 30, the selection wins; otherwise normal full-time totals apply.';
+  const settlementGuide =
+    'If two goals are scored by minute 30, the selection wins; otherwise normal full-time totals apply.';
   const guide = marketGuideFor('Over/Under - Early Goals', settlementGuide);
   assert.equal(guide.key, 'early-goals');
   assert.equal(guide.settlementGuide, settlementGuide);
 
-  const early = marketModel({
-    market: 'Over/Under - Early Goals',
-    selection: 'Over 2.5',
-    specifier: 'minsnr=30|total=2.5',
-  }, null, null, null);
+  const early = marketModel(
+    {
+      market: 'Over/Under - Early Goals',
+      selection: 'Over 2.5',
+      specifier: 'minsnr=30|total=2.5',
+    },
+    null,
+    null,
+    null,
+  );
   assert.equal(early.probability, undefined);
   assert.match(early.reason, /minute-level goal timing/);
 
@@ -149,10 +166,15 @@ test('combined-market models preserve OR complements and require both double-cha
   assert.ok(Number.isFinite(no.probability));
   assert.ok(Math.abs(yes.probability + no.probability - 1) < 1e-10);
 
-  const combined = marketModel({
-    market: 'Double Chance & Over/Under',
-    selection: 'Home/Away & Over 2.5',
-  }, event, context, null);
+  const combined = marketModel(
+    {
+      market: 'Double Chance & Over/Under',
+      selection: 'Home/Away & Over 2.5',
+    },
+    event,
+    context,
+    null,
+  );
   assert.equal(combined.label, 'home/away & over 2.5');
   assert.ok(Number.isFinite(combined.probability));
   assert.ok(combined.probability >= 0 && combined.probability <= 1);
@@ -188,15 +210,17 @@ test('Ask routes a booking-code trim request through the slip trimmer and return
     homeTeamName: `Home ${index + 1}`,
     awayTeamName: `Away ${index + 1}`,
     estimateStartTime: Date.now() + 86_400_000,
-    markets: [{
-      id: '1',
-      desc: 'Match Result',
-      outcomes: [
-        { id: '1', desc: 'home', odds: '1.50' },
-        { id: '2', desc: 'draw', odds: '4.00' },
-        { id: '3', desc: 'away', odds: '8.00' },
-      ],
-    }],
+    markets: [
+      {
+        id: '1',
+        desc: 'Match Result',
+        outcomes: [
+          { id: '1', desc: 'home', odds: '1.50' },
+          { id: '2', desc: 'draw', odds: '4.00' },
+          { id: '3', desc: 'away', odds: '8.00' },
+        ],
+      },
+    ],
   }));
   const tree = outcomes[0].markets;
   let createdSelections = null;
@@ -221,11 +245,14 @@ test('Ask routes a booking-code trim request through the slip trimmer and return
   };
 
   try {
-    const response = await worker.fetch(new Request('https://sport-analyst.example/api/ask', {
-      method: 'POST',
-      headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
-      body: JSON.stringify({ question: 'QRD8WL trim this down to the best 20 odds', sport: 'all' }),
-    }), {});
+    const response = await worker.fetch(
+      new Request('https://sport-analyst.example/api/ask', {
+        method: 'POST',
+        headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
+        body: JSON.stringify({ question: 'QRD8WL trim this down to the best 20 odds', sport: 'all' }),
+      }),
+      {},
+    );
     assert.equal(response.status, 200);
     const data = await response.json();
     assert.match(data.answer, /2\.25 combined odds/);
@@ -275,22 +302,27 @@ test('build chooses the highest-probability priced market, mints it, and refuses
     }
 
     if (url.pathname.endsWith('/pcUpcomingEvents')) {
-      const event = url.searchParams.get('tournamentId') === 'sr:tournament:17'
-        ? [{
-          eventId: 'sr:match:98765432',
-          estimateStartTime: kickoff,
-          homeTeamName: 'Alpha United',
-          awayTeamName: 'Beta Town',
-          markets: [{
-            id: '1',
-            outcomes: [
-              { desc: 'home', odds: '1.50' },
-              { desc: 'draw', odds: '4.00' },
-              { desc: 'away', odds: '8.00' },
-            ],
-          }],
-        }]
-        : [];
+      const event =
+        url.searchParams.get('tournamentId') === 'sr:tournament:17'
+          ? [
+              {
+                eventId: 'sr:match:98765432',
+                estimateStartTime: kickoff,
+                homeTeamName: 'Alpha United',
+                awayTeamName: 'Beta Town',
+                markets: [
+                  {
+                    id: '1',
+                    outcomes: [
+                      { desc: 'home', odds: '1.50' },
+                      { desc: 'draw', odds: '4.00' },
+                      { desc: 'away', odds: '8.00' },
+                    ],
+                  },
+                ],
+              },
+            ]
+          : [];
       return jsonResponse({ data: { tournaments: [{ events: event }] } });
     }
 
@@ -351,19 +383,23 @@ test('build chooses the highest-probability priced market, mints it, and refuses
   };
 
   const build = async () => {
-    const response = await worker.fetch(new Request('https://sport-analyst.example/api/build', {
-      method: 'POST',
-      headers: {
-        origin: 'https://sport-analyst.example',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ target: 1.2, day: today, marketPreference }),
-    }), {});
+    const response = await worker.fetch(
+      new Request('https://sport-analyst.example/api/build', {
+        method: 'POST',
+        headers: {
+          origin: 'https://sport-analyst.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ target: 1.2, day: today, marketPreference }),
+      }),
+      {},
+    );
     assert.equal(response.status, 200);
     return response.json();
   };
 
   try {
+    const buildStarted = Date.now();
     const result = await build();
     assert.deepEqual(result.bookingCode, {
       code: 'AB12CD',
@@ -372,13 +408,16 @@ test('build chooses the highest-probability priced market, mints it, and refuses
     assert.equal(result.picks[0].market, 'Double Chance');
     assert.equal(result.picks[0].pick, 'Home or Draw');
     assert.equal(result.picks[0].fair, 88);
+    assert.ok(Date.parse(result.picks[0].oddsUpdated) >= buildStarted);
     assert.equal(result.reachedTarget, true);
-    assert.deepEqual(submittedSelections, [{
-      eventId: 'sr:match:98765432',
-      marketId: '10',
-      specifier: null,
-      outcomeId: '1X',
-    }]);
+    assert.deepEqual(submittedSelections, [
+      {
+        eventId: 'sr:match:98765432',
+        marketId: '10',
+        specifier: null,
+        outcomeId: '1X',
+      },
+    ]);
     assert.match(result.bookingCodeMessage, /Bet9ja, BetKing, GokaBet, 1xBet/);
 
     marketPreference = 'draw-no-bet';
@@ -424,7 +463,10 @@ test('health lists the supplemental research competitions without adding them to
   const keys = ['portugal', 'turkey', 'scotland', 'austria', 'switzerland', 'denmark', 'sweden', 'poland'];
 
   for (const key of keys) assert.ok(data.leagues[key], `${key} should be available for slip research`);
-  assert.equal(data.football.some((league) => keys.includes(league.key)), false);
+  assert.equal(
+    data.football.some((league) => keys.includes(league.key)),
+    false,
+  );
 });
 
 test('Ask answers broad sports questions with conversation history and no selected fixture', async () => {
@@ -435,21 +477,29 @@ test('Ask answers broad sports questions with conversation history and no select
     if (url.pathname.endsWith('/scoreboard')) return jsonResponse({ events: [] });
     if (url.pathname.endsWith('/chat/completions')) {
       submittedMessages = JSON.parse(init.body || '{}').messages;
-      return jsonResponse({ choices: [{ message: { content: 'No upcoming NBA fixtures were returned by the feed.' } }] });
+      return jsonResponse({
+        choices: [{ message: { content: 'No upcoming NBA fixtures were returned by the feed.' } }],
+      });
     }
     return jsonResponse({});
   };
 
   try {
-    const response = await worker.fetch(new Request('https://sport-analyst.example/api/ask', {
-      method: 'POST',
-      headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
-      body: JSON.stringify({
-        question: 'Which NBA games are available today?',
-        sport: 'nba',
-        history: [{ role: 'user', content: 'I am looking at basketball.' }, { role: 'assistant', content: 'I will check NBA fixtures.' }],
+    const response = await worker.fetch(
+      new Request('https://sport-analyst.example/api/ask', {
+        method: 'POST',
+        headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          question: 'Which NBA games are available today?',
+          sport: 'nba',
+          history: [
+            { role: 'user', content: 'I am looking at basketball.' },
+            { role: 'assistant', content: 'I will check NBA fixtures.' },
+          ],
+        }),
       }),
-    }), { OPENAI_API_KEY: 'test-key', AI_BASE_URL: 'https://ai.example/v1' });
+      { OPENAI_API_KEY: 'test-key', AI_BASE_URL: 'https://ai.example/v1' },
+    );
     assert.equal(response.status, 200);
     const data = await response.json();
     assert.match(data.answer, /No upcoming NBA fixtures/);
@@ -473,13 +523,15 @@ test('SportyBet code conversion reissues the exact source selections', async () 
         bizCode: 10000,
         data: {
           ticket: { selections: [selection] },
-          outcomes: [{
-            eventId: selection.eventId,
-            homeTeamName: 'Alpha',
-            awayTeamName: 'Beta',
-            estimateStartTime: Date.now() + 86_400_000,
-            markets: [{ id: '18', outcomes: [{ id: '12', desc: 'Over 2.5', odds: '1.9' }] }],
-          }],
+          outcomes: [
+            {
+              eventId: selection.eventId,
+              homeTeamName: 'Alpha',
+              awayTeamName: 'Beta',
+              estimateStartTime: Date.now() + 86_400_000,
+              markets: [{ id: '18', outcomes: [{ id: '12', desc: 'Over 2.5', odds: '1.9' }] }],
+            },
+          ],
         },
       });
     }
@@ -495,20 +547,25 @@ test('SportyBet code conversion reissues the exact source selections', async () 
   };
 
   try {
-    const response = await worker.fetch(new Request('https://sport-analyst.example/api/convert-code', {
-      method: 'POST',
-      headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
-      body: JSON.stringify({ code: 'https://www.sportybet.com/ng/?shareCode=SRC123', target: 'sportybet' }),
-    }), {});
+    const response = await worker.fetch(
+      new Request('https://sport-analyst.example/api/convert-code', {
+        method: 'POST',
+        headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
+        body: JSON.stringify({ code: 'https://www.sportybet.com/ng/?shareCode=SRC123', target: 'sportybet' }),
+      }),
+      {},
+    );
     assert.equal(response.status, 200);
     const data = await response.json();
     assert.equal(data.bookingCode.code, 'NEW123');
-    assert.deepEqual(data.legsList, [{
-      event: 'Alpha v Beta',
-      market: null,
-      selection: 'Over 2.5',
-      odds: 1.9,
-    }]);
+    assert.deepEqual(data.legsList, [
+      {
+        event: 'Alpha v Beta',
+        market: null,
+        selection: 'Over 2.5',
+        odds: 1.9,
+      },
+    ]);
     assert.deepEqual(sharedSelection, [selection]);
   } finally {
     globalThis.fetch = originalFetch;
@@ -524,13 +581,15 @@ test('combining SportyBet codes deduplicates selections and creates a new code',
     bizCode: 10000,
     data: {
       ticket: { selections: [selection] },
-      outcomes: [{
-        eventId: selection.eventId,
-        homeTeamName: `${team} Home`,
-        awayTeamName: `${team} Away`,
-        estimateStartTime: Date.now() + 86_400_000,
-        markets: [{ id: selection.marketId, outcomes: [{ id: selection.outcomeId, desc: 'home', odds: '2.0' }] }],
-      }],
+      outcomes: [
+        {
+          eventId: selection.eventId,
+          homeTeamName: `${team} Home`,
+          awayTeamName: `${team} Away`,
+          estimateStartTime: Date.now() + 86_400_000,
+          markets: [{ id: selection.marketId, outcomes: [{ id: selection.outcomeId, desc: 'home', odds: '2.0' }] }],
+        },
+      ],
     },
   });
   globalThis.fetch = async (input, init = {}) => {
@@ -550,11 +609,15 @@ test('combining SportyBet codes deduplicates selections and creates a new code',
   };
 
   try {
-    const request = (previewOnly) => worker.fetch(new Request('https://sport-analyst.example/api/combine', {
-      method: 'POST',
-      headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
-      body: JSON.stringify({ codes: ['AAA111', 'BBB222', 'CCC333'], previewOnly }),
-    }), {});
+    const request = (previewOnly) =>
+      worker.fetch(
+        new Request('https://sport-analyst.example/api/combine', {
+          method: 'POST',
+          headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
+          body: JSON.stringify({ codes: ['AAA111', 'BBB222', 'CCC333'], previewOnly }),
+        }),
+        {},
+      );
     const previewResponse = await request(true);
     assert.equal(previewResponse.status, 200);
     const preview = await previewResponse.json();
@@ -582,11 +645,14 @@ test('non-SportyBet destinations fail clearly without minting a code', async () 
     throw new Error('must not contact bookmaker');
   };
   try {
-    const response = await worker.fetch(new Request('https://sport-analyst.example/api/convert-code', {
-      method: 'POST',
-      headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
-      body: JSON.stringify({ code: 'SRC123', target: 'bet9ja' }),
-    }), {});
+    const response = await worker.fetch(
+      new Request('https://sport-analyst.example/api/convert-code', {
+        method: 'POST',
+        headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
+        body: JSON.stringify({ code: 'SRC123', target: 'bet9ja' }),
+      }),
+      {},
+    );
     assert.equal(response.status, 400);
     assert.match((await response.json()).error, /Bet9ja, BetKing, GokaBet and 1xBet/i);
   } finally {
@@ -605,12 +671,33 @@ test('trim creates a new code from the exact kept SportyBet selection', async ()
         bizCode: 10000,
         data: {
           ticket: { selections: [selection] },
-          outcomes: [{
-            eventId: selection.eventId,
-            homeTeamName: 'Alpha',
-            awayTeamName: 'Beta',
-            estimateStartTime: Date.now() + 86_400_000,
-            markets: [{
+          outcomes: [
+            {
+              eventId: selection.eventId,
+              homeTeamName: 'Alpha',
+              awayTeamName: 'Beta',
+              estimateStartTime: Date.now() + 86_400_000,
+              markets: [
+                {
+                  id: '1',
+                  desc: '1X2',
+                  outcomes: [
+                    { id: '1', desc: 'home', odds: '1.50' },
+                    { id: '2', desc: 'draw', odds: '4.00' },
+                    { id: '3', desc: 'away', odds: '8.00' },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      });
+    }
+    if (url.pathname.endsWith('/event')) {
+      return jsonResponse({
+        data: {
+          markets: [
+            {
               id: '1',
               desc: '1X2',
               outcomes: [
@@ -618,23 +705,8 @@ test('trim creates a new code from the exact kept SportyBet selection', async ()
                 { id: '2', desc: 'draw', odds: '4.00' },
                 { id: '3', desc: 'away', odds: '8.00' },
               ],
-            }],
-          }],
-        },
-      });
-    }
-    if (url.pathname.endsWith('/event')) {
-      return jsonResponse({
-        data: {
-          markets: [{
-            id: '1',
-            desc: '1X2',
-            outcomes: [
-              { id: '1', desc: 'home', odds: '1.50' },
-              { id: '2', desc: 'draw', odds: '4.00' },
-              { id: '3', desc: 'away', odds: '8.00' },
-            ],
-          }],
+            },
+          ],
         },
       });
     }
@@ -650,11 +722,14 @@ test('trim creates a new code from the exact kept SportyBet selection', async ()
   };
 
   try {
-    const response = await worker.fetch(new Request('https://sport-analyst.example/api/trim', {
-      method: 'POST',
-      headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
-      body: JSON.stringify({ code: 'TRIM1', target: 1.2 }),
-    }), {});
+    const response = await worker.fetch(
+      new Request('https://sport-analyst.example/api/trim', {
+        method: 'POST',
+        headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
+        body: JSON.stringify({ code: 'TRIM1', target: 1.2 }),
+      }),
+      {},
+    );
     assert.equal(response.status, 200);
     const data = await response.json();
     assert.equal(data.bookingCode.code, 'TRIM2');
@@ -676,28 +751,32 @@ test('a leg the destination cannot carry gets closest real swaps and can be rebu
         bizCode: 10000,
         data: {
           ticket: { selections: [selection] },
-          outcomes: [{
-            eventId: 'sr:match:70001',
-            homeTeamName: 'Alpha',
-            awayTeamName: 'Beta',
-            estimateStartTime: Date.now() + 86_400_000,
-            markets: [{ id: '18', desc: 'Total Goals', outcomes: [{ id: '12', desc: 'Over 2.5', odds: '1.95' }] }],
-          }],
+          outcomes: [
+            {
+              eventId: 'sr:match:70001',
+              homeTeamName: 'Alpha',
+              awayTeamName: 'Beta',
+              estimateStartTime: Date.now() + 86_400_000,
+              markets: [{ id: '18', desc: 'Total Goals', outcomes: [{ id: '12', desc: 'Over 2.5', odds: '1.95' }] }],
+            },
+          ],
         },
       });
     }
     if (url.pathname.endsWith('/event')) {
       return jsonResponse({
         data: {
-          markets: [{
-            id: '18',
-            desc: 'Total Goals',
-            specifier: 'total=2.5',
-            outcomes: [
-              { id: '12', desc: 'Over 2.5', odds: '1.95' },
-              { id: '13', desc: 'Under 2.5', odds: '1.87' },
-            ],
-          }],
+          markets: [
+            {
+              id: '18',
+              desc: 'Total Goals',
+              specifier: 'total=2.5',
+              outcomes: [
+                { id: '12', desc: 'Over 2.5', odds: '1.95' },
+                { id: '13', desc: 'Under 2.5', odds: '1.87' },
+              ],
+            },
+          ],
         },
       });
     }
@@ -713,11 +792,15 @@ test('a leg the destination cannot carry gets closest real swaps and can be rebu
   };
 
   try {
-    const post = (body) => worker.fetch(new Request('https://sport-analyst.example/api/convert-code', {
-      method: 'POST',
-      headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    }), {});
+    const post = (body) =>
+      worker.fetch(
+        new Request('https://sport-analyst.example/api/convert-code', {
+          method: 'POST',
+          headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+        {},
+      );
 
     const response = await post({ code: 'SRC777', target: 'sportybet' });
     assert.equal(response.status, 422);
@@ -732,16 +815,18 @@ test('a leg the destination cannot carry gets closest real swaps and can be rebu
     const swapped = await post({
       code: 'SRC777',
       target: 'sportybet',
-      swaps: [{
-        index: 0,
-        eventId: 'sr:match:70001',
-        marketId: '18',
-        outcomeId: '13',
-        specifier: 'total=2.5',
-        market: 'Total Goals',
-        selection: 'Under 2.5',
-        odds: 1.87,
-      }],
+      swaps: [
+        {
+          index: 0,
+          eventId: 'sr:match:70001',
+          marketId: '18',
+          outcomeId: '13',
+          specifier: 'total=2.5',
+          market: 'Total Goals',
+          selection: 'Under 2.5',
+          odds: 1.87,
+        },
+      ],
     });
     assert.equal(swapped.status, 200);
     const swappedData = await swapped.json();

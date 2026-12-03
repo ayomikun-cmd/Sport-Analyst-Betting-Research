@@ -165,11 +165,15 @@
         <input type="date" id="day-date" class="day-date" aria-label="Pick a date" />
       </div>
     </div>
-    <p class="feed-meta" id="feed-meta" aria-live="polite">loading fixtures…</p>
+    <p class="feed-meta" id="feed-meta" aria-live="polite" aria-busy="true">
+      <span id="feed-count">loading fixtures…</span> ·
+      <time class="odds-snapshot" id="feed-snapshot" data-odds-snapshot="">Odds snapshot time unavailable</time>
+    </p>
     <div class="board" id="board">
       <div class="skeleton" style="height:200px"></div>
       <div class="skeleton" style="height:200px"></div>
     </div>
+    <p class="feed-disclaimer">Prices are bookmaker snapshots; displayed percentages are market-derived, not independent forecasts. Confirm the current price before making any decision.</p>
   </section>
 
   <section id="research" class="section reveal">

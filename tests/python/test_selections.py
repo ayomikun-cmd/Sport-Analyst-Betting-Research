@@ -1,6 +1,3 @@
-import reflex as rx
-
-import asyncio
 import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -8,7 +5,7 @@ from unittest.mock import patch
 
 import httpx
 
-from app.odds_service import (
+from app.services.odds_service import (
     OddsUnavailable,
     calculate,
     comparison_key,
@@ -38,12 +35,8 @@ class CalculatorTests(unittest.TestCase):
                 "profit": "₦550.00",
             },
         )
-        self.assertEqual(
-            calculate("50000", "0.5", "100", "2.10")["gross"], "₦210.00"
-        )
-        self.assertEqual(
-            calculate("50000", "2", "", "2")["maximum"], "₦1,000.00"
-        )
+        self.assertEqual(calculate("50000", "0.5", "100", "2.10")["gross"], "₦210.00")
+        self.assertEqual(calculate("50000", "2", "", "2")["maximum"], "₦1,000.00")
         self.assertEqual(calculate("100.99", "1", "", "2")["maximum"], "₦1.00")
 
     def test_boundaries(self):
@@ -78,8 +71,9 @@ class ExactComparisonTests(unittest.TestCase):
         rows = demo_quotes()
         self.assertTrue(all(row["status"] == "sample" for row in rows))
         self.assertTrue(all(row["home"] == "Northbridge FC" for row in rows))
+        self.assertTrue(all(row["observed"] == "2025-01-01T12:00:00Z" for row in rows))
         self.assertTrue(
-            all(row["observed"] == "2025-01-01T12:00:00Z" for row in rows)
+            all(row["collected_at"] == "2025-01-01T12:00:00+00:00" for row in rows)
         )
         self.assertNotIn("BetKing", [row["bookmaker"] for row in rows])
         self.assertEqual(
@@ -140,9 +134,7 @@ class ExactComparisonTests(unittest.TestCase):
                     },
                     {
                         "name": "ML",
-                        "odds": [
-                            {"home": "2.10", "draw": "3.40", "away": "NaN"}
-                        ],
+                        "odds": [{"home": "2.10", "draw": "3.40", "away": "NaN"}],
                     },
                     {
                         "name": "Unknown",
@@ -157,12 +149,15 @@ class ExactComparisonTests(unittest.TestCase):
             {"name": "ML", "period": "match", "prematch": True},
         ]
         rows = parse_quotes(
-            payload, fixture_view(event), markets, ["SportyBet", "Bet9ja"]
+            payload,
+            fixture_view(event),
+            markets,
+            ["SportyBet", "Bet9ja"],
+            collected_at=now,
         )
+        self.assertTrue(all(row["collected_at"] == now.isoformat() for row in rows))
         totals = [row for row in rows if row["market"] == "Totals"]
-        self.assertTrue(
-            all(row["line"] == "2.5" and row["eligible"] for row in totals)
-        )
+        self.assertTrue(all(row["line"] == "2.5" and row["eligible"] for row in totals))
         self.assertTrue(
             all(not row["eligible"] for row in rows if row["market"] == "ML")
         )
@@ -185,13 +180,11 @@ class ExactComparisonTests(unittest.TestCase):
     def test_freshness_status_and_url_safety(self):
         self.assertFalse(freshness("")[1])
         self.assertFalse(
-            freshness(
-                (datetime.now(timezone.utc) - timedelta(minutes=11)).isoformat()
-            )[1]
+            freshness((datetime.now(timezone.utc) - timedelta(minutes=11)).isoformat())[
+                1
+            ]
         )
-        self.assertEqual(
-            https_source("https://example.org/?apiKey=do-not-reflect"), ""
-        )
+        self.assertEqual(https_source("https://example.org/?apiKey=do-not-reflect"), "")
         self.assertEqual(https_source("http://example.org/fixture"), "")
         self.assertEqual(
             https_source("https://example.org/fixture"),
@@ -212,19 +205,36 @@ class ExactComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(OddsUnavailable, "explicitly select"):
             prematch({**base, "replacement": "2"})
 
+    def test_external_fixture_records_require_typed_fields_and_aware_kickoff(self):
+        valid = {
+            "id": 123,
+            "home": "Home FC",
+            "away": "Away FC",
+            "date": "2030-01-01T15:00:00Z",
+            "status": "pending",
+            "league": {"name": "Example League"},
+        }
+        self.assertEqual(fixture_view(valid)["id"], "123")
+        for field, value in [
+            ("id", True),
+            ("home", {"name": "Home FC"}),
+            ("away", ""),
+            ("date", "2030-01-01T15:00:00"),
+            ("status", None),
+        ]:
+            with self.subTest(field=field):
+                with self.assertRaises(OddsUnavailable):
+                    fixture_view({**valid, field: value})
+
 
 class MissingCredentialsTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_key_without_network_or_auth_database(self):
         with patch.dict("os.environ", {"ODDS_API_IO_KEY": ""}):
-            with self.assertRaisesRegex(
-                OddsUnavailable, "credentials are missing"
-            ):
+            with self.assertRaisesRegex(OddsUnavailable, "credentials are missing"):
                 await search_fixtures("", "")
-            with self.assertRaisesRegex(
-                OddsUnavailable, "credentials are missing"
-            ):
+            with self.assertRaisesRegex(OddsUnavailable, "credentials are missing"):
                 await request("odds", {"eventId": "1"})
-            state = SelectionsState()
+            state = SelectionsState(_reflex_internal_init=True)
             outcome = SelectionsState.search.fn(
                 state, {"from": "2030-01-01T00:00", "to": "2030-01-02T00:00"}
             )
@@ -256,15 +266,11 @@ class MissingCredentialsTests(unittest.IsolatedAsyncioTestCase):
             (429, "rate limit"),
             (503, "temporarily unavailable"),
         ]:
-            response = httpx.Response(
-                code, text="secret response must not surface"
-            )
+            response = httpx.Response(code, text="secret response must not surface")
             with (
-                patch.dict(
-                    "os.environ", {"ODDS_API_IO_KEY": "test-only-placeholder"}
-                ),
+                patch.dict("os.environ", {"ODDS_API_IO_KEY": "test-only-placeholder"}),
                 patch(
-                    "app.odds_service.httpx.AsyncClient",
+                    "app.services.odds_service.httpx.AsyncClient",
                     return_value=Client(response=response),
                 ),
             ):
@@ -273,11 +279,9 @@ class MissingCredentialsTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("secret", str(caught.exception))
                 self.assertNotIn("apiKey", str(caught.exception))
         with (
-            patch.dict(
-                "os.environ", {"ODDS_API_IO_KEY": "test-only-placeholder"}
-            ),
+            patch.dict("os.environ", {"ODDS_API_IO_KEY": "test-only-placeholder"}),
             patch(
-                "app.odds_service.httpx.AsyncClient",
+                "app.services.odds_service.httpx.AsyncClient",
                 return_value=Client(
                     failure=httpx.ReadTimeout("private request details")
                 ),

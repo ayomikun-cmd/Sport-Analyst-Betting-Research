@@ -7,6 +7,8 @@ import {
   parseRecordExport,
   recordMetrics,
 } from './record-store.js';
+import { setBusy } from './ui-behavior.js';
+import { oddsSnapshot } from './feed-state.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -19,6 +21,8 @@ const state = {
   other: [],
   events: [],
   updated: null,
+  loadedSport: null,
+  feedError: '',
   askEvent: null,
   askMessages: [],
   combinePreviewCodes: null,
@@ -55,20 +59,53 @@ function eventDay(event) {
 const RECORD_KEY = 'sport-analyst.record.v1';
 let recordLoadIssue = '';
 let recordIssueNotified = false;
-const STOP = new Set(['to', 'win', 'wins', 'the', 'fc', 'vs', 'v', 'at', 'and', 'or', 'over', 'under', 'match', 'bet', 'both', 'teams', 'score', 'goals', 'draw', 'home', 'away']);
+const STOP = new Set([
+  'to',
+  'win',
+  'wins',
+  'the',
+  'fc',
+  'vs',
+  'v',
+  'at',
+  'and',
+  'or',
+  'over',
+  'under',
+  'match',
+  'bet',
+  'both',
+  'teams',
+  'score',
+  'goals',
+  'draw',
+  'home',
+  'away',
+]);
 
 /* ------------------------------------------------------------- formatting */
 
 const money = (n) => `₦${Number(n || 0).toLocaleString('en-NG', { maximumFractionDigits: 0 })}`;
 const pct = (n) => `${(Number(n) * 100).toFixed(1)}%`;
 const price = (n) => (Number.isFinite(Number(n)) ? Number(n).toFixed(2) : '—');
-const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const escapeHtml = (s) =>
+  String(s ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
 
 function initials(name) {
-  const words = String(name || '').replace(/[^A-Za-z\s]/g, ' ').split(/\s+/).filter(Boolean);
+  const words = String(name || '')
+    .replace(/[^A-Za-z\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
   if (!words.length) return '?';
   if (words.length === 1) return words[0].slice(0, 3).toUpperCase();
-  return words.slice(0, 3).map((w) => w[0]).join('').toUpperCase();
+  return words
+    .slice(0, 3)
+    .map((w) => w[0])
+    .join('')
+    .toUpperCase();
 }
 
 function kickoff(iso) {
@@ -115,29 +152,6 @@ async function api(path, options) {
   return data;
 }
 
-const busyCounts = new WeakMap();
-function setBusy(button, busy, busyText = 'Working…') {
-  if (!button) return;
-  if (busy) {
-    const count = busyCounts.get(button) || 0;
-    if (count === 0) button.dataset.label = button.textContent;
-    busyCounts.set(button, count + 1);
-    button.textContent = busyText;
-    button.setAttribute('aria-busy', 'true');
-  } else {
-    const count = Math.max(0, (busyCounts.get(button) || 0) - 1);
-    if (count > 0) {
-      busyCounts.set(button, count);
-      return;
-    }
-    busyCounts.delete(button);
-    button.textContent = button.dataset.label || button.textContent;
-    delete button.dataset.label;
-    button.removeAttribute('aria-busy');
-  }
-  button.disabled = busy;
-}
-
 function setActiveNav(hash) {
   for (const link of [...$$('#nav a'), ...$$('#mobile-nav a')]) {
     const active = link.getAttribute('href') === hash;
@@ -163,6 +177,7 @@ async function boot() {
   renderRecord();
   bind();
   observeReveals();
+  setInterval(refreshOddsSnapshots, 60_000);
 }
 
 function setStatus(kind, text) {
@@ -172,20 +187,28 @@ function setStatus(kind, text) {
   $('#status-text').textContent = text;
 }
 
+function refreshOddsSnapshots() {
+  for (const element of $$('[data-odds-snapshot]')) {
+    const snapshot = oddsSnapshot(element.dataset.oddsSnapshot);
+    element.textContent = snapshot.text;
+    element.classList.toggle('stale', snapshot.stale);
+    element.classList.toggle('fresh', snapshot.state === 'current');
+    element.setAttribute('aria-label', snapshot.text);
+  }
+}
+
 function renderChips() {
   const favourites = loadFavourites();
   // Hide a league chip until the feed has a priced fixture for it, so choosing
   // it can never land on an empty board.
-  const active = state.events && state.events.length
-    ? new Set(state.events.map((event) => event.league))
-    : null;
+  const active = state.events && state.events.length ? new Set(state.events.map((event) => event.league)) : null;
   const leagues = [...state.football]
     .filter((league) => !active || active.has(league.key) || state.league === league.key)
     .sort((a, b) => {
-    const favA = favourites.includes(a.key) ? 1 : 0;
-    const favB = favourites.includes(b.key) ? 1 : 0;
-    return favB - favA;
-  });
+      const favA = favourites.includes(a.key) ? 1 : 0;
+      const favB = favourites.includes(b.key) ? 1 : 0;
+      return favB - favA;
+    });
   const all = `<button class="chip${state.league === 'all' ? ' active' : ''}" data-league="all">All leagues</button>`;
   const chips = leagues.map((league) => {
     const starred = favourites.includes(league.key);
@@ -206,13 +229,17 @@ function observeReveals() {
     });
     return;
   }
-  if (!revealObserver) revealObserver = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      entry.target.classList.add('in');
-      revealObserver.unobserve(entry.target);
-    }
-  }, { rootMargin: '0px 0px -10% 0px', threshold: 0.06 });
+  if (!revealObserver)
+    revealObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          entry.target.classList.add('in');
+          revealObserver.unobserve(entry.target);
+        }
+      },
+      { rootMargin: '0px 0px -10% 0px', threshold: 0.06 },
+    );
   targets.forEach((el) => {
     el.dataset.revealObserved = 'true';
     revealObserver.observe(el);
@@ -239,17 +266,39 @@ function trackScroll() {
 async function loadFeed(sport) {
   state.sport = sport;
   const board = $('#board');
-  board.innerHTML = '<div class="skeleton" style="height:200px"></div><div class="skeleton" style="height:200px"></div>';
-  $('#feed-meta').textContent = 'loading fixtures…';
+  const hasPreviousSnapshot = state.loadedSport === sport && state.events.length > 0;
+  state.feedError = '';
+  board.setAttribute('aria-busy', 'true');
+  $('#feed-meta').setAttribute('aria-busy', 'true');
+  $('#feed-count').textContent = hasPreviousSnapshot
+    ? 'refreshing prices · showing the previous snapshot'
+    : 'loading fixtures…';
+  if (!hasPreviousSnapshot) {
+    board.innerHTML =
+      '<div class="skeleton" style="height:200px"></div><div class="skeleton" style="height:200px"></div>';
+  }
 
   try {
     const data = await api(`/api/odds?sport=${encodeURIComponent(sport)}&limit=24`);
-    state.events = data.events || [];
-    state.updated = data.updated;
+    if (!Array.isArray(data.events)) throw new Error('The feed returned an unreadable fixture list.');
+    state.events = data.events;
+    state.loadedSport = sport;
+    state.updated = data.updated || null;
+    state.feedError = '';
     renderFeed();
   } catch (error) {
-    $('#feed-meta').textContent = 'feed unavailable';
-    board.innerHTML = `<div class="panel empty-state">Could not load prices: ${escapeHtml(error.message)}</div>`;
+    state.feedError = error.message;
+    if (hasPreviousSnapshot) {
+      renderFeed();
+    } else {
+      $('#feed-count').textContent = 'feed unavailable';
+      $('#feed-snapshot').dataset.oddsSnapshot = '';
+      board.innerHTML = `<div class="panel empty-state" role="alert">Could not load prices: ${escapeHtml(error.message)} <button class="btn btn-ghost btn-sm" type="button" data-retry-feed>Retry</button></div>`;
+      refreshOddsSnapshots();
+    }
+  } finally {
+    board.setAttribute('aria-busy', 'false');
+    $('#feed-meta').setAttribute('aria-busy', 'false');
   }
 }
 
@@ -275,16 +324,23 @@ function renderFeed() {
     }
   });
 
-  const label = wanted === dateKey(new Date())
-    ? 'today'
-    : wanted === dateKey(new Date(Date.now() + 86400000))
-      ? 'tomorrow'
-      : wanted;
+  const label =
+    wanted === dateKey(new Date())
+      ? 'today'
+      : wanted === dateKey(new Date(Date.now() + 86400000))
+        ? 'tomorrow'
+        : wanted;
   const leagueLabel = state.league === 'all' ? 'all leagues' : labelFor(state.league);
-  $('#feed-meta').textContent = `${list.length} fixtures · ${label} · ${leagueLabel}${state.updated ? ` · updated ${new Date(state.updated).toLocaleTimeString()}` : ''}`;
-  $('#board').innerHTML = list.length
+  $('#feed-count').textContent = `${list.length} fixtures · ${label} · ${leagueLabel}`;
+  $('#feed-snapshot').dataset.oddsSnapshot = state.updated || '';
+  const retry = state.feedError
+    ? `<div class="panel feed-alert" role="status">Refresh failed: ${escapeHtml(state.feedError)} <button class="btn btn-ghost btn-sm" type="button" data-retry-feed>Retry</button></div>`
+    : '';
+  const content = list.length
     ? list.map(fixtureCard).join('')
     : '<div class="panel empty-state">No fixtures on this day for this filter. Pick another day or All leagues.</div>';
+  $('#board').innerHTML = `${retry}${content}`;
+  refreshOddsSnapshots();
   observeReveals();
   renderChips();
 }
@@ -299,20 +355,23 @@ function fixtureCard(event, index) {
   const sides = event.hasDraw ? ['home', 'draw', 'away'] : ['home', 'away'];
   const single = !event.books || event.books.length <= 1;
 
-  const odds = sides.map((side) => {
-    const team = side === 'home' ? event.home.name : side === 'away' ? event.away.name : 'Draw';
-    const pick = market ? market.best[side] : null;
-    if (!pick) {
-      return `<div class="odd missing"><span class="odd-label">${side === 'draw' ? 'X' : side === 'home' ? '1' : '2'}</span><span class="odd-price">—</span><span class="odd-fair">no price</span></div>`;
-    }
-    const fair = market.consensus[side];
-    const highlight = !single && pick.price === Math.max(...sides.map((s) => market.best[s]?.price || 0));
-    return `<button class="odd${highlight ? ' best' : ''}" data-add="1" data-team="${escapeHtml(team)}" data-side="${side}" data-price="${pick.price}">
+  const odds = sides
+    .map((side) => {
+      const team = side === 'home' ? event.home.name : side === 'away' ? event.away.name : 'Draw';
+      const pick = market ? market.best[side] : null;
+      if (!pick) {
+        return `<div class="odd missing"><span class="odd-label">${side === 'draw' ? 'X' : side === 'home' ? '1' : '2'}</span><span class="odd-price">—</span><span class="odd-fair">no price</span></div>`;
+      }
+      const fair = market.consensus[side];
+      const highlight = !single && pick.price === Math.max(...sides.map((s) => market.best[s]?.price || 0));
+      return `<button class="odd${highlight ? ' best' : ''}" title="Bookmaker price; percentage is de-vigged market probability, not a forecast" data-add="1" data-team="${escapeHtml(team)}" data-side="${side}" data-price="${pick.price}">
       <span class="odd-label">${side === 'home' ? '1' : side === 'draw' ? 'X' : '2'}</span>
       <span class="odd-price">${price(pick.price)}</span>
-      <span class="odd-fair">${pct(fair)}</span>
+      <span class="odd-fair">${pct(fair)} market</span>
     </button>`;
-  }).join('');
+    })
+    .join('');
+  const snapshot = event.oddsUpdated || state.updated || '';
 
   return `<article class="fx" data-reveal style="--i:${index}">
     <div class="fx-top">
@@ -322,6 +381,7 @@ function fixtureCard(event, index) {
     </div>
     <div class="fx-teams">${teamRow(event.home)}${teamRow(event.away)}</div>
     <div class="odds" style="grid-template-columns:repeat(${sides.length},1fr)">${odds}</div>
+    <p class="odds-snapshot" data-odds-snapshot="${escapeHtml(snapshot)}"></p>
     <div class="fx-foot">
       <span class="tag src">${event.source === 'sportybet' ? 'SportyBet' : event.source === 'oddsapi' ? 'OddsAPI' : 'ESPN'}</span>
       <span class="tag${single ? ' warn' : ' good'}">${single ? 'single book · no line-shop' : `${event.books.length} books`}</span>
@@ -384,7 +444,11 @@ function formHtml(context) {
     return `<div class="ctx wide"><h4>Form &amp; head-to-head</h4>
       <p class="hint">No reliable match found in the ESPN team feed, so this is left blank rather than guessed.</p></div>`;
   }
-  const dots = (seq) => String(seq || '').split('').map((r) => `<span class="fd ${r.toLowerCase()}">${r}</span>`).join('');
+  const dots = (seq) =>
+    String(seq || '')
+      .split('')
+      .map((r) => `<span class="fd ${r.toLowerCase()}">${r}</span>`)
+      .join('');
   const row = (side) => `
     <div class="form-row"><span class="form-name">${escapeHtml(side.team)}</span>${dots(side.sequence) || '<span class="hint">no results</span>'}</div>
     <ul class="res-list">${(side.results || []).map((r) => `<li><span>${escapeHtml(r.date)} · ${escapeHtml(r.opponent)}</span><b>${escapeHtml(r.score)} ${r.result}</b></li>`).join('') || '<li>No completed matches found</li>'}</ul>`;
@@ -421,9 +485,11 @@ function cornersHtml(context) {
     <h4>Corners per game</h4>
     ${bar(context.form.home.team, home, 'home')}
     ${bar(context.form.away.team, away, 'away')}
-    <p class="hint" style="margin-top:10px">${h2h.matches
-      ? `Head-to-head: ${h2h.averageTotal.toFixed(1)} corners per meeting (${h2h.averageHome.toFixed(1)} home, ${h2h.averageAway.toFixed(1)} away) across ${h2h.matches} match${h2h.matches > 1 ? 'es' : ''}.`
-      : 'Head-to-head: no completed meeting with corner data.'}</p>
+    <p class="hint" style="margin-top:10px">${
+      h2h.matches
+        ? `Head-to-head: ${h2h.averageTotal.toFixed(1)} corners per meeting (${h2h.averageHome.toFixed(1)} home, ${h2h.averageAway.toFixed(1)} away) across ${h2h.matches} match${h2h.matches > 1 ? 'es' : ''}.`
+        : 'Head-to-head: no completed meeting with corner data.'
+    }</p>
   </div>`;
 }
 
@@ -433,15 +499,17 @@ function renderReport(data) {
   const sides = event.hasDraw ? ['home', 'draw', 'away'] : ['home', 'away'];
   const sideName = (side) => (side === 'home' ? event.home.name : side === 'away' ? event.away.name : 'Draw');
   const single = !market || market.lineShop === false;
+  const snapshot = event.oddsUpdated || '';
 
   const priceRows = market
     ? `<ul class="res-list">${sides.map((side) => `<li><span>${escapeHtml(sideName(side))}</span><b>${price(market.best[side]?.price)} · ${pct(market.consensus[side])}</b></li>`).join('')}</ul>
-       <p class="hint" style="margin-top:10px">Price and fair probability. Margin ${(market.averageMargin * 100).toFixed(1)}%.</p>`
+       <p class="hint" style="margin-top:10px">Prices and de-vigged market probabilities; not independent forecasts. Margin ${(market.averageMargin * 100).toFixed(1)}%.</p>
+       <p class="odds-snapshot" data-odds-snapshot="${escapeHtml(snapshot)}"></p>`
     : '<p class="hint">No prices published for this fixture yet.</p>';
 
   const aiHtml = ai
     ? `<div class="confidence" style="margin-top:20px">
-        <span class="label" style="margin:0">confidence</span>
+        <span class="label" style="margin:0">narrative confidence · not a win probability</span>
         <div class="confidence-bar"><i style="width:${Math.max(2, ai.confidence ?? 0)}%"></i></div>
         <b>${ai.confidence ?? '—'}</b>
       </div>
@@ -482,6 +550,7 @@ function renderReport(data) {
         <span>Generated ${new Date(data.generatedAt).toLocaleTimeString()}</span>
       </div>
     </div>`;
+  refreshOddsSnapshots();
 }
 
 /* ---------------------------------------------------------------- codes */
@@ -543,12 +612,17 @@ function renderSlip(data) {
     <div class="verdict"><b>${price(data.combined)}</b><span>combined decimal odds · book detected from the code</span></div>
     ${(data.structure?.markets || []).length ? `<div class="warn-line"><b>${data.structure.markets.length === 1 ? 'One market only.' : 'Mixed markets.'}</b><span>${data.structure.markets.map((m) => `${escapeHtml(m.market)} — ${m.legs} leg(s), ${m.researchedLegs} researched`).join(' · ')}${data.structure.impliedWinChance != null ? ` · implied chance at these prices: ${data.structure.impliedWinChance}%` : ''}</span></div>` : ''}
     ${avoid.length ? `<div class="warn-line"><b>Avoid for safety.</b><span>${avoid.map((name) => escapeHtml(name)).join(' · ')}</span></div>` : ''}
-    ${data.best ? `<div class="ctx" style="margin-top:12px"><h4>Strongest option on this slip</h4>
-      <p style="margin:0;font-size:13.5px"><strong>${escapeHtml(data.best.name)}</strong> in ${escapeHtml(data.best.event || 'the fixture')} at ${price(data.best.price)} · fair ${pct(data.best.fair)}.</p></div>` : ''}
+    ${
+      data.best
+        ? `<div class="ctx" style="margin-top:12px"><h4>Strongest option on this slip</h4>
+      <p style="margin:0;font-size:13.5px"><strong>${escapeHtml(data.best.name)}</strong> in ${escapeHtml(data.best.event || 'the fixture')} at ${price(data.best.price)} · fair ${pct(data.best.fair)}.</p></div>`
+        : ''
+    }
     <div class="slip-legs">
-      ${data.legs.map((leg) => {
-        const verdict = legVerdict(leg);
-        return `<div class="slip-leg ${verdict.cls}">
+      ${data.legs
+        .map((leg) => {
+          const verdict = legVerdict(leg);
+          return `<div class="slip-leg ${verdict.cls}">
           <div class="slip-leg-top">
             <span class="slip-event">${escapeHtml(leg.event || 'Event')}${leg.kickoff ? `<em>${escapeHtml(kickoff(leg.kickoff))}</em>` : ''}</span>
             <span class="tag ${verdict.cls}">${verdict.label}</span>
@@ -557,17 +631,22 @@ function renderSlip(data) {
           <p class="slip-pick">${escapeHtml(leg.market || 'Market')} · <strong>${escapeHtml(leg.selection || 'pick')}</strong></p>
           ${leg.marketGuide?.settlementGuide ? `<details class="market-settlement"><summary>Bookmaker settlement rule</summary><p>${escapeHtml(leg.marketGuide.settlementGuide)}</p></details>` : ''}
           ${leg.headToHeadRecord?.meetings ? `<p class="slip-h2h">Head-to-head · ${leg.headToHeadRecord.meetings} id-matched meeting(s): <strong>${leg.headToHeadRecord.wins}-${leg.headToHeadRecord.draws}-${leg.headToHeadRecord.losses}</strong> (W-D-L)</p>` : ''}
-          ${(leg.flags || []).length ? `<ul class="slip-flags">${leg.flags.map((flag) => `<li class="${flag.level}">${escapeHtml(flag.text)}</li>`).join('')}</ul>` : leg.analysed ? `<p class="hint">${escapeHtml(leg.read || 'Nothing in the feed works against this pick.')}</p>` : `<p class="hint">${escapeHtml(leg.marketGuide ? `${leg.marketGuide.meaning}${leg.marketGuide.when ? ` ${leg.marketGuide.when}` : ''}` : (leg.skipped ? `Skipped: ${leg.skipped}` : 'No feed research for this fixture — only the book price is known.'))}</p>`}
+          ${(leg.flags || []).length ? `<ul class="slip-flags">${leg.flags.map((flag) => `<li class="${flag.level}">${escapeHtml(flag.text)}</li>`).join('')}</ul>` : leg.analysed ? `<p class="hint">${escapeHtml(leg.read || 'Nothing in the feed works against this pick.')}</p>` : `<p class="hint">${escapeHtml(leg.marketGuide ? `${leg.marketGuide.meaning}${leg.marketGuide.when ? ` ${leg.marketGuide.when}` : ''}` : leg.skipped ? `Skipped: ${leg.skipped}` : 'No feed research for this fixture — only the book price is known.')}</p>`}
           ${leg.alternative ? `<p class="hint">Market leans <strong>${escapeHtml(leg.alternative.name)}</strong> at ${price(leg.alternative.price)} (fair ${pct(leg.alternative.fair)}).</p>` : ''}
         </div>`;
-      }).join('')}
+        })
+        .join('')}
     </div>
-    ${data.ai ? `<div class="ctx" style="margin-top:14px"><h4>The read</h4>
+    ${
+      data.ai
+        ? `<div class="ctx" style="margin-top:14px"><h4>The read</h4>
       <p style="margin:0;font-size:13.5px">${escapeHtml(data.ai.summary || '')}</p>
       ${(data.ai.avoid || []).length ? `<p class="hint" style="margin-top:8px">Cut: ${data.ai.avoid.map((name) => escapeHtml(name)).join(', ')}</p>` : ''}
       ${(data.ai.marketReads || []).length ? `<div style="margin-top:8px">${data.ai.marketReads.map((row) => `<p class="hint" style="margin:0 0 4px"><strong>${escapeHtml(row.market || '')}</strong> · ${Number(row.legs) || 0} leg(s) · ${escapeHtml(row.research || '')}<br />${escapeHtml(row['what it needs'] || '')}${row.verdict ? ` — ${escapeHtml(row.verdict)}` : ''}</p>`).join('')}</div>` : ''}
       ${data.ai.bestOption ? `<p class="hint">Safer pick: <strong>${escapeHtml(data.ai.bestOption.pick || '')}</strong> in ${escapeHtml(data.ai.bestOption.event || '')} — ${escapeHtml(data.ai.bestOption.why || '')}</p>` : ''}
-    </div>` : ''}
+    </div>`
+        : ''
+    }
     ${data.aiError ? `<p class="hint">Slip read unavailable: ${escapeHtml(data.aiError)}</p>` : ''}
     <p class="hint" style="margin-top:10px">Read from ${escapeHtml(data.book)}'s own slip endpoint; prices are as the book returned them. ${data.legs.length - analysed} leg(s) were not researched in depth.</p>`;
 }
@@ -584,9 +663,7 @@ function bookingCodeHtml(bookingCode) {
 }
 
 function conversionStatusTag(status) {
-  return status === 'carried'
-    ? '<span class="tag good">Carried</span>'
-    : '<span class="tag warn">Skipped</span>';
+  return status === 'carried' ? '<span class="tag good">Carried</span>' : '<span class="tag warn">Skipped</span>';
 }
 
 /** One row of the conversion report: the source pick, what it became on
@@ -594,16 +671,17 @@ function conversionStatusTag(status) {
 function conversionLegRow(leg, skippedLeg = null) {
   const converted = leg.status === 'carried' ? leg.carriedAs : null;
   // Alternatives and the fixture id live on the skipped report, not on perLeg.
-  const alternatives = (skippedLeg?.alternatives || leg.alternatives || []);
+  const alternatives = skippedLeg?.alternatives || leg.alternatives || [];
   const eventId = skippedLeg?.eventId || leg.eventId || '';
   const sourcePick = `${leg.market || 'Market'} · ${leg.selection || 'pick'}${leg.odds == null ? '' : ` · ${price(leg.odds)}`}`;
   const renamed = converted && leg.mappedEvent && leg.mappedEvent !== leg.event ? ` on ${leg.mappedEvent}` : '';
   const detail = converted
     ? `<span class="hint">→ ${escapeHtml(`${converted.market || leg.market || 'Market'} · ${converted.selection || leg.selection || 'pick'}${renamed}`)}</span>`
     : `<span class="hint">${escapeHtml(leg.reason || 'No SportyBet equivalent was found for this leg.')}</span>`;
-  const swaps = !converted && alternatives.length
-    ? `<span class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">${alternatives.map((alt) => `<button class="btn btn-ghost btn-sm" type="button" title="${escapeHtml(alt.reason || '')}" data-swap-leg="${leg.index}" data-swap-event-id="${escapeHtml(eventId)}" data-swap-market-id="${escapeHtml(alt.marketId || '')}" data-swap-outcome-id="${escapeHtml(alt.outcomeId || '')}" data-swap-specifier="${escapeHtml(alt.specifier ?? '')}" data-swap-market="${escapeHtml(alt.market || '')}" data-swap-selection="${escapeHtml(alt.selection || '')}" data-swap-odds="${alt.odds}">${escapeHtml(alt.selection || '')} · ${price(alt.odds)}</button>`).join('')}</span>`
-    : '';
+  const swaps =
+    !converted && alternatives.length
+      ? `<span class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">${alternatives.map((alt) => `<button class="btn btn-ghost btn-sm" type="button" title="${escapeHtml(alt.reason || '')}" data-swap-leg="${leg.index}" data-swap-event-id="${escapeHtml(eventId)}" data-swap-market-id="${escapeHtml(alt.marketId || '')}" data-swap-outcome-id="${escapeHtml(alt.outcomeId || '')}" data-swap-specifier="${escapeHtml(alt.specifier ?? '')}" data-swap-market="${escapeHtml(alt.market || '')}" data-swap-selection="${escapeHtml(alt.selection || '')}" data-swap-odds="${alt.odds}">${escapeHtml(alt.selection || '')} · ${price(alt.odds)}</button>`).join('')}</span>`
+      : '';
   return `<div class="leg">
       <span>${escapeHtml(leg.event || 'Leg')}<br /><span class="hint">${escapeHtml(sourcePick)}</span>${detail}${swaps}</span>
       <span>${conversionStatusTag(leg.status)}</span>
@@ -622,8 +700,12 @@ function renderConversionResult(data, title) {
   const legReport = perLeg.length
     ? `<div class="legs">${perLeg.map((leg) => conversionLegRow(leg, skippedByIndex.get(leg.index))).join('')}</div>`
     : `${data.legsList?.length ? `<div class="legs">${data.legsList.map((leg) => `<div class="leg"><span>${escapeHtml(leg.event || '')}<br /><span class="hint">${escapeHtml(leg.market || '')} · ${escapeHtml(leg.selection || '')}</span></span><span class="leg-price">${price(leg.odds)}</span></div>`).join('')}</div>` : ''}
-    ${data.skipped?.length ? `<div class="warn-line"><b>${data.skipped.length} leg${data.skipped.length === 1 ? '' : 's'} not carried</b><span>${data.partial ? 'The new code is short of the source slip. Pick a swap to rebuild with that leg.' : ''}</span></div>
-    <div class="legs">${data.skipped.map((leg) => `<div class="leg"><span>${escapeHtml(leg.event || 'Leg')}<br /><span class="hint">${escapeHtml(leg.market || 'Market')} · ${escapeHtml(leg.selection || 'pick')}</span><span class="hint">${escapeHtml(leg.reason || '')}</span>${(leg.alternatives || []).length ? `<span class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">${leg.alternatives.map((alt) => `<button class="btn btn-ghost btn-sm" type="button" title="${escapeHtml(alt.reason || '')}" data-swap-leg="${leg.index}" data-swap-event-id="${escapeHtml(leg.eventId || '')}" data-swap-market-id="${escapeHtml(alt.marketId || '')}" data-swap-outcome-id="${escapeHtml(alt.outcomeId || '')}" data-swap-specifier="${escapeHtml(alt.specifier ?? '')}" data-swap-market="${escapeHtml(alt.market || '')}" data-swap-selection="${escapeHtml(alt.selection || '')}" data-swap-odds="${alt.odds}">${escapeHtml(alt.selection || '')} · ${price(alt.odds)}</button>`).join('')}</span>` : ''}</span><span class="leg-price">—</span></div>`).join('')}</div>` : ''}`;
+    ${
+      data.skipped?.length
+        ? `<div class="warn-line"><b>${data.skipped.length} leg${data.skipped.length === 1 ? '' : 's'} not carried</b><span>${data.partial ? 'The new code is short of the source slip. Pick a swap to rebuild with that leg.' : ''}</span></div>
+    <div class="legs">${data.skipped.map((leg) => `<div class="leg"><span>${escapeHtml(leg.event || 'Leg')}<br /><span class="hint">${escapeHtml(leg.market || 'Market')} · ${escapeHtml(leg.selection || 'pick')}</span><span class="hint">${escapeHtml(leg.reason || '')}</span>${(leg.alternatives || []).length ? `<span class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">${leg.alternatives.map((alt) => `<button class="btn btn-ghost btn-sm" type="button" title="${escapeHtml(alt.reason || '')}" data-swap-leg="${leg.index}" data-swap-event-id="${escapeHtml(leg.eventId || '')}" data-swap-market-id="${escapeHtml(alt.marketId || '')}" data-swap-outcome-id="${escapeHtml(alt.outcomeId || '')}" data-swap-specifier="${escapeHtml(alt.specifier ?? '')}" data-swap-market="${escapeHtml(alt.market || '')}" data-swap-selection="${escapeHtml(alt.selection || '')}" data-swap-odds="${alt.odds}">${escapeHtml(alt.selection || '')} · ${price(alt.odds)}</button>`).join('')}</span>` : ''}</span><span class="leg-price">—</span></div>`).join('')}</div>`
+        : ''
+    }`;
   out.innerHTML = `
     <div class="report-head"><span class="tag src">${escapeHtml(title)}</span><span class="tag">${headTag}</span>${perLeg.length && carried < perLeg.length ? '<span class="tag warn">Partial</span>' : ''}</div>
     ${data.combined == null ? '' : `<div class="verdict"><b>${price(data.combined)}</b><span>combined odds · confirm current prices in SportyBet</span></div>`}
@@ -659,11 +741,15 @@ async function runCodeConvert(swaps = codeConvertSwaps) {
     if (!response.ok && !(data.perLeg || []).length) {
       throw new Error(data.error || data.detail || `HTTP ${response.status}`);
     }
-    renderConversionResult({
-      ...data,
-      note: data.note || data.error,
-      supportMessage: 'SportyBet and Bet9ja source slips are supported. BetKing, GokaBet and 1xBet codes cannot yet be read or minted.',
-    }, `${data.sourceBook} → ${data.targetBook}`);
+    renderConversionResult(
+      {
+        ...data,
+        note: data.note || data.error,
+        supportMessage:
+          'SportyBet and Bet9ja source slips are supported. BetKing, GokaBet and 1xBet codes cannot yet be read or minted.',
+      },
+      `${data.sourceBook} → ${data.targetBook}`,
+    );
     // The report lands well below the form, so without this the button looks
     // like it did nothing. Instant, not smooth: a jump is not lost when the
     // animation cannot run (background tab, reduced motion, no frames yet).
@@ -677,7 +763,10 @@ async function runCodeConvert(swaps = codeConvertSwaps) {
 }
 
 async function runCombineCodes(create = false) {
-  const codes = $('#combine-codes').value.split(/\r?\n/).map((code) => code.trim()).filter(Boolean);
+  const codes = $('#combine-codes')
+    .value.split(/\r?\n/)
+    .map((code) => code.trim())
+    .filter(Boolean);
   if (codes.length < 2) return toast('Add at least two SportyBet codes');
   if (create && JSON.stringify(codes) !== JSON.stringify(state.combinePreviewCodes)) {
     state.combinePreviewCodes = null;
@@ -695,14 +784,17 @@ async function runCombineCodes(create = false) {
       body: JSON.stringify({ codes, previewOnly: !create }),
     });
     state.combinePreviewCodes = data.preview ? codes : null;
-    renderConversionResult({
-      ...data,
-      legs: data.legs.length,
-      legsList: data.legs,
-      supportMessage: data.preview
-        ? 'No code exists yet. Confirm only if the listed legs and exclusions are correct.'
-        : 'Only SportyBet source slips can be combined into a native code right now.',
-    }, 'Combined SportyBet slip');
+    renderConversionResult(
+      {
+        ...data,
+        legs: data.legs.length,
+        legsList: data.legs,
+        supportMessage: data.preview
+          ? 'No code exists yet. Confirm only if the listed legs and exclusions are correct.'
+          : 'Only SportyBet source slips can be combined into a native code right now.',
+      },
+      'Combined SportyBet slip',
+    );
   } catch (error) {
     out.className = 'panel empty-state';
     out.textContent = error.message;
@@ -719,12 +811,22 @@ const ASK_REQUEST_BODY_BUDGET = 3500;
 // The last code read, trimmed or converted, so Ask understands "this slip".
 const LAST_CODE_KEY = 'sa.lastCode';
 function rememberCode(code) {
-  const clean = String(code || '').trim().toUpperCase();
+  const clean = String(code || '')
+    .trim()
+    .toUpperCase();
   if (!/^[A-Z0-9-]{4,24}$/.test(clean)) return;
-  try { localStorage.setItem(LAST_CODE_KEY, clean); } catch { /* storage off */ }
+  try {
+    localStorage.setItem(LAST_CODE_KEY, clean);
+  } catch {
+    /* storage off */
+  }
 }
 function recallCode() {
-  try { return localStorage.getItem(LAST_CODE_KEY) || ''; } catch { return ''; }
+  try {
+    return localStorage.getItem(LAST_CODE_KEY) || '';
+  } catch {
+    return '';
+  }
 }
 
 const ASK_EXAMPLES = [
@@ -733,42 +835,56 @@ const ASK_EXAMPLES = [
   'convert MAG1NM to SportyBet',
   'which football games today have corner data?',
   'trim MAG1NM to 10 odds',
-  'is there value in Arsenal\'s next game?',
+  "is there value in Arsenal's next game?",
 ];
 function rotateAskPlaceholder() {
   const input = $('#ask-input');
   if (!input) return;
   let index = 0;
-  const show = () => { input.placeholder = `Ask anything… try "${ASK_EXAMPLES[index % ASK_EXAMPLES.length]}"`; index += 1; };
+  const show = () => {
+    input.placeholder = `Ask anything… try "${ASK_EXAMPLES[index % ASK_EXAMPLES.length]}"`;
+    index += 1;
+  };
   show();
-  setInterval(() => { if (document.activeElement !== input && !input.value) show(); }, 4000);
+  setInterval(() => {
+    if (document.activeElement !== input && !input.value) show();
+  }, 4000);
 }
 
 function renderAskThread() {
   const thread = $('#ask-thread');
-  thread.innerHTML = state.askMessages.map((message) => {
-    const role = message.role === 'user' ? 'user' : 'assistant';
-    const label = role === 'user' ? 'you' : 'analyst';
-    const build = message.build;
-    const trim = message.trim;
-    const buildHtml = build ? `
-      ${build.picks?.length ? `<div class="legs">${build.picks.map((pick) => `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}</span><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}%</span></div>`).join('')}</div>` : ''}
+  thread.innerHTML = state.askMessages
+    .map((message) => {
+      const role = message.role === 'user' ? 'user' : 'assistant';
+      const label = role === 'user' ? 'you' : 'analyst';
+      const build = message.build;
+      const trim = message.trim;
+      const buildHtml = build
+        ? `
+      ${build.picks?.length ? `<div class="legs">${build.picks.map((pick) => `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}% market</span></div>`).join('')}</div>` : ''}
       ${build.bookingCode ? `<div class="booking-result"><div><span class="booking-label">Verified SportyBet booking code</span><strong class="booking-code">${escapeHtml(build.bookingCode.code)}</strong></div><div class="row"><button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(build.bookingCode.code)}">Copy code</button><a class="btn btn-red btn-sm" href="${escapeHtml(build.bookingCode.url)}" target="_blank" rel="noopener noreferrer">Open on SportyBet ↗</a></div></div>` : ''}
       ${build.bookingCodeMessage ? `<p class="booking-note">${escapeHtml(build.bookingCodeMessage)}</p>` : ''}
-      ${build.note ? `<p class="hint">${escapeHtml(build.note)}</p>` : ''}` : '';
-    const trimHtml = trim ? `
+      ${build.note ? `<p class="hint">${escapeHtml(build.note)}</p>` : ''}`
+        : '';
+      const trimHtml = trim
+        ? `
       <div class="verdict"><b>${price(trim.combined)}</b><span>combined odds · ${trim.cap ? `limit ${price(trim.target)} ${trim.reached ? 'kept' : 'not possible'}` : `target ${price(trim.target)} ${trim.reached ? 'met' : 'not reached'}`} · ${trim.kept.length} legs kept</span></div>
       ${bookingCodeHtml(trim.bookingCode)}
       ${!trim.bookingCode && trim.bookingCodeMessage ? `<p class="booking-note">${escapeHtml(trim.bookingCodeMessage)}</p>` : ''}
       <div class="legs">${trim.kept.map((leg) => `<div class="leg${leg.swapped ? ' risk-ok' : ''}"><span>${escapeHtml(leg.event || '')}<br /><span class="hint">${escapeHtml(leg.market || 'Market')} · ${escapeHtml(leg.selection || 'pick')}</span>${leg.swapped ? `<span class="swap-from">was ${escapeHtml(leg.from.market || '')} · ${escapeHtml(leg.from.selection || '')} @ ${price(leg.from.odds)}</span>` : ''}</span><span class="leg-price">${price(leg.odds)}</span><span class="tag">${leg.implied}%</span></div>`).join('')}</div>
-      ${trim.note ? `<p class="hint">${escapeHtml(trim.note)}</p>` : ''}` : '';
-    return `<article class="ask-message ${role}"><span class="who">${label}</span>${escapeHtml(message.content)}${buildHtml}${trimHtml}</article>`;
-  }).join('');
+      ${trim.note ? `<p class="hint">${escapeHtml(trim.note)}</p>` : ''}`
+        : '';
+      return `<article class="ask-message ${role}"><span class="who">${label}</span>${escapeHtml(message.content)}${buildHtml}${trimHtml}</article>`;
+    })
+    .join('');
   thread.scrollTop = thread.scrollHeight;
+  refreshOddsSnapshots();
 }
 
 function askRequestBody(question) {
-  const history = state.askMessages.slice(0, -1).slice(-4)
+  const history = state.askMessages
+    .slice(0, -1)
+    .slice(-4)
     .filter((message) => message && ['user', 'assistant'].includes(message.role) && typeof message.content === 'string')
     .map(({ role, content }) => ({ role, content: content.slice(0, 800) }));
   const payload = {
@@ -836,11 +952,12 @@ function switchTab(name) {
   for (const pane of ['audit', 'convert', 'stake']) $(`#pane-${pane}`).hidden = pane !== name;
   const out = $('#lab-out');
   out.className = 'panel empty-state';
-  out.textContent = name === 'audit'
-    ? 'Paste a slip to see combined odds, implied probability and which leg carries the risk.'
-    : name === 'convert'
-      ? 'Paste typed legs to calculate the combined odds. This does not create a bookmaker code.'
-      : 'Enter your own probability and the price on offer to get fair value and a Kelly stake.';
+  out.textContent =
+    name === 'audit'
+      ? 'Paste a slip to see combined odds, implied probability and which leg carries the risk.'
+      : name === 'convert'
+        ? 'Paste typed legs to calculate the combined odds. This does not create a bookmaker code.'
+        : 'Enter your own probability and the price on offer to get fair value and a Kelly stake.';
 }
 
 function matchEvent(selection) {
@@ -889,9 +1006,8 @@ async function runAudit() {
     });
     const priced = legs.filter((l) => l.edge !== null);
     const worst = priced.slice().sort((a, b) => a.edge - b.edge)[0];
-    const cut = worst && worst.edge < -0.06 && legs.length > 1
-      ? { leg: worst, combined: data.combined / worst.odds }
-      : null;
+    const cut =
+      worst && worst.edge < -0.06 && legs.length > 1 ? { leg: worst, combined: data.combined / worst.odds } : null;
 
     out.innerHTML = `
       <div class="verdict"><b>${price(data.combined)}</b><span>combined · implied ${pct(data.impliedProb)}</span></div>
@@ -902,14 +1018,20 @@ async function runAudit() {
       </div>
       ${legs.some((l) => l.match && !l.lineShop) ? '<div class="warn-line"><b>No line-shop.</b><span>Some legs sit in a market with one price only, so there is no second price to compare and no edge is shown.</span></div>' : ''}
       <div class="legs">
-        ${legs.map((leg) => `<div class="leg ${leg.risk.level}">
+        ${legs
+          .map(
+            (leg) => `<div class="leg ${leg.risk.level}">
           <span>${escapeHtml(leg.selection)}</span>
           <span class="leg-price">${price(leg.odds)}</span>
           <span class="tag${leg.match && !leg.lineShop ? ' warn' : ''}">${leg.edge === null ? (leg.match ? 'single book' : 'unpriced') : `${(leg.edge * 100).toFixed(1)}%`}</span>
-          <span class="leg-note">${escapeHtml(leg.match
-            ? `${leg.match.event.home.name} v ${leg.match.event.away.name} · ${leg.lineShop ? leg.risk.note : 'one price only, so no edge can be measured.'}`
-            : leg.risk.note)}</span>
-        </div>`).join('')}
+          <span class="leg-note">${escapeHtml(
+            leg.match
+              ? `${leg.match.event.home.name} v ${leg.match.event.away.name} · ${leg.lineShop ? leg.risk.note : 'one price only, so no edge can be measured.'}`
+              : leg.risk.note,
+          )}</span>
+        </div>`,
+          )
+          .join('')}
       </div>
       ${cut ? `<p class="hint">Trim the weakest leg (<strong>${escapeHtml(cut.leg.selection)}</strong>) and the slip pays <strong>${price(cut.combined)}</strong>.</p>` : ''}
       ${data.errors.length ? `<p class="hint" style="margin-top:8px">${data.errors.map(escapeHtml).join('<br />')}</p>` : ''}
@@ -955,7 +1077,8 @@ function runStake() {
   out.className = 'panel';
 
   if (!(p > 0 && p < 1) || !(odds > 1) || !(bank > 0)) {
-    out.innerHTML = '<p class="empty-state">Enter a probability between 1 and 99, a price above 1.00 and a bankroll.</p>';
+    out.innerHTML =
+      '<p class="empty-state">Enter a probability between 1 and 99, a price above 1.00 and a bankroll.</p>';
     return;
   }
   const b = odds - 1;
@@ -970,9 +1093,11 @@ function runStake() {
       <div><b>${(kelly * 100).toFixed(1)}%</b><span>full kelly</span></div>
       <div><b>${money(stake)}</b><span>${fraction === 1 ? 'full' : fraction === 0.5 ? 'half' : 'quarter'} kelly stake</span></div>
     </div>
-    <p class="hint" style="margin-top:10px">${ev <= 0
-      ? 'At your own probability this price is negative value. The maths says pass.'
-      : 'Kelly assumes your probability is right — the number most likely to be wrong. Cap the stake.'}</p>`;
+    <p class="hint" style="margin-top:10px">${
+      ev <= 0
+        ? 'At your own probability this price is negative value. The maths says pass.'
+        : 'Kelly assumes your probability is right — the number most likely to be wrong. Cap the stake.'
+    }</p>`;
 }
 
 function addToSlip(team, side, odds) {
@@ -1028,15 +1153,19 @@ function renderRecord() {
     notice.hidden = !recordLoadIssue;
   }
   const actionsDisabled = Boolean(recordLoadIssue);
-  $('#record-actions').querySelectorAll('button, input').forEach((control) => {
-    control.disabled = actionsDisabled && control.id !== 'record-import-button' && control.id !== 'record-import';
-  });
+  $('#record-actions')
+    .querySelectorAll('button, input')
+    .forEach((control) => {
+      control.disabled = actionsDisabled && control.id !== 'record-import-button' && control.id !== 'record-import';
+    });
 
   $('#log-body').innerHTML = rows.length
-    ? `<table class="log">
+    ? `<div class="table-scroll"><table class="log">
         <thead><tr><th>Slip</th><th class="num">Odds</th><th class="num">Stake</th><th>Status</th><th></th></tr></thead>
         <tbody>
-          ${rows.map((r) => `<tr>
+          ${rows
+            .map(
+              (r) => `<tr>
             <td>${escapeHtml(r.slip)}${r.code ? `<br /><span class="hint">${escapeHtml(r.code)}</span>` : ''}</td>
             <td class="num">${price(r.odds)}</td>
             <td class="num">${money(r.stake)}</td>
@@ -1046,9 +1175,11 @@ function renderRecord() {
               ${['won', 'lost', 'push'].map((s) => `<button class="mini" data-settle="${escapeHtml(r.id)}" data-status="${s}" aria-label="Set ${escapeHtml(r.slip)} as ${s}">${s}</button>`).join('')}
               <button class="mini" data-del="${escapeHtml(r.id)}" aria-label="Delete ${escapeHtml(r.slip)}">×</button>
             </td>
-          </tr>`).join('')}
+          </tr>`,
+            )
+            .join('')}
         </tbody>
-      </table>`
+      </table></div>`
     : '<p class="empty-state">No bets logged. Every settled bet here is one you can check later.</p>';
 }
 
@@ -1058,15 +1189,25 @@ function addBet(event) {
   const odds = Number($('#log-odds').value);
   const stake = Number($('#log-stake').value);
   if (!slip || slip.length > 500) return toast('Add a slip description up to 500 characters');
-  if (!Number.isFinite(odds) || !(odds > 1) || odds > 1_000_000) return toast('Odds must be finite, above 1.00, and no greater than 1,000,000');
-  if (!Number.isFinite(stake) || !(stake > 0) || stake > 1_000_000_000_000) return toast('Stake must be a positive, finite NGN amount');
+  if (!Number.isFinite(odds) || !(odds > 1) || odds > 1_000_000)
+    return toast('Odds must be finite, above 1.00, and no greater than 1,000,000');
+  if (!Number.isFinite(stake) || !(stake > 0) || stake > 1_000_000_000_000)
+    return toast('Stake must be a positive, finite NGN amount');
 
   const rows = loadRecord();
   if (recordLoadIssue) return toast(recordLoadIssue);
   const rawCode = $('#log-code')?.value.trim() || '';
   const code = rawCode ? (rawCode.match(/shareCode=([A-Za-z0-9-]+)/i)?.[1] || rawCode).toUpperCase() : '';
   if (code && !/^[A-Z0-9-]{4,24}$/.test(code)) return toast('That booking code does not look right');
-  rows.unshift({ id: crypto.randomUUID(), slip, odds, stake, status: $('#log-status').value, date: new Date().toISOString(), ...(code ? { code } : {}) });
+  rows.unshift({
+    id: crypto.randomUUID(),
+    slip,
+    odds,
+    stake,
+    status: $('#log-status').value,
+    date: new Date().toISOString(),
+    ...(code ? { code } : {}),
+  });
   try {
     saveRecord(rows);
   } catch (error) {
@@ -1178,11 +1319,12 @@ function bind() {
   $('#day-tabs').addEventListener('click', (event) => {
     const tab = event.target.closest('[data-day]');
     if (!tab) return;
-    state.day = tab.dataset.day === 'today'
-      ? dateKey(new Date())
-      : tab.dataset.day === 'tomorrow'
-        ? dateKey(new Date(Date.now() + 86400000))
-        : dateKey(new Date());
+    state.day =
+      tab.dataset.day === 'today'
+        ? dateKey(new Date())
+        : tab.dataset.day === 'tomorrow'
+          ? dateKey(new Date(Date.now() + 86400000))
+          : dateKey(new Date());
     $$('#day-tabs .day-tab').forEach((row) => row.classList.toggle('active', row === tab));
     renderFeed();
   });
@@ -1206,17 +1348,22 @@ function bind() {
     const keys = Object.keys(groups).sort();
     out.className = 'panel';
     out.hidden = false;
-    out.innerHTML = `<p class="label" style="margin:0 0 10px">Split by kickoff</p>` + keys.map((key) => {
-      const legs = groups[key];
-      const odds = legs.reduce((total, leg) => total * (leg.odds || 1), 1);
-      const when = key === 'unknown'
-        ? 'Kickoff unknown'
-        : new Date(`${key}:00:00Z`).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-      return `<div class="split-group">
+    out.innerHTML =
+      `<p class="label" style="margin:0 0 10px">Split by kickoff</p>` +
+      keys
+        .map((key) => {
+          const legs = groups[key];
+          const odds = legs.reduce((total, leg) => total * (leg.odds || 1), 1);
+          const when =
+            key === 'unknown'
+              ? 'Kickoff unknown'
+              : new Date(`${key}:00:00Z`).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+          return `<div class="split-group">
         <div class="split-head"><b>${escapeHtml(when)}</b><span>${legs.length} legs · ${price(odds)}</span></div>
         <ul class="res-list">${legs.map((leg) => `<li><span>${escapeHtml(leg.event || '')} · ${escapeHtml(leg.selection || '')}</span><b>${price(leg.odds)}</b></li>`).join('')}</ul>
       </div>`;
-    }).join('');
+        })
+        .join('');
   });
 
   $('#build-run').addEventListener('click', async () => {
@@ -1236,10 +1383,11 @@ function bind() {
       out.innerHTML = `
         <div class="report-head"><span class="tag src">market-aware build</span><span class="tag">${escapeHtml(data.day)}</span><span class="tag good">${data.picks.length} picks</span><span class="tag">${data.considered} fixtures considered</span></div>
         <div class="verdict"><b>${price(data.combined)}</b><span>${data.reachedTarget ? `combined odds · target ${data.target} reached` : `closest available combined odds · target ${data.target} not reached`}</span></div>
-        <div class="legs">${data.picks.map((pick) => `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Match result')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}</span><span class="tag" title="${escapeHtml(pick.probabilityType || 'De-vigged probability from SportyBet prices')}">${pick.fair}%</span></div>`).join('')}</div>
+        <div class="legs">${data.picks.map((pick) => `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Match result')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="tag" title="${escapeHtml(pick.probabilityType || 'De-vigged probability from SportyBet prices')}">${pick.fair}% market</span></div>`).join('')}</div>
         ${data.bookingCode ? `<div class="booking-result"><div><span class="booking-label">SportyBet booking code</span><strong class="booking-code">${escapeHtml(data.bookingCode.code)}</strong></div><div class="row"><button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(data.bookingCode.code)}">Copy code</button><a class="btn btn-red btn-sm" href="${escapeHtml(data.bookingCode.url)}" target="_blank" rel="noopener noreferrer">Open on SportyBet ↗</a></div></div>` : ''}
         <p class="booking-note">${escapeHtml(data.bookingCodeMessage || 'SportyBet code was not created. Bet9ja, BetKing, GokaBet and 1xBet codes cannot be minted.')}</p>
         <p class="hint" style="margin-top:10px">${escapeHtml(data.note)}</p>`;
+      refreshOddsSnapshots();
     } catch (error) {
       out.className = 'panel empty-state';
       out.textContent = `Build failed: ${error.message}`;
@@ -1281,6 +1429,8 @@ function bind() {
   });
 
   $('#board').addEventListener('click', (event) => {
+    const retry = event.target.closest('[data-retry-feed]');
+    if (retry) return loadFeed(state.sport);
     const add = event.target.closest('[data-add]');
     if (add) return addToSlip(add.dataset.team, add.dataset.side, Number(add.dataset.price));
     const research = event.target.closest('[data-research]');
@@ -1310,7 +1460,9 @@ function bind() {
     runCodeConvert([]);
   });
 
-  $('#conversion-code').addEventListener('input', () => { codeConvertSwaps = []; });
+  $('#conversion-code').addEventListener('input', () => {
+    codeConvertSwaps = [];
+  });
 
   $('#paste-code').addEventListener('click', async () => {
     try {
@@ -1382,7 +1534,9 @@ function bind() {
     runAsk(chip.dataset.q);
   });
 
-  $('#ask-sport').addEventListener('change', () => { state.askEvent = null; });
+  $('#ask-sport').addEventListener('change', () => {
+    state.askEvent = null;
+  });
 
   $('#ask-thread').addEventListener('click', async (event) => {
     const button = event.target.closest('[data-copy-code]');
@@ -1401,7 +1555,10 @@ function bind() {
   });
 
   $('#audit-run').addEventListener('click', runAudit);
-  $('#audit-clear').addEventListener('click', () => { $('#audit-input').value = ''; switchTab('audit'); });
+  $('#audit-clear').addEventListener('click', () => {
+    $('#audit-input').value = '';
+    switchTab('audit');
+  });
   $('#convert-run').addEventListener('click', runConvert);
   $('#stake-run').addEventListener('click', runStake);
 
@@ -1410,7 +1567,9 @@ function bind() {
   $('#record-import-button').addEventListener('click', () => $('#record-import').click());
   $('#record-import').addEventListener('change', (event) => {
     const file = event.target.files?.[0];
-    importRecord(file).finally(() => { event.target.value = ''; });
+    importRecord(file).finally(() => {
+      event.target.value = '';
+    });
   });
   $('#record-check')?.addEventListener('click', () => checkResults());
   $('#log-body').addEventListener('click', (event) => {
@@ -1449,13 +1608,16 @@ function bind() {
     ['research', '#research'],
     ['record', '#record'],
   ].map(([id, navTarget]) => ({ element: document.getElementById(id), navTarget }));
-  const observer = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      const section = sections.find((row) => row.element === entry.target);
-      if (section) setActiveNav(section.navTarget);
-    }
-  }, { rootMargin: '-45% 0px -50% 0px' });
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const section = sections.find((row) => row.element === entry.target);
+        if (section) setActiveNav(section.navTarget);
+      }
+    },
+    { rootMargin: '-45% 0px -50% 0px' },
+  );
   sections.forEach(({ element }) => element && observer.observe(element));
 
   window.addEventListener('scroll', trackScroll, { passive: true });

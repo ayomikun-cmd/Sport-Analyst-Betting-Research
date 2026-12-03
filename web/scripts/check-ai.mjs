@@ -22,7 +22,10 @@ function readEnv(path) {
     if (!line || line.startsWith('#')) continue;
     const eq = line.indexOf('=');
     if (eq === -1) continue;
-    const name = line.slice(0, eq).replace(/^export\s+/, '').trim();
+    const name = line
+      .slice(0, eq)
+      .replace(/^export\s+/, '')
+      .trim();
     let value = line.slice(eq + 1).trim();
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
       value = value.slice(1, -1);
@@ -46,7 +49,10 @@ async function main() {
   const env = readEnv(file);
   const key = env.OPENAI_API_KEY || '';
   const model = env.AI_MODEL || '';
-  const base = (env.AI_BASE_URL || '').trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+  const base = (env.AI_BASE_URL || '')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/chat\/completions$/, '');
 
   console.log(`Provider check (${file})\n`);
 
@@ -56,7 +62,7 @@ async function main() {
     return 1;
   }
 
-  let host = base;
+  let host;
   try {
     host = new URL(base).host;
   } catch {
@@ -112,7 +118,10 @@ async function main() {
   let modelIds = null;
   if (modelsRes.ok) {
     const list = modelsRes.body?.data || modelsRes.body?.models || [];
-    modelIds = list.map((m) => (typeof m === 'string' ? m : m.id)).filter(Boolean).sort();
+    modelIds = list
+      .map((m) => (typeof m === 'string' ? m : m.id))
+      .filter(Boolean)
+      .sort();
     if (modelIds.length === 0) {
       skip('provider answered but returned no models');
     } else {

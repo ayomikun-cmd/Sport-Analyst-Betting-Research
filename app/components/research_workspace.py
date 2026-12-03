@@ -1,7 +1,7 @@
 import reflex as rx
 
 from app.components.navigation import navigation, research_toolbar
-from app.research_service import ChatView, MessageView, Source
+from app.services.research_service import ChatView, MessageView, Source
 from app.states.research_state import ResearchState
 
 
@@ -140,9 +140,7 @@ def prompt_card(item: dict[str, str]) -> rx.Component:
     return rx.el.button(
         rx.icon(item["icon"], class_name="mb-4 h-5 w-5 text-[#EF233C]"),
         rx.el.div(
-            rx.el.span(
-                item["title"], class_name="text-sm font-medium text-[#F4F4F5]"
-            ),
+            rx.el.span(item["title"], class_name="text-sm font-medium text-[#F4F4F5]"),
             rx.icon("arrow-up-right", class_name="h-4 w-4 text-zinc-500"),
             class_name="flex items-center justify-between",
         ),
@@ -222,13 +220,9 @@ def safe_markdown_link(*children, **props) -> rx.Component:
 
 def source_link(source: Source) -> rx.Component:
     return rx.el.a(
-        rx.icon(
-            "external-link", class_name="mt-0.5 h-3 w-3 shrink-0 text-zinc-400"
-        ),
+        rx.icon("external-link", class_name="mt-0.5 h-3 w-3 shrink-0 text-zinc-400"),
         rx.el.div(
-            rx.el.p(
-                source["title"], class_name="text-xs font-medium text-zinc-200"
-            ),
+            rx.el.p(source["title"], class_name="text-xs font-medium text-zinc-200"),
             rx.el.p(
                 rx.cond(
                     source["kind"] == "citation",
@@ -385,8 +379,7 @@ def composer() -> rx.Component:
                         "Live",
                         type="button",
                         on_click=ResearchState.set_sample_mode(False),
-                        disabled=ResearchState.busy
-                        | ~ResearchState.live_available,
+                        disabled=ResearchState.busy | ~ResearchState.live_available,
                         title="Live mode requires OpenAI service access",
                         class_name=rx.cond(
                             ResearchState.sample_mode,
@@ -414,9 +407,7 @@ def composer() -> rx.Component:
                 rx.el.button(
                     rx.cond(
                         ResearchState.researching,
-                        rx.icon(
-                            "loader-circle", class_name="h-4 w-4 animate-spin"
-                        ),
+                        rx.icon("loader-circle", class_name="h-4 w-4 animate-spin"),
                         rx.icon("arrow-up", class_name="h-4 w-4"),
                     ),
                     rx.el.span(
@@ -454,9 +445,7 @@ def composer() -> rx.Component:
             rx.cond(
                 ResearchState.researching,
                 rx.el.button(
-                    rx.cond(
-                        ResearchState.cancel_requested, "Stopping…", "Cancel"
-                    ),
+                    rx.cond(ResearchState.cancel_requested, "Stopping…", "Cancel"),
                     on_click=ResearchState.cancel_research,
                     disabled=ResearchState.cancel_requested,
                     class_name="shrink-0 rounded px-2 py-1 text-xs text-zinc-300 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-[#EF233C]",
@@ -483,9 +472,7 @@ def research_workspace() -> rx.Component:
             ),
             history_rail(),
             rx.el.main(
-                rx.el.div(
-                    connection_notice(), class_name="shrink-0 px-4 pt-4 md:px-8"
-                ),
+                rx.el.div(connection_notice(), class_name="shrink-0 px-4 pt-4 md:px-8"),
                 rx.el.div(
                     rx.cond(
                         ResearchState.messages.length() == 0,

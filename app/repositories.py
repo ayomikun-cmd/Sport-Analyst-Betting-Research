@@ -7,7 +7,7 @@ from reflex_enterprise.auth import User
 from sqlalchemy import select
 
 from app.models import ChatMessage, ResearchChat, SavedSelection
-from app.research_service import (
+from app.services.research_service import (
     ChatView,
     MessageView,
     ResearchResult,
@@ -53,9 +53,7 @@ async def list_chats() -> list[ChatView]:
             await session.scalars(
                 select(ResearchChat)
                 .where(ResearchChat.owner_sub == owner)
-                .order_by(
-                    ResearchChat.updated_at.desc(), ResearchChat.id.desc()
-                )
+                .order_by(ResearchChat.updated_at.desc(), ResearchChat.id.desc())
             )
         ).all()
         return [
@@ -81,9 +79,7 @@ async def load_messages(chat_id: str) -> list[MessageView]:
         )
         if chat is None:
             raise PermissionError("Research not available.")
-        rows = (
-            await session.scalars(owned_messages_statement(identity, owner))
-        ).all()
+        rows = (await session.scalars(owned_messages_statement(identity, owner))).all()
         return [message_view(row) for row in rows]
 
 
@@ -104,9 +100,7 @@ async def save_prompt(
             if chat is None:
                 raise PermissionError("Research not available.")
         else:
-            chat = ResearchChat(
-                owner_sub=owner, title=" ".join(prompt.split())[:90]
-            )
+            chat = ResearchChat(owner_sub=owner, title=" ".join(prompt.split())[:90])
             session.add(chat)
             await session.flush()
         chat.updated_at = datetime.now(timezone.utc)
@@ -189,9 +183,7 @@ async def get_saved_selection(selection_id: str) -> SavedSelection:
         return row
 
 
-async def save_selection(
-    selection: SavedSelection, selection_id: str = ""
-) -> str:
+async def save_selection(selection: SavedSelection, selection_id: str = "") -> str:
     owner = await current_owner()
     async with rx.asession() as session:
         if selection.research_chat_id:
@@ -226,8 +218,7 @@ async def save_selection(
             values = {
                 column.name: getattr(selection, column.name)
                 for column in SavedSelection.__table__.columns
-                if column.name
-                not in {"id", "owner_sub", "created_at", "updated_at"}
+                if column.name not in {"id", "owner_sub", "created_at", "updated_at"}
                 and getattr(selection, column.name) is not None
             }
             row = SavedSelection(owner_sub=owner, **values)

@@ -1,5 +1,8 @@
+from dotenv import load_dotenv
 import reflex as rx
 import reflex_enterprise as rxe
+
+load_dotenv()
 
 config = rxe.Config(
     app_name="app",

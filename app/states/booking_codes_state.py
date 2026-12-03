@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import repositories
-from app.odds_service import (
+from app.services.odds_service import (
     BOOKMAKERS,
     SelectionView,
     decimal_price,
@@ -109,13 +109,9 @@ class BookingCodesState(rx.State):
         d = leg["details"]
         gaps: list[str] = []
         if leg["source_status"] == "sample":
-            gaps.append(
-                "SAMPLE / fictional — not transferable to a real bookmaker"
-            )
+            gaps.append("SAMPLE / fictional — not transferable to a real bookmaker")
         try:
-            if leg["live"] or timestamp(d["kickoff"]) <= datetime.now(
-                timezone.utc
-            ):
+            if leg["live"] or timestamp(d["kickoff"]) <= datetime.now(timezone.utc):
                 gaps.append(
                     "Started / in-play / settled — explicitly exclude from prematch transfer"
                 )
@@ -138,9 +134,9 @@ class BookingCodesState(rx.State):
                 "n/a",
             }:
                 gaps.append(f"Review required: {key}")
-        if any(
-            word in d["market"].casefold() for word in ("card", "booking")
-        ) and (not d["cards"] or "unknown" in d["cards"].casefold()):
+        if any(word in d["market"].casefold() for word in ("card", "booking")) and (
+            not d["cards"] or "unknown" in d["cards"].casefold()
+        ):
             gaps.append(
                 "Card settlement definition missing: cards/points, reds, second yellows, bench"
             )
@@ -245,7 +241,9 @@ class BookingCodesState(rx.State):
         if not self.code.strip():
             self.error = "Enter an existing source booking code (maximum 256 characters). Source must be selected explicitly."
         elif len(self.code) > 256 or any(ord(c) < 32 for c in self.code):
-            self.error = "Code must be at most 256 characters without control characters."
+            self.error = (
+                "Code must be at most 256 characters without control characters."
+            )
         else:
             self.conversion_notice = UNSUPPORTED
 
@@ -300,9 +298,7 @@ class BookingCodesState(rx.State):
             async with self:
                 self.selections = selections
                 self.error = ""
-                self.notice = (
-                    "Private saved selections refreshed. Draft unchanged."
-                )
+                self.notice = "Private saved selections refreshed. Draft unchanged."
         except (SQLAlchemyError, PermissionError, ValueError):
             async with self:
                 self.error = "Private saved selections unavailable. Retry; the transfer draft is retained."
@@ -344,9 +340,7 @@ class BookingCodesState(rx.State):
             row = await repositories.get_saved_selection(identity)
             view = selection_view(row)
             messages = (
-                await repositories.load_messages(view["chat"])
-                if view["chat"]
-                else []
+                await repositories.load_messages(view["chat"]) if view["chat"] else []
             )
             sources = []
             for message in messages:
@@ -418,22 +412,24 @@ class BookingCodesState(rx.State):
     def revert_leg(self, identity: str):
         self._invalidate()
         self.legs = [
-            {
-                **leg,
-                "details": {
-                    **leg["original"],
-                    "destination_price": "",
-                    "destination_observed": "",
-                    "evidence": "",
-                },
-                "changed": False,
-                "manual_edits": False,
-                "event_reviewed": False,
-                "market_reviewed": False,
-                "missing": False,
-            }
-            if leg["id"] == identity
-            else leg
+            (
+                {
+                    **leg,
+                    "details": {
+                        **leg["original"],
+                        "destination_price": "",
+                        "destination_observed": "",
+                        "evidence": "",
+                    },
+                    "changed": False,
+                    "manual_edits": False,
+                    "event_reviewed": False,
+                    "market_reviewed": False,
+                    "missing": False,
+                }
+                if leg["id"] == identity
+                else leg
+            )
             for leg in self.legs
         ]
         if self.editing_id == identity:
@@ -450,11 +446,7 @@ class BookingCodesState(rx.State):
         d: dict[str, str] = {}
         for key in FIELDS:
             value = str(form_data.get(key, "")).strip()
-            limit = (
-                4000
-                if key in {"rationale", "evidence", "rules", "cards"}
-                else 200
-            )
+            limit = 4000 if key in {"rationale", "evidence", "rules", "cards"} else 200
             if len(value) > limit or any(
                 ord(c) < 32 and c not in "\n\t\r" for c in value
             ):
@@ -478,9 +470,7 @@ class BookingCodesState(rx.State):
             d["home"].casefold() == d["away"].casefold()
             or d["bookmaker"] not in BOOKMAKERS
         ):
-            raise ValueError(
-                "Choose different teams and a supported source bookmaker."
-            )
+            raise ValueError("Choose different teams and a supported source bookmaker.")
         if d["kickoff"]:
             d["kickoff"] = timestamp(d["kickoff"]).isoformat()
         for price, observed in (
@@ -497,9 +487,7 @@ class BookingCodesState(rx.State):
             if d[observed]:
                 at = timestamp(d[observed])
                 if at > datetime.now(timezone.utc):
-                    raise ValueError(
-                        "Price observation cannot be in the future."
-                    )
+                    raise ValueError("Price observation cannot be in the future.")
                 d[observed] = at.isoformat()
         return d
 
@@ -516,8 +504,7 @@ class BookingCodesState(rx.State):
                 if not leg:
                     raise ValueError("This draft leg no longer exists.")
                 if any(
-                    row["id"] != leg["id"]
-                    and self._equivalent(row["details"], details)
+                    row["id"] != leg["id"] and self._equivalent(row["details"], details)
                     for row in self.legs
                 ):
                     raise ValueError("An equivalent exact leg already exists.")
@@ -543,8 +530,7 @@ class BookingCodesState(rx.State):
                     "missing": False,
                 }
                 self.legs = [
-                    updated if row["id"] == leg["id"] else row
-                    for row in self.legs
+                    updated if row["id"] == leg["id"] else row for row in self.legs
                 ]
             else:
                 self._insert(
@@ -587,28 +573,26 @@ class BookingCodesState(rx.State):
         }
         gaps = self._gaps(reviewed)
         if gaps or not leg["included"]:
-            self.error = (
-                "; ".join(gaps) or "Reinclude this leg before confirmation."
-            )
+            self.error = "; ".join(gaps) or "Reinclude this leg before confirmation."
             return
-        self.legs = [
-            reviewed if row["id"] == identity else row for row in self.legs
-        ]
+        self.legs = [reviewed if row["id"] == identity else row for row in self.legs]
         self.notice = "Personally confirmed exact destination details — manual review, not automatic matching. Destination odds remain manual/unverified."
 
     @rxe.event
     def mark_missing(self, identity: str):
         self._invalidate()
         self.legs = [
-            {
-                **leg,
-                "missing": True,
-                "event_reviewed": False,
-                "market_reviewed": False,
-                "reason": "Destination market missing; no automatic alternative",
-            }
-            if leg["id"] == identity
-            else leg
+            (
+                {
+                    **leg,
+                    "missing": True,
+                    "event_reviewed": False,
+                    "market_reviewed": False,
+                    "reason": "Destination market missing; no automatic alternative",
+                }
+                if leg["id"] == identity
+                else leg
+            )
             for leg in self.legs
         ]
 
@@ -714,9 +698,7 @@ class BookingCodesState(rx.State):
             text.append(
                 f"Destination price freshness: {'within 10 minutes' if age_valid else 'unknown / stale'} — manual/unverified"
             )
-            research_link = (
-                f"/selections?chat={leg['chat']}" if leg["chat"] else "None"
-            )
+            research_link = f"/selections?chat={leg['chat']}" if leg["chat"] else "None"
             text.extend(
                 [
                     f"Gaps: {'; '.join(self._gaps(leg)) or 'No recorded detail gaps; personal review only, not operator verification'}",

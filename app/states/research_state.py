@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import repositories
-from app.research_service import (
+from app.services.research_service import (
     ChatView,
     MessageView,
     ResearchUnavailable,
@@ -71,9 +71,7 @@ class ResearchState(rx.State):
             return
         prompt = str(form_data.get("prompt", "")).strip()
         if not prompt or len(prompt) > 3000:
-            self.error = (
-                "Enter match details or a question, up to 3,000 characters."
-            )
+            self.error = "Enter match details or a question, up to 3,000 characters."
             self.draft = prompt[:3000]
             return
         self.draft = prompt
@@ -100,7 +98,9 @@ class ResearchState(rx.State):
                 self.error = ""
         except (SQLAlchemyError, PermissionError):
             async with self:
-                self.error = "Saved research could not be loaded. Please refresh to retry."
+                self.error = (
+                    "Saved research could not be loaded. Please refresh to retry."
+                )
         finally:
             async with self:
                 self.busy = False
@@ -127,9 +127,7 @@ class ResearchState(rx.State):
                     self.draft = self.pending_prompt
         except (SQLAlchemyError, PermissionError, ValueError):
             async with self:
-                self.error = (
-                    "This research could not be opened. Please try again."
-                )
+                self.error = "This research could not be opened. Please try again."
         finally:
             async with self:
                 self.busy = False
@@ -181,7 +179,9 @@ class ResearchState(rx.State):
                 cancelled = self.cancel_requested
             if cancelled:
                 async with self:
-                    self.error = "Research cancelled. Your prompt is saved and ready to retry."
+                    self.error = (
+                        "Research cancelled. Your prompt is saved and ready to retry."
+                    )
                 return
             reply = await repositories.save_reply(chat_id, result)
             async with self:

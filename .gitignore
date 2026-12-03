@@ -9,3 +9,9 @@ node_modules/
 .wrangler/
 assets/xy/
 /injected/
+
+# Local environment files can contain provider credentials.
+**/.env
+**/.env.*
+!**/.env.example
+**/.dev.vars

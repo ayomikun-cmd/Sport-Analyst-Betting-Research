@@ -13,10 +13,13 @@ test('bookmaker margin is one per book, not one per outcome', () => {
   // 1/2.1 + 1/3.4 + 1/3.6 = 1.0481 -> 4.81% margin.
   const result = analyseBooks([{ book: 'A', home: 2.1, draw: 3.4, away: 3.6 }], true);
   assert.ok(Math.abs(result.averageMargin - 0.0481) < 0.0005, String(result.averageMargin));
-  const two = analyseBooks([
-    { book: 'A', home: 2.1, draw: 3.4, away: 3.6 },
-    { book: 'B', home: 2.0, draw: 3.3, away: 3.9 },
-  ], true);
+  const two = analyseBooks(
+    [
+      { book: 'A', home: 2.1, draw: 3.4, away: 3.6 },
+      { book: 'B', home: 2.0, draw: 3.3, away: 3.9 },
+    ],
+    true,
+  );
   const marginB = 1 / 2.0 + 1 / 3.3 + 1 / 3.9 - 1;
   assert.ok(Math.abs(two.averageMargin - (0.0481 + marginB) / 2) < 0.0005);
 });
@@ -40,8 +43,16 @@ test('codes are not confused with odds, books or tipster handles', () => {
 
 test('trim understands limits and "this slip"', () => {
   assert.deepEqual(parseAskTrimRequest('trim this slip below 20 odds'), { needCode: true, target: 20, cap: true });
-  assert.deepEqual(parseAskTrimRequest('trim this slip below 20 odds', { lastCode: 'mag1nm' }), { code: 'MAG1NM', target: 20, cap: true });
-  assert.deepEqual(parseAskTrimRequest('trim YKHY6X to 100 odds', { lastCode: 'MAG1NM' }), { code: 'YKHY6X', target: 100, cap: false });
+  assert.deepEqual(parseAskTrimRequest('trim this slip below 20 odds', { lastCode: 'mag1nm' }), {
+    code: 'MAG1NM',
+    target: 20,
+    cap: true,
+  });
+  assert.deepEqual(parseAskTrimRequest('trim YKHY6X to 100 odds', { lastCode: 'MAG1NM' }), {
+    code: 'YKHY6X',
+    target: 100,
+    cap: false,
+  });
   assert.equal(parseAskTrimRequest('give me 10 odds'), null);
 });
 
@@ -54,16 +65,22 @@ test('tipster record questions are recognised without catching team questions', 
 
 test('convert picks the code and destination, and ignores everyday "move"', () => {
   assert.deepEqual(parseAskConvert('convert 23C8KF9F to Bet9ja'), { code: '23C8KF9F', target: 'bet9ja' });
-  assert.deepEqual(parseAskConvert('convert this to sporty', { lastCode: 'MAG1NM' }), { code: 'MAG1NM', target: 'sportybet' });
+  assert.deepEqual(parseAskConvert('convert this to sporty', { lastCode: 'MAG1NM' }), {
+    code: 'MAG1NM',
+    target: 'sportybet',
+  });
   assert.equal(parseAskConvert('will the odds move before kickoff?'), null);
 });
 
 async function ask(body) {
-  const response = await worker.fetch(new Request('https://sa.test/api/ask', {
-    method: 'POST',
-    headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  }), {});
+  const response = await worker.fetch(
+    new Request('https://sa.test/api/ask', {
+      method: 'POST',
+      headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+    {},
+  );
   return { status: response.status, data: await response.json() };
 }
 
@@ -81,6 +98,18 @@ test('Ask answers the Oddslane-style prompts without the AI', async () => {
 
   const sporty = await ask({ question: 'convert it to SportyBet', lastCode: 'MAG1NM' });
   assert.deepEqual(sporty.data.convert, { code: 'MAG1NM', target: 'sportybet', run: true });
+});
+
+test('Ask rejects non-object and oversized JSON bodies with safe client errors', async () => {
+  for (const body of [null, [], 'not-an-object']) {
+    const response = await ask(body);
+    assert.equal(response.status, 400);
+    assert.match(response.data.error, /JSON object/i);
+  }
+
+  const oversized = await ask({ question: '💵'.repeat(1100) });
+  assert.equal(oversized.status, 400);
+  assert.match(oversized.data.error, /too large/i);
 });
 
 import { favouriteStrength, lagosDay } from '../worker.js';
@@ -127,15 +156,19 @@ test('the builder draws on every SportyBet football match that day and skips sta
     return new Response('{}', { status: 503 });
   };
   try {
-    const response = await worker.fetch(new Request('https://sa.test/api/build', {
-      method: 'POST',
-      headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
-      body: JSON.stringify({ target: 3, day: today }),
-    }), {});
+    const response = await worker.fetch(
+      new Request('https://sa.test/api/build', {
+        method: 'POST',
+        headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+        body: JSON.stringify({ target: 3, day: today }),
+      }),
+      {},
+    );
     const data = await response.json();
     assert.equal(response.status, 200, JSON.stringify(data));
     assert.equal(data.fixtures, 14);
     assert.ok(data.reachedTarget);
+    assert.ok(data.picks.every((pick) => Number.isFinite(Date.parse(pick.oddsUpdated))));
     const ids = data.picks.map((pick) => pick.eventId);
     assert.ok(!ids.includes('sporty:sr:match:1'));
     assert.ok(!ids.includes('sporty:sr:match:99'));
@@ -160,10 +193,12 @@ const shareEvent = (id, status, isWinning, refundFactor = 0) => ({
   homeTeamName: `H${id}`,
   awayTeamName: `A${id}`,
   setScore: status === 3 ? '1:0' : null,
-  markets: [{ id: '1', desc: '1X2', status, outcomes: [{ id: '1', desc: 'Home', odds: '2.00', isWinning, refundFactor }] }],
+  markets: [
+    { id: '1', desc: '1X2', status, outcomes: [{ id: '1', desc: 'Home', odds: '2.00', isWinning, refundFactor }] },
+  ],
 });
 
-test('a slip settles from the book\'s own result fields', () => {
+test("a slip settles from the book's own result fields", () => {
   assert.equal(settleShareEvents([shareEvent(1, 3, 1), shareEvent(2, 3, 1)]).status, 'won');
   assert.equal(settleShareEvents([shareEvent(1, 3, 1), shareEvent(2, 3, 0)]).status, 'lost');
   // A lost leg settles the slip even while others are still to play.

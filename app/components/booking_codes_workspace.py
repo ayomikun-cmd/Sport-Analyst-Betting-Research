@@ -1,7 +1,7 @@
 import reflex as rx
 
 from app.components.navigation import navigation
-from app.odds_service import BOOKMAKERS, SelectionView
+from app.services.odds_service import BOOKMAKERS, SelectionView
 from app.states.booking_codes_state import (
     BookingCodesState,
     OFFICIAL_SITES,
@@ -96,9 +96,7 @@ NOTE_FIELDS = [
 ]
 
 
-def bookmaker_choice(
-    side: str, label: str, current: rx.Var[str]
-) -> rx.Component:
+def bookmaker_choice(side: str, label: str, current: rx.Var[str]) -> rx.Component:
     return rx.el.div(
         rx.el.label(
             label,
@@ -107,15 +105,11 @@ def bookmaker_choice(
         ),
         rx.el.div(
             rx.el.select(
-                rx.foreach(
-                    BOOKMAKERS, lambda book: rx.el.option(book, value=book)
-                ),
+                rx.foreach(BOOKMAKERS, lambda book: rx.el.option(book, value=book)),
                 id=f"booking-{side}",
                 default_value=current,
                 key=current,
-                on_change=lambda value: BookingCodesState.set_bookmaker(
-                    side, value
-                ),
+                on_change=lambda value: BookingCodesState.set_bookmaker(side, value),
                 class_name="w-full appearance-none rounded-lg border border-white/15 bg-[#09090B] py-2.5 pl-3 pr-8 text-xs text-[#F4F4F5] focus:border-[#EF233C] focus:outline-hidden",
             ),
             rx.icon(
@@ -370,9 +364,7 @@ def leg_card(leg: TransferLeg) -> rx.Component:
             ),
             class_name="flex flex-wrap items-center gap-2",
         ),
-        rx.el.p(
-            leg["status"], class_name="mt-2 text-xs font-medium text-zinc-200"
-        ),
+        rx.el.p(leg["status"], class_name="mt-2 text-xs font-medium text-zinc-200"),
         rx.cond(
             leg["manual_edits"],
             rx.el.p(
@@ -474,9 +466,7 @@ def leg_card(leg: TransferLeg) -> rx.Component:
                 rx.el.button(
                     "Confirm personal review", type="submit", class_name=BUTTON
                 ),
-                on_submit=lambda data: BookingCodesState.review_leg(
-                    leg["id"], data
-                ),
+                on_submit=lambda data: BookingCodesState.review_leg(leg["id"], data),
                 class_name="mt-4 space-y-3 border-t border-white/10 pt-4",
             ),
             rx.el.p(
@@ -534,15 +524,11 @@ def leg_card(leg: TransferLeg) -> rx.Component:
                 ),
             ),
             rx.el.button(
-                rx.cond(
-                    leg["included"], "Exclude leg", "Reinclude · review again"
-                ),
+                rx.cond(leg["included"], "Exclude leg", "Reinclude · review again"),
                 type="submit",
                 class_name=BUTTON,
             ),
-            on_submit=lambda data: BookingCodesState.set_inclusion(
-                leg["id"], data
-            ),
+            on_submit=lambda data: BookingCodesState.set_inclusion(leg["id"], data),
             class_name="mt-3 flex flex-wrap items-end gap-2",
         ),
         key=leg["id"],
@@ -756,9 +742,7 @@ def booking_codes_workspace() -> rx.Component:
                         rx.cond(
                             BookingCodesState.legs.length() > 0,
                             rx.el.div(
-                                rx.foreach(
-                                    BookingCodesState.reviewed_legs, leg_card
-                                ),
+                                rx.foreach(BookingCodesState.reviewed_legs, leg_card),
                                 class_name="space-y-3",
                             ),
                             rx.el.div(

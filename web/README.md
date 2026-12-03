@@ -94,8 +94,10 @@ No key is required to browse prices. Without `OPENAI_API_KEY` the market tables
 still work and the AI panels report that narration is disabled.
 
 Run `npm test` for focused checks and `npm run check` for JavaScript syntax validation.
-On mobile, use the fixed bottom navigation to move between the feed, research,
-code reader, Ask, slip lab and record.
+Run `npm run lint` and `npm run format:check` before opening a change; these are
+also enforced by the Worker GitHub Actions workflow. On mobile, use the fixed
+bottom navigation to move between the feed, research, code reader, Ask, slip
+lab and record.
 
 The bet record stays in this browser. Use **Export backup** before changing devices;
 **Import backup** merges by record ID and never overwrites an existing entry.
@@ -117,18 +119,19 @@ Ask, slip reading, conversion, combining, trimming and building. Change the two 
 Deploy with Wrangler (`npm run deploy`) or the Freebuff Sites deployer. Static
 assets live in `public/`; all routes and adapters live in `worker.js`.
 
-GitHub Actions (`.github/workflows/web.yml`) runs `npm run check` and `npm test`
-on every push and pull request, and deploys `main` with `wrangler deploy` once the
-repository has `CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" token
-template) and `CLOUDFLARE_ACCOUNT_ID` secrets. Without them the deploy is skipped.
-AI and odds keys stay Cloudflare secrets (`wrangler secret put`), not GitHub ones.
+GitHub Actions (`.github/workflows/web.yml`) runs `npm run check`, `npm run
+lint`, `npm run format:check` and `npm test` on relevant pushes and pull
+requests, and deploys `main` with `wrangler deploy` once the repository has
+`CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" token template) and
+`CLOUDFLARE_ACCOUNT_ID` secrets. Without them the deploy is skipped. AI and odds
+keys stay Cloudflare secrets (`wrangler secret put`), not GitHub ones.
 
 ---
 
 ## Repository layout
 
 ```
-worker.js              all routes, feed adapters, maths, prompts
+worker.js              Worker routes, feed adapters, calculations, prompts
 public/index.html      the app shell
 public/style.css       red/black theme, motion, layout
 public/app.js          client logic: feed, days, research, slip, build
@@ -138,8 +141,9 @@ scripts/               AI key checks and setup helpers
 web/                   the Worker build published from this repo
 ```
 
-The original Reflex/Python research app remains in `app/`, `db_migrations/` and
-`scripts/` at the repository root.
+The separate Reflex/Python research app remains under the repository root's
+`app/` package, with service modules in `app/services/`, Python unit tests in
+`tests/python/`, and database migrations in `db_migrations/`.
 
 ---
 

@@ -9,9 +9,7 @@ from app.states.login_redirect_state import LoginRedirectState
 from app.components.navigation import brand
 
 _PROVIDER_NAME = os.environ.get("OIDC_PROVIDER_NAME", "")
-_LOGIN_LABEL = (
-    f"Continue with {_PROVIDER_NAME}" if _PROVIDER_NAME else "Sign in"
-)
+_LOGIN_LABEL = f"Continue with {_PROVIDER_NAME}" if _PROVIDER_NAME else "Sign in"
 
 
 def _provider_buttons(

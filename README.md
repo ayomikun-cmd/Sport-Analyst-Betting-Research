@@ -81,6 +81,8 @@ Useful Worker commands, run from `web/`:
 ```sh
 npm test       # Node's built-in test runner
 npm run check  # JavaScript syntax checks
+npm run lint   # ESLint
+npm run format:check # Prettier formatting check
 npm run deploy # deploy with the configured Wrangler project
 ```
 
@@ -96,35 +98,36 @@ Requirements: Python 3.11 or later, a database configured for the installed
 Reflex version, and the dependencies in [`requirements.txt`](requirements.txt).
 
 From the repository root, create and activate a virtual environment, install
-dependencies, configure the database and required authentication provider, then
-start Reflex:
+dependencies, copy the Python environment template, configure the application
+database and required authentication provider, then start Reflex:
 
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+Copy-Item .env.example .env
 reflex run
 ```
 
-For macOS/Linux, activate with `source .venv/bin/activate` instead. Configure
-the application database and Reflex Enterprise/OIDC provider using the
-deployment environment and the settings supported by the installed Reflex
-version. The root currently does **not** provide a Python `.env.example` or
-automatically load a root `.env`; supply credentials through your shell or
-deployment secret manager.
+For macOS/Linux, activate with `source .venv/bin/activate` and copy with
+`cp .env.example .env`. The Reflex config loads this local file; environment
+variables already set by the shell or deployment take precedence. Configure the
+application database and Reflex Enterprise/OIDC provider using the settings
+supported by the installed Reflex version. Do not commit populated `.env` files.
 
-Python test entry points, run from the repository root after installing
-dependencies:
+Run the Python unit tests from the repository root after installing
+development dependencies (includes the runtime requirements):
 
-```sh
-python scripts/test_selections.py
-python scripts/test_research.py
-python scripts/test_schema.py
-python scripts/test_booking_codes.py
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m unittest discover -s tests/python -p "test_*.py"
+python -m ruff check app tests/python scripts/evaluate_predictions.py rxconfig.py
+python -m black --check app tests/python scripts/evaluate_predictions.py rxconfig.py
 ```
 
-These are focused Python test scripts, not a configured pytest suite. There is
-currently no repository-wide CI workflow or lint/format configuration.
+These are focused `unittest` cases, not a configured pytest suite. GitHub
+Actions runs the Python tests, Ruff, and Black checks in the Python workflow;
+the Worker workflow runs syntax, ESLint, Prettier, and Node test checks.
 
 ## APIs
 
@@ -153,14 +156,26 @@ them; do not treat a successful code-generation response as placing a bet. The
 public `/convert/<from>-to-<to>/<CODE>` route can initiate code conversion and
 create a new SportyBet share code for supported inputs.
 
+Worker JSON request bodies must be objects and are limited to 4 KiB. `/api/health`
+reports whether the API, AI, and public-conversion rate-limit bindings are
+available. Treat a missing binding as a deployment configuration issue rather
+than assuming the route is protected. Odds responses expose the provider-cache
+capture time as `updated` and on each event as `oddsUpdated`; these are snapshot
+times, not response-generation times.
+
 ### Python service APIs
 
 The Python APIs are importable service functions, not HTTP endpoints. Their
 module interfaces may change as the app evolves.
 
 ```python
-from app.odds_service import catalogues, search_fixtures, fetch_quotes, calculate
-from app.research_service import research
+from app.services.odds_service import (
+    calculate,
+    catalogues,
+    fetch_quotes,
+    search_fixtures,
+)
+from app.services.research_service import research
 
 books, markets = await catalogues()
 fixtures, status = await search_fixtures(start_utc, end_utc)
@@ -173,11 +188,11 @@ stake_summary = calculate(bankroll="10000", risk="1", stake="", price="2.10")
 requires live odds credentials. `fetch_quotes` only supports pending
 pre-match fixtures and returns source-attributed observations. `calculate`
 performs the app's selection/price calculations; consult its current signature
-in [`app/odds_service.py`](app/odds_service.py) before integrating it. Calling
+in [`app/services/odds_service.py`](app/services/odds_service.py) before integrating it. Calling
 `research(..., sample=True)` returns a fixed fictional demonstration report;
 it does not fetch live information. Other relevant helpers include quote
 parsing and research-result/source normalization in
-[`app/research_service.py`](app/research_service.py).
+[`app/services/research_service.py`](app/services/research_service.py).
 
 ## Configuration and environment variables
 
@@ -194,9 +209,11 @@ development. Its values are examples; uncomment only one AI provider preset.
 | `ODDS_API_KEY` | No | Optional The Odds API fallback/multi-book prices. |
 | `ODDS_REGIONS` | No | Regions requested from The Odds API; example default is `uk,eu`. |
 
-### Python (`app/`)
+### Python (`.env.example`)
 
-Set these in the process/deployment environment that runs the Python app.
+Set these in the root `.env` file during local development, or in the process/
+deployment environment. The root template lists variables used by the app and
+its migration tooling.
 `OPENAI_API_KEY` and `OPENAI_MODEL` are used for optional OpenAI Responses API
 research; `OPENAI_MODEL` defaults to `gpt-4.1`. `ODDS_API_IO_KEY` is required
 for live Odds-API.io requests. `OIDC_PROVIDER_NAME` supplies the configured
@@ -210,7 +227,7 @@ in source control or paste them into issues or chat.
 
 ```text
 web/
-  worker.js              Cloudflare Worker routes, data adapters and calculations
+  worker.js              Worker routes, data adapters and calculations
   public/index.html      app shell
   public/app.js          browser interactions and API client
   public/style.css       responsive styling
@@ -219,15 +236,34 @@ web/
   wrangler.toml          Worker and asset configuration
   .env.example           local Worker variable template
 
-app/                     Python/Reflex UI and service layer
-  odds_service.py        live odds access, validation and calculations
-  research_service.py   evidence-backed research and source handling
+app/
+  pages/                 Reflex page components
+  components/            reusable Reflex UI components
+  states/                UI state and event handlers
+  services/              Python provider access, research and calculations
+  analytics/             validated prediction records and temporal evaluation
   models.py              persisted domain schemas
   repositories.py        database persistence functions
-scripts/                 Python test and migration helpers
+
+tests/
+  python/                Python service and schema unit tests
+
+scripts/                 standalone project checks and utilities
+  evaluate_predictions.py offline model/market evaluation CLI
 db_migrations/           Python application database migrations
 requirements.txt         Python dependencies
+rxconfig.py              Reflex application configuration
 ```
+
+The Worker keeps its frontend under `web/public/` and its HTTP/API backend in
+`web/worker.js`. Provider adapters and analytics are still co-located in that
+Worker entry point; extracting those modules is a separate follow-up so the
+deployed entry point and runtime behavior remain stable during this step.
+
+The Python UI is grouped under `app/pages/`, `app/components/`, and `app/states/`.
+Its provider, research, and calculation services are grouped under
+`app/services/`; database models and repositories remain at the app package
+root to preserve Reflex and migration imports.
 
 ## Data sources, timestamps, and reproducibility
 
@@ -247,19 +283,74 @@ and AI-written explanations should not be read as calibrated forecasts.
 | Worker | Optional narration | An OpenAI-compatible provider configured by `AI_BASE_URL`, `AI_MODEL` and `OPENAI_API_KEY`. Narration is distinct from the Worker-computed prices and probabilities. |
 
 Worker event and context responses use in-memory caches with different,
-short-lived durations (the event feed cache is 90 seconds); a cache is not a
-timestamped historical archive. Python odds observations record an observation
-time and source, and the app labels data older than ten minutes stale. Always
+short-lived durations (the event feed cache is 90 seconds); the Worker labels
+odds snapshots older than ten minutes stale and retains the last same-league
+snapshot with a retry option if refresh fails. A cache is not a timestamped
+historical archive. Python odds observations preserve both the
+provider's `observed_at` and the app's `collected_at` in UTC, plus provider
+attribution; historical/manual records without a trustworthy collection time
+keep it null. The Python UI labels quotes older than ten minutes stale. Always
 check the displayed observation time, provider, fixture status and market
-settlement rules before interpreting a price. External feeds can change, fail,
-or be unavailable, so results cannot be regenerated exactly without recording
-the original provider response and query time.
+settlement rules before interpreting a price. Existing Python databases need
+the additive `db_migrations/versions/91dc2b58a4ef_add_quote_collection_timestamp.py`
+migration applied before deploying code that reads `collected_at`.
 
-For a reproducible future evaluation, preserve source/provider, retrieval time
-in UTC, event and kickoff identifiers, market/selection, odds at observation,
-and the exact calculation version. Split any future model evaluation by time
-before fitting or calibration to avoid temporal leakage. No such evaluation
-pipeline is currently implemented.
+### Reproducible model evaluation
+
+The repository includes an offline evaluation harness, not a training system.
+It does not train or claim a calibrated forecast model. Supply one JSON record
+per event/market/outcome/model version, with the predicted probability and a
+de-vigged market baseline, settled result, model/feature source attribution,
+and UTC prediction, collection, kickoff and settlement timestamps. The
+evaluator validates the records; splits events chronologically by prediction
+time; evaluates one market/outcome and one prediction per event; and purges
+training/validation labels that were not settled before the next split began.
+It reports Brier score and log loss against the market baseline, equal-width
+calibration bins, and 95% Wilson intervals for observed outcome rates. Lower
+Brier/log loss is better; train metrics are diagnostic, validation is for
+model selection, and test is the held-out comparison.
+
+Run it from the repository root:
+
+```powershell
+python -m scripts.evaluate_predictions path\to\predictions.json
+```
+
+The JSON input must be an array. Every item requires `event_id`, `market_key`,
+`outcome_key`, `kickoff_at`, `predicted_at`, `settled_at`, `collected_at`,
+`probability`, `market_probability`, `won`, `model_version`,
+`source_provider`, `source_url`, `outcome_source_provider`, and
+`outcome_source_url`. Timestamps must include a timezone; prediction and
+collection must precede kickoff, and settlement must not precede kickoff.
+Example:
+
+```json
+{
+  "event_id": "provider-event-123",
+  "market_key": "match-result",
+  "outcome_key": "home",
+  "kickoff_at": "2030-08-01T15:00:00Z",
+  "predicted_at": "2030-08-01T12:00:00Z",
+  "settled_at": "2030-08-01T17:05:00Z",
+  "collected_at": "2030-08-01T11:58:00Z",
+  "probability": 0.48,
+  "market_probability": 0.45,
+  "won": true,
+  "model_version": "goals-v1",
+  "source_provider": "Licensed historical odds provider",
+  "source_url": "https://provider.example/odds",
+  "outcome_source_provider": "Official competition results",
+  "outcome_source_url": "https://competition.example/results"
+}
+```
+
+The example is illustrative, not a real observation. Evaluate one
+market/outcome at a time and do not mix multiple snapshots from the same event;
+this keeps the reported event-level Wilson intervals interpretable. The
+repository does not yet contain a licensed historical dataset or a persistent
+automated ingestion/refresh scheduler; live app refresh is on demand, while
+the Worker's short-lived memory caches are not an archive. Consequently, no
+meaningful backtest or model-performance claim is published.
 
 Use each provider only in ways allowed by its current terms and rate limits.
 Publicly reachable endpoints are not automatically licensed for unrestricted
@@ -286,7 +377,8 @@ settlement rules and prices can change before a bet is placed.
 ## Current quality status
 
 The Worker has a Node test suite and syntax-check command; the Python code has
-focused test scripts. The repository does not yet configure CI, Ruff/Black,
-ESLint/Prettier, a Python packaging/test runner, scheduled ingestion, or a
-model evaluation/backtesting pipeline. These are follow-up roadmap items, not
-features to assume are already active.
+focused `unittest` coverage. GitHub Actions runs both language workflows.
+Ruff/Black and ESLint/Prettier enforce selected static checks and formatting;
+there is no Python packaging/test runner, licensed historical data, or
+scheduled ingestion. The evaluation harness is not a trained model or a
+backtest until representative source data is collected and evaluated.

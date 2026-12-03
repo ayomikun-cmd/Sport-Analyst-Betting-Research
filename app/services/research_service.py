@@ -1,5 +1,3 @@
-import reflex as rx
-
 import asyncio
 import os
 import re
@@ -82,18 +80,11 @@ def service_available() -> bool:
 
 def safe_url(value: str) -> str:
     value = value.strip()
-    if (
-        not value
-        or any(ord(c) < 33 or ord(c) == 127 for c in value)
-        or "\\" in value
-    ):
+    if not value or any(ord(c) < 33 or ord(c) == 127 for c in value) or "\\" in value:
         return ""
     try:
         parsed = urlsplit(value)
-        if (
-            parsed.scheme.lower() not in {"http", "https"}
-            or not parsed.hostname
-        ):
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
             return ""
         if parsed.username or parsed.password:
             return ""
@@ -222,9 +213,7 @@ def extract_result(payload: dict[str, object]) -> ResearchResult:
         "sources": sources,
         "gaps": gaps,
         "status": "live",
-        "researched_at": datetime.now(timezone.utc).strftime(
-            "%d %b %Y, %H:%M UTC"
-        ),
+        "researched_at": datetime.now(timezone.utc).strftime("%d %b %Y, %H:%M UTC"),
     }
 
 

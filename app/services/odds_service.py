@@ -1,5 +1,3 @@
-import reflex as rx
-
 import os
 import json
 import math
@@ -11,7 +9,7 @@ from urllib.parse import parse_qsl, urlsplit
 import httpx
 
 from app.models import SavedSelection
-from app.research_service import safe_url
+from app.services.research_service import safe_url
 
 BOOKMAKERS = ["SportyBet", "Bet9ja", "BetKing"]
 BASE = "https://api.odds-api.io/v3"
@@ -48,6 +46,7 @@ class QuoteView(TypedDict):
     rules: str
     price: str
     observed: str
+    collected_at: str
     freshness: str
     status: str
     supported: bool
@@ -76,6 +75,7 @@ class SelectionView(TypedDict):
     bookmaker: str
     price: str
     observed: str
+    collected_at: str
     status: str
     rationale: str
     source: str
@@ -112,11 +112,7 @@ def utc_input(value: str) -> datetime:
 def decimal_price(value: str) -> Decimal:
     try:
         result = Decimal(str(value))
-        if (
-            not result.is_finite()
-            or result <= 1
-            or result >= Decimal("1000000000000")
-        ):
+        if not result.is_finite() or result <= 1 or result >= Decimal("1000000000000"):
             raise ValueError
         if result.as_tuple().exponent < -6:
             raise ValueError
@@ -175,17 +171,53 @@ def prematch(fixture: FixtureView) -> None:
 
 
 def fixture_view(row: dict) -> FixtureView:
-    league = row.get("league") or {}
+    if not isinstance(row, dict):
+        raise OddsUnavailable("Fixture response format is unsupported.")
+    event_id = row.get("id")
+    if (
+        isinstance(event_id, bool)
+        or not isinstance(event_id, (int, str))
+        or not str(event_id).strip()
+    ):
+        raise OddsUnavailable("Fixture response is missing a valid event ID.")
+    home, away = row.get("home"), row.get("away")
+    kickoff, status = row.get("date"), row.get("status")
+    if not isinstance(home, str) or not home.strip():
+        raise OddsUnavailable("Fixture response is missing a valid home team.")
+    if not isinstance(away, str) or not away.strip():
+        raise OddsUnavailable("Fixture response is missing a valid away team.")
+    if not isinstance(kickoff, str):
+        raise OddsUnavailable("Fixture response is missing a valid kickoff.")
+    try:
+        timestamp(kickoff)
+    except ValueError:
+        raise OddsUnavailable(
+            "Fixture response contains a missing or invalid timezone-aware kickoff."
+        ) from None
+    if not isinstance(status, str) or not status.strip():
+        raise OddsUnavailable("Fixture response is missing a valid status.")
+    league = row.get("league")
+    if league is not None and not isinstance(league, dict):
+        raise OddsUnavailable("Fixture competition format is unsupported.")
+    league = league or {}
+    competition = league.get("name", "")
+    if not isinstance(competition, str):
+        raise OddsUnavailable("Fixture competition name format is unsupported.")
+    replacement = row.get("replacedBy")
+    if replacement is not None and (
+        isinstance(replacement, bool)
+        or not isinstance(replacement, (int, str))
+        or not str(replacement).strip()
+    ):
+        raise OddsUnavailable("Fixture replacement ID format is unsupported.")
     return {
-        "id": str(row.get("id", "")),
-        "home": str(row.get("home", "")),
-        "away": str(row.get("away", "")),
-        "competition": str(league.get("name", ""))
-        if isinstance(league, dict)
-        else "",
-        "kickoff": str(row.get("date", "")),
-        "status": str(row.get("status", "")),
-        "replacement": str(row.get("replacedBy") or ""),
+        "id": str(event_id).strip(),
+        "home": home.strip(),
+        "away": away.strip(),
+        "competition": competition.strip(),
+        "kickoff": kickoff,
+        "status": status.strip(),
+        "replacement": str(replacement or ""),
     }
 
 
@@ -200,9 +232,7 @@ async def request(
             )
         params = {**params, "apiKey": key}
     try:
-        async with httpx.AsyncClient(
-            timeout=20, follow_redirects=False
-        ) as client:
+        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
             response = await client.get(f"{BASE}/{path}", params=params)
         if response.status_code in {401, 403}:
             raise OddsUnavailable(
@@ -237,9 +267,7 @@ async def request(
 
 async def catalogues() -> tuple[list[str], list[dict]]:
     books = await request("bookmakers", {}, authenticated=False)
-    markets = await request(
-        "markets", {"sport": "football"}, authenticated=False
-    )
+    markets = await request("markets", {"sport": "football"}, authenticated=False)
     if (
         not isinstance(books, list)
         or not isinstance(markets, dict)
@@ -248,32 +276,44 @@ async def catalogues() -> tuple[list[str], list[dict]]:
         raise OddsUnavailable(
             "Odds catalogue format is unsupported. No bookmaker coverage is assumed."
         )
-    names = [
-        str(row.get("name", "")) if isinstance(row, dict) else str(row)
-        for row in books
-    ]
+    names: list[str] = []
+    for row in books:
+        name = row.get("name") if isinstance(row, dict) else row
+        if not isinstance(name, str) or not name.strip():
+            raise OddsUnavailable(
+                "Odds catalogue contains an invalid bookmaker record."
+            )
+        names.append(name.strip())
+    market_rows = markets["markets"]
+    for row in market_rows:
+        if (
+            not isinstance(row, dict)
+            or not isinstance(row.get("name"), str)
+            or not row["name"].strip()
+        ):
+            raise OddsUnavailable("Odds catalogue contains an invalid market record.")
+        if row.get("period") is not None and not isinstance(row.get("period"), str):
+            raise OddsUnavailable("Odds catalogue contains an invalid market period.")
+        if row.get("prematch") is not None and not isinstance(
+            row.get("prematch"), bool
+        ):
+            raise OddsUnavailable("Odds catalogue contains an invalid pre-match flag.")
     supported = [name for name in ["SportyBet", "Bet9ja"] if name in names]
     if not supported:
         raise OddsUnavailable(
             "SportyBet and Bet9ja are unavailable in the current verified catalogue."
         )
-    return supported, [
-        row for row in markets["markets"] if isinstance(row, dict)
-    ]
+    return supported, market_rows
 
 
-async def search_fixtures(
-    start: str, end: str
-) -> tuple[list[FixtureView], str]:
+async def search_fixtures(start: str, end: str) -> tuple[list[FixtureView], str]:
     if not available():
         raise OddsUnavailable(
             "Live odds credentials are missing. Connect the odds feed securely, use manual prices, or explicitly enable the fictional demo."
         )
     beginning, ending = utc_input(start), utc_input(end)
     if not timedelta(0) < ending - beginning <= timedelta(days=7):
-        raise ValueError(
-            "Choose an increasing UTC search window of at most 7 days."
-        )
+        raise ValueError("Choose an increasing UTC search window of at most 7 days.")
     books, _ = await catalogues()
     rows: list[FixtureView] = []
     limited = False
@@ -293,10 +333,9 @@ async def search_fixtures(
         if not isinstance(payload, list):
             raise OddsUnavailable("Fixture response format is unsupported.")
         for item in payload:
-            if isinstance(item, dict) and isinstance(item.get("id"), int):
-                row = fixture_view(item)
-                if row["home"] and row["away"]:
-                    rows.append(row)
+            if not isinstance(item, dict):
+                raise OddsUnavailable("Fixture response contains an invalid record.")
+            rows.append(fixture_view(item))
         if len(payload) < 500:
             break
         limited = page == 2
@@ -331,8 +370,7 @@ def mark_highest(rows: list[QuoteView]) -> list[QuoteView]:
         if row["eligible"] and row["supported"] and row["price"]:
             key = comparison_key(row)
             if row["cards"] and (
-                not row["rules"]
-                or row["cards"] == "Settlement definition unknown"
+                not row["rules"] or row["cards"] == "Settlement definition unknown"
             ):
                 key = (*key, row["bookmaker"])
             groups.setdefault(key, []).append(row)
@@ -346,7 +384,12 @@ def mark_highest(rows: list[QuoteView]) -> list[QuoteView]:
 
 
 def parse_quotes(
-    payload: dict, fixture: FixtureView, markets: list[dict], books: list[str]
+    payload: dict,
+    fixture: FixtureView,
+    markets: list[dict],
+    books: list[str],
+    *,
+    collected_at: datetime | None = None,
 ) -> list[QuoteView]:
     actual = fixture_view(payload)
     if any(
@@ -357,12 +400,23 @@ def parse_quotes(
             "The odds response fixture differs from your selected fixture. Search and select it again."
         )
     prematch(actual)
+    if collected_at is None:
+        collected_at = datetime.now(timezone.utc)
+    if collected_at.tzinfo is None or collected_at.utcoffset() is None:
+        raise ValueError("Collection timestamp must include a timezone.")
+    collected = collected_at.astimezone(timezone.utc).isoformat()
     catalog = {str(row.get("name", "")): row for row in markets}
     output: list[QuoteView] = []
-    offered = payload.get("bookmakers") or {}
-    urls = payload.get("urls") or {}
+    offered = payload.get("bookmakers")
+    if offered is None:
+        offered = {}
     if not isinstance(offered, dict):
         raise OddsUnavailable("Bookmaker response format is unsupported.")
+    urls = payload.get("urls")
+    if urls is None:
+        urls = {}
+    if not isinstance(urls, dict):
+        raise OddsUnavailable("Bookmaker source links format is unsupported.")
     outcome_shapes = [
         {"home", "draw", "away"},
         {"home", "away"},
@@ -384,28 +438,34 @@ def parse_quotes(
     for book in books:
         book_markets = offered.get(book, [])
         if not isinstance(book_markets, list):
-            continue
+            raise OddsUnavailable("Bookmaker market list format is unsupported.")
         for market_index, market in enumerate(book_markets):
             if not isinstance(market, dict):
-                continue
-            name = str(market.get("name", ""))
+                raise OddsUnavailable("Odds response contains an invalid market.")
+            name = market.get("name")
+            if not isinstance(name, str) or not name.strip():
+                raise OddsUnavailable("Odds response market name is invalid.")
+            name = name.strip()
             definition = catalog.get(name, {})
-            period = str(market.get("period") or definition.get("period") or "")
-            observed = str(market.get("updatedAt") or "")
+            market_period = market.get("period")
+            updated_at = market.get("updatedAt")
+            if market_period is not None and not isinstance(market_period, str):
+                raise OddsUnavailable("Odds response market period is invalid.")
+            if updated_at is not None and not isinstance(updated_at, str):
+                raise OddsUnavailable("Odds response update timestamp is invalid.")
+            period = market_period or str(definition.get("period") or "")
+            observed = updated_at or ""
             age, fresh = freshness(observed)
             market_odds = market.get("odds", [])
             if not isinstance(market_odds, list):
-                continue
+                raise OddsUnavailable("Odds response line list is unsupported.")
             for line_index, line_row in enumerate(market_odds):
                 if not isinstance(line_row, dict):
-                    continue
+                    raise OddsUnavailable("Odds response contains an invalid line.")
                 labels = set(line_row) - metadata
                 known_shape = labels in outcome_shapes
                 supported = bool(
-                    definition
-                    and period
-                    and definition.get("prematch")
-                    and known_shape
+                    definition and period and definition.get("prematch") and known_shape
                 )
                 if (
                     "max" in line_row
@@ -414,18 +474,14 @@ def parse_quotes(
                 ):
                     supported = False
                 line = str(
-                    line_row.get(
-                        "line", line_row.get("hdp", line_row.get("max", ""))
-                    )
+                    line_row.get("line", line_row.get("hdp", line_row.get("max", "")))
                 )
                 cards = str(
                     market.get("cardDefinition")
                     or line_row.get("cardDefinition")
                     or (
                         "Settlement definition unknown"
-                        if any(
-                            word in name.lower() for word in ("card", "booking")
-                        )
+                        if any(word in name.lower() for word in ("card", "booking"))
                         else ""
                     )
                 )
@@ -462,27 +518,30 @@ def parse_quotes(
                             "line": line,
                             "period": str(line_row.get("period") or period),
                             "subject": str(
-                                line_row.get("subject")
-                                or market.get("subject")
-                                or ""
+                                line_row.get("subject") or market.get("subject") or ""
                             ),
                             "cards": cards,
                             "rules": rules,
                             "price": price,
                             "observed": observed,
+                            "collected_at": collected,
                             "freshness": age,
-                            "status": "verified"
-                            if observed and fresh and supported and price
-                            else "unverified",
+                            "status": (
+                                "verified"
+                                if observed and fresh and supported and price
+                                else "unverified"
+                            ),
                             "supported": supported,
                             "eligible": bool(fresh and supported and price),
                             "highest": False,
                             "source": "Odds-API.io",
                             "url": source_url,
                             "raw": json.dumps(line_row, ensure_ascii=True),
-                            "note": "Settlement-rule gap: check operator rules before manual transfer."
-                            if supported
-                            else "Unsupported comparison shape or missing market/period catalogue. Raw labels retained; no normalized mapping assumed.",
+                            "note": (
+                                "Settlement-rule gap: check operator rules before manual transfer."
+                                if supported
+                                else "Unsupported comparison shape or missing market/period catalogue. Raw labels retained; no normalized mapping assumed."
+                            ),
                         }
                     )
     return mark_highest(output)
@@ -500,7 +559,13 @@ async def fetch_quotes(fixture: FixtureView) -> list[QuoteView]:
     )
     if not isinstance(payload, dict):
         raise OddsUnavailable("Odds response format is unsupported.")
-    return parse_quotes(payload, fixture, markets, books)
+    return parse_quotes(
+        payload,
+        fixture,
+        markets,
+        books,
+        collected_at=datetime.now(timezone.utc),
+    )
 
 
 def demo_quotes() -> list[QuoteView]:
@@ -528,6 +593,7 @@ def demo_quotes() -> list[QuoteView]:
                     "rules": "Fictional sample: 90 minutes only",
                     "price": price,
                     "observed": "2025-01-01T12:00:00Z",
+                    "collected_at": "2025-01-01T12:00:00+00:00",
                     "freshness": "Fixed sample timestamp · not live",
                     "status": "sample",
                     "supported": True,
@@ -564,14 +630,15 @@ def selection_view(row: SavedSelection) -> SelectionView:
         "subject": row.subject_name or "",
         "cards": row.card_definition or "",
         "rules": row.settlement_rules
-        or str(
-            (row.evidence_provenance or {}).get("user_settlement_notes", "")
-        ),
+        or str((row.evidence_provenance or {}).get("user_settlement_notes", "")),
         "bookmaker": row.bookmaker,
-        "price": format(row.decimal_odds, ".6f").rstrip("0").rstrip(".")
-        if row.decimal_odds
-        else "",
+        "price": (
+            format(row.decimal_odds, ".6f").rstrip("0").rstrip(".")
+            if row.decimal_odds
+            else ""
+        ),
         "observed": observed,
+        "collected_at": row.collected_at.isoformat() if row.collected_at else "",
         "status": row.data_status,
         "rationale": row.research_rationale,
         "source": row.source_provider,
@@ -582,9 +649,7 @@ def selection_view(row: SavedSelection) -> SelectionView:
     }
 
 
-def calculate(
-    bankroll: str, risk: str, stake: str, price: str
-) -> dict[str, str]:
+def calculate(bankroll: str, risk: str, stake: str, price: str) -> dict[str, str]:
     try:
         bank, percent = Decimal(bankroll), Decimal(risk)
         if (
@@ -596,9 +661,7 @@ def calculate(
             raise ValueError
         if bank.as_tuple().exponent < -2:
             raise ValueError
-        maximum = (bank * percent / 100).quantize(
-            Decimal("0.01"), rounding=ROUND_DOWN
-        )
+        maximum = (bank * percent / 100).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
         amount = Decimal(stake) if stake.strip() else maximum
         if (
             not amount.is_finite()

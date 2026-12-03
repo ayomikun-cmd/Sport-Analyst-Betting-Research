@@ -1,5 +1,3 @@
-import reflex as rx
-
 import unittest
 from decimal import Decimal
 
@@ -80,6 +78,7 @@ class SchemaTests(unittest.TestCase):
             self.assertTrue(table.c.updated_at.type.timezone)
             self.assertTrue(table.indexes)
         self.assertTrue(SavedSelection.__table__.c.observed_at.type.timezone)
+        self.assertTrue(SavedSelection.__table__.c.collected_at.type.timezone)
         self.assertTrue(SavedSelection.__table__.c.kickoff_at.type.timezone)
 
 
