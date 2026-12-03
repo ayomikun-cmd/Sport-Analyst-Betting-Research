@@ -35,30 +35,38 @@
     <div class="section-head">
       <span class="sec-index" aria-hidden="true">01</span>
       <h2>Ask Sport Analyst</h2>
-      <p class="hint">Ask about today’s fixtures, draw chances, corners, markets, or a target-odds shortlist. Replies use available data and name what is missing.</p>
+      <p class="hint">Six jobs, one message: convert a code, trim it to a target, combine codes, find the risky leg, build a slip, or ask about a fixture. Replies use live feed data and name what is missing.</p>
     </div>
     <div class="ask">
-      <label class="ask-scope" for="ask-sport"><span class="label">Search scope</span>
-        <select class="select" id="ask-sport">
-          <option value="all">All available sports</option>
-          <option value="football">Football</option>
-          <option value="nba">Basketball · NBA</option>
-          <option value="nfl">American football · NFL</option>
-          <option value="mlb">Baseball · MLB</option>
-          <option value="nhl">Hockey · NHL</option>
-        </select>
-      </label>
+      <div class="ask-top">
+        <label class="ask-scope" for="ask-sport"><span class="label">Search scope</span>
+          <select class="select" id="ask-sport">
+            <option value="all">All available sports</option>
+            <option value="football">Football</option>
+            <option value="nba">Basketball · NBA</option>
+            <option value="nfl">American football · NFL</option>
+            <option value="mlb">Baseball · MLB</option>
+            <option value="nhl">Hockey · NHL</option>
+          </select>
+        </label>
+        <button class="btn btn-ghost btn-sm" type="button" id="ask-new">New chat</button>
+      </div>
       <div class="ask-thread" id="ask-thread" aria-live="polite">
-        <div class="ask-message assistant"><span class="who">analyst</span>Tell me what you’re looking for. I can compare supported fixtures and available markets; I won’t invent odds or promise outcomes.</div>
+        <div class="ask-message assistant"><span class="who">analyst</span>Paste a booking code and say what you want: convert it, trim it to a target, combine it with another code, or ask which leg is risky. Or ask for a fresh slip at the odds you want. I won’t invent odds or promise outcomes.</div>
       </div>
       <form class="ask-form" id="ask-form">
-        <textarea class="textarea" id="ask-input" rows="2" placeholder="e.g. Which football games today have corner data? Or build me a 10-odds shortlist." autocomplete="off" aria-label="Ask Sport Analyst"></textarea>
+        <textarea class="textarea" id="ask-input" rows="2" placeholder="e.g. 4K9TZQ which leg is risky?  ·  B7WD4Q trim to 20 odds  ·  give me 10 odds for tonight" autocomplete="off" aria-label="Ask Sport Analyst"></textarea>
         <button class="btn btn-red" type="submit">Ask</button>
       </form>
       <div class="row ask-suggest" id="ask-suggest" style="margin-top:10px">
+        <button class="chip" data-q="Give me 10 odds for tonight">Build 10 odds</button>
+        <button class="chip" data-fill="Convert  to SportyBet">Convert a code</button>
+        <button class="chip" data-fill=" trim to the safest 20 odds">Trim to 20 odds</button>
+        <button class="chip" data-fill=" which leg is risky?">Find the risky leg</button>
+        <button class="chip" data-fill="Combine  and ">Combine codes</button>
+        <button class="chip" data-fill=" split by kickoff time">Split by kickoff</button>
         <button class="chip" data-q="Which upcoming football games have recent corner data?">Corner research</button>
         <button class="chip" data-q="Which upcoming football games look most draw-prone from the prices?">Draw candidates</button>
-        <button class="chip" data-q="What alternatives to match winner are available for today’s football games?">Other markets</button>
       </div>
     </div>
   </section>
@@ -109,7 +117,14 @@
         <div class="trim-row">
           <input class="input" id="trim-target" type="number" min="1.2" step="1" placeholder="Trim to odds · e.g. 100" />
           <button class="btn btn-ghost" id="trim-run" type="button">Trim slip</button>
-          <button class="btn btn-ghost" id="split-run" type="button">Split by kickoff</button>
+          <select class="select" id="split-window" aria-label="Kickoff window for splitting">
+            <option value="0">Same kickoff</option>
+            <option value="60" selected>Within 1 hour</option>
+            <option value="120">Within 2 hours</option>
+            <option value="180">Within 3 hours</option>
+            <option value="720">Within 12 hours</option>
+          </select>
+          <button class="btn btn-ghost" id="split-run" type="button">Split into codes</button>
         </div>
         <div id="trim-out" class="panel empty-state">Set a target price and trim: the safest legs are kept until the target is met, and the legs not worth playing are listed.</div>
         <div id="slip-out" class="panel empty-state" style="margin-top:14px" aria-live="polite">

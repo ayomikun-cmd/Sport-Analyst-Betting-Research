@@ -1,5 +1,6 @@
+import Anthropic from '@anthropic-ai/sdk';
 /**
- * Sport Analyst — Cloudflare Worker
+ * Sport Analyst — request handler (deployed as a Vercel Function, see api/index.js)
  *
  * Football-first research. Prices come from SportyBet's Nigerian 1X2 feed;
  * The Odds API and ESPN are fallbacks / extra books.
@@ -813,11 +814,7 @@ Reply with ONE JSON object and nothing else:
 "confidence" is 0-100 and refers to your confidence in the market read, not a win guarantee.`;
 
 async function aiNarrate(env, event, context) {
-  const apiKey = env.OPENAI_API_KEY;
-  if (!apiKey) return { ai: null, aiError: 'OPENAI_API_KEY is not configured' };
-
-  const base = (env.AI_BASE_URL || 'https://freebuff.com/api/v1/paid').replace(/\/+$/, '');
-  const model = env.AI_MODEL || 'gpt-4o-mini';
+  if (!aiConfigured(env)) return { ai: null, aiError: 'ANTHROPIC_API_KEY is not configured' };
 
   const pct = (value) => `${(value * 100).toFixed(1)}%`;
   const money = (value) => `${(value * 100).toFixed(1)}%`;
@@ -850,28 +847,10 @@ async function aiNarrate(env, event, context) {
       : 'Only one bookmaker available, so no line-shopping signal.',
   };
 
-  const body = {
-    model,
-    temperature: 0.2,
-    messages: [
-      { role: 'system', content: AI_SYSTEM },
-      { role: 'user', content: `DATA:\n${JSON.stringify(data, null, 2)}` },
-    ],
-  };
-
-  const ask = async () => {
-    const res = await fetch(`${base}/chat/completions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(25_000),
-    });
-    if (!res.ok) throw new Error(`AI provider returned HTTP ${res.status}`);
-    const payload = await res.json();
-    const text = payload.choices?.[0]?.message?.content;
-    if (!text) throw new Error('AI returned no content');
-    return text;
-  };
+  const ask = () => claudeText(env, {
+    system: AI_SYSTEM,
+    messages: [{ role: 'user', content: `DATA:\n${JSON.stringify(data, null, 2)}` }],
+  });
 
   const parse = (text) => {
     const cleaned = String(text).replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
@@ -1138,42 +1117,56 @@ Rules:
 Markets you cover:
 ${MARKET_GLOSSARY}`;
 
-async function aiCall(env, system, user) {
-  if (!env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not configured');
-  const base = (env.AI_BASE_URL || 'https://freebuff.com/api/v1/paid').replace(/\/+$/, '');
-  const model = env.AI_MODEL || 'gpt-4o-mini';
-  const res = await fetch(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
-    body: JSON.stringify({
-      model,
-      temperature: 0.2,
-      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-    }),
-    signal: AbortSignal.timeout(30_000),
+/* Research narration runs on Anthropic's Claude API. The model only narrates
+ * numbers in the DATA block; it never produces prices or probabilities. */
+const CLAUDE_MODEL = 'claude-opus-5-5';
+
+export function aiConfigured(env) {
+  return Boolean(env?.ANTHROPIC_API_KEY);
+}
+
+function aiModel(env) {
+  return env?.ANTHROPIC_MODEL || CLAUDE_MODEL;
+}
+
+/** One Claude request. `messages` alternate user/assistant; `system` is the
+ * fixed instruction block. Returns the reply text or throws. */
+export async function claudeText(env, { system, messages, maxTokens = 4000, effort = 'medium' }) {
+  if (!aiConfigured(env)) throw new Error('ANTHROPIC_API_KEY is not configured');
+  const client = new Anthropic({
+    apiKey: env.ANTHROPIC_API_KEY,
+    timeout: 45_000,
+    maxRetries: 1,
+    // Resolve fetch per call so the serverless runtime (and tests) supply it.
+    fetch: (...args) => globalThis.fetch(...args),
   });
-  if (!res.ok) throw new Error(`AI provider returned HTTP ${res.status}`);
-  const payload = await res.json();
-  const text = payload.choices?.[0]?.message?.content;
+  const response = await client.beta.messages.create({
+    model: aiModel(env),
+    max_tokens: maxTokens,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    output_config: { effort },
+    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+    messages,
+  });
+  if (response.stop_reason === 'refusal') throw new Error('The model declined this request');
+  const text = (response.content || [])
+    .filter((block) => block.type === 'text')
+    .map((block) => block.text)
+    .join('')
+    .trim();
   if (!text) throw new Error('AI returned no content');
-  return String(text).trim();
+  return text;
+}
+
+async function aiCall(env, system, user) {
+  return claudeText(env, { system, messages: [{ role: 'user', content: user }] });
 }
 
 async function aiConversationCall(env, messages) {
-  if (!env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not configured');
-  const base = (env.AI_BASE_URL || 'https://freebuff.com/api/v1/paid').replace(/\/+$/, '');
-  const model = env.AI_MODEL || 'gpt-4o-mini';
-  const res = await fetch(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
-    body: JSON.stringify({ model, temperature: 0.2, messages }),
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!res.ok) throw new Error(`AI provider returned HTTP ${res.status}`);
-  const payload = await res.json();
-  const text = payload.choices?.[0]?.message?.content;
-  if (!text) throw new Error('AI returned no content');
-  return String(text).trim();
+  const [first, ...rest] = messages;
+  const system = first?.role === 'system' ? first.content : '';
+  return claudeText(env, { system, messages: first?.role === 'system' ? rest : messages });
 }
 
 function askContext(event, context, markets) {
@@ -1246,6 +1239,298 @@ export function parseAskTrimRequest(question) {
   return { code, target };
 }
 
+/* ---------------------------------------------------- Ask intent router */
+
+// Bookmakers people name in chat. Only SportyBet can receive a native code;
+// the rest are recognised so the reply can say so instead of guessing.
+const ASK_BOOKS = [
+  ['sportybet', /\bsporty(?:\s*bet)?\b/i, 'SportyBet'],
+  ['bet9ja', /\bbet\s*9\s*ja\b|\b9ja\b/i, 'Bet9ja'],
+  ['betking', /\bbet\s*king\b/i, 'BetKing'],
+  ['1xbet', /\b1\s*x\s*bet\b/i, '1xBet'],
+  ['msport', /\bm\s*sport\b/i, 'MSport'],
+  ['betway', /\bbetway\b/i, 'Betway'],
+  ['nairabet', /\bnaira\s*bet\b/i, 'Nairabet'],
+  ['betpawa', /\bbet\s*pawa\b/i, 'betPawa'],
+  ['paripesa', /\bpari\s*pesa\b/i, 'PariPesa'],
+  ['22bet', /\b22\s*bet\b/i, '22Bet'],
+  ['melbet', /\bmelbet\b/i, 'Melbet'],
+  ['stake', /\bstake(?:\.com)?\b(?!\s*\d)/i, 'Stake.com'],
+  ['gokabet', /\bgoka\s*bet\b/i, 'GokaBet'],
+  ['football.com', /\bfootball\.com\b/i, 'football.com'],
+];
+
+// Tokens that carry a digit and a letter but are quantities, not codes.
+const NOT_A_CODE = /^\d+(?:k|st|nd|rd|th|mins?|odds?|legs?|games?|pm|am|hrs?|x)$/i;
+
+/** Every booking code in free text: share links first, then code-shaped
+ * tokens that mix letters and digits. Uppercased, de-duplicated, max 8. */
+export function askCodes(text) {
+  const raw = String(text || '');
+  const found = [];
+  for (const url of raw.match(/https?:\/\/\S+/gi) || []) {
+    const code = extractBookingCode(url.replace(/[),.]+$/, ''));
+    if (code && CODE_SHAPE.test(code) && !/^HTTPS?$/i.test(code)) found.push(code);
+  }
+  const withoutUrls = raw.replace(/https?:\/\/\S+/gi, ' ');
+  for (const token of withoutUrls.match(/\b[A-Za-z0-9]{5,12}\b/g) || []) {
+    if (!/[a-z]/i.test(token) || !/\d/.test(token)) continue;
+    if (NOT_A_CODE.test(token)) continue;
+    if (ASK_BOOKS.some(([, pattern]) => pattern.test(token))) continue;
+    found.push(token.toUpperCase());
+  }
+  return [...new Set(found)].slice(0, 8);
+}
+
+/** The combined price someone asked for: "20 odds", "10 odd", "1k odds",
+ * "edit to 50", "best 1.5k". Returns null when no target is stated. */
+export function parseAskTarget(text) {
+  const value = String(text || '').replace(/,(?=\d{3}\b)/g, '');
+  const toNumber = (digits, k) => Number(digits) * (k ? 1000 : 1);
+  const odds = value.match(/\b(\d+(?:\.\d+)?)\s*(k)?\s*(?:combined\s*)?(?:odds?|odd's)\b/i);
+  if (odds) return toNumber(odds[1], odds[2]);
+  const thousand = value.match(/\b(\d+(?:\.\d+)?)\s*k\b/i);
+  if (thousand) return toNumber(thousand[1], true);
+  const editTo = value.match(/\b(?:edit|trim|cut|reduce|shorten|bring|take)\b[^\d]{0,24}?\bto\s+(\d+(?:\.\d+)?)\b/i);
+  if (editTo) return Number(editTo[1]);
+  return null;
+}
+
+const ASK_REFERS_TO_SLIP = /\b(this|that|these|it|my|the)\s+(slip|code|ticket|bet|one|games?)\b|\bfrom (this|it|that)\b|\b(this|that)(\s+one)?\s*[?.!]*$/i;
+
+/** Decide which of the desk's jobs a message is asking for. Pure: no network.
+ * `contextCodes` are codes already in the conversation, used when the message
+ * says "this slip" or asks a slip question without repeating the code. */
+export function parseAskIntent(question, contextCodes = []) {
+  const text = String(question || '').trim();
+  if (!text) return null;
+  const lower = text.toLowerCase();
+  const inline = askCodes(text);
+  const remembered = (Array.isArray(contextCodes) ? contextCodes : [])
+    .map((value) => String(value || '').toUpperCase())
+    .filter((value) => CODE_SHAPE.test(value));
+  const target = parseAskTarget(text);
+
+  const combineWords = /\b(combine|merge|join|put together|add (them|these|both)|one slip)\b/i.test(lower);
+  const convertWords = /\b(convert|move|transfer|switch|change|edit|turn|rebook|re-?book|load)\b/i.test(lower);
+  const trimWords = /\b(trim|shorten|reduce|cut|edit|remove|drop)\b/i.test(lower);
+  const convertVerb = /\b(convert|move|transfer|rebook|re-?book)\b/i.test(lower);
+  const riskWords = /\b(risk|risky|riskiest|killing|weak|weakest|danger|dangerous|check|audit|analy[sz]e|review|read|scan|look at|which leg|bad leg|will (it|this) (win|cut)|is (it|this) (good|safe))\b/i.test(lower);
+  const buildWords = /\b(build|make|create|generate|give me|get me|i want|need|sure|banker|for (today|tonight|tomorrow|the weekend))\b/i.test(lower);
+
+  const bookMentions = ASK_BOOKS
+    .map(([slug, pattern, label]) => ({ slug, label, index: lower.search(pattern) }))
+    .filter((row) => row.index >= 0);
+  // The destination is the book named after "to"/"into"/"for"; fall back to the
+  // last book mentioned ("Bet9ja code ... sporty code").
+  const toMatch = lower.match(/\b(?:to|into|for|on)\s+([a-z0-9. ]{2,20}?)(?:\s+code|\s+slip|\s+please|[?.!,]|$)/i);
+  const destination = (toMatch && ASK_BOOKS.find(([, pattern]) => pattern.test(toMatch[1])))
+    || (bookMentions.length ? ASK_BOOKS.find(([slug]) => slug === bookMentions.sort((a, b) => b.index - a.index)[0].slug) : null);
+  const source = bookMentions.find((row) => !destination || row.slug !== destination[0]);
+
+  const splitWords = /\b(split|separate|break (it |this |the slip )?(up|down)|group)\b/i.test(lower)
+    && /\b(kick ?-?off|kickoff|time|times|start|starting|hour|hours|hr|hrs|min|mins|minutes|when)\b/i.test(lower);
+
+  if (inline.length >= 2 && (combineWords || (!convertWords && !target && !riskWords && !splitWords))) {
+    return { kind: 'combine', codes: inline };
+  }
+
+  const codes = inline.length ? inline : remembered.slice(-1);
+  const hasCode = codes.length > 0;
+  const refers = inline.length > 0 || ASK_REFERS_TO_SLIP.test(text);
+
+  if (hasCode && splitWords) {
+    const hours = lower.match(/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b/);
+    const minutes = lower.match(/\b(\d+)\s*(?:minutes?|mins?|m)\b/);
+    const exact = /\b(same|exact|identical) (kick ?-?off|time|start)/i.test(lower);
+    const windowMinutes = exact ? 0 : hours ? Math.round(Number(hours[1]) * 60) : minutes ? Number(minutes[1]) : 60;
+    return { kind: 'split', code: codes[0], windowMinutes };
+  }
+
+  // "convert 4K9TZQ" with no book named means the one book we can mint on.
+  const convertTo = destination || (convertVerb ? ASK_BOOKS[0] : null);
+  if (hasCode && convertTo && convertWords && !target) {
+    return {
+      kind: 'convert',
+      codes: inline.length ? inline.slice(0, 4) : codes,
+      target: convertTo[0],
+      targetLabel: convertTo[2],
+      from: source?.slug || null,
+    };
+  }
+  // A code typed with a target is always a trim (there is nothing to build
+  // from a code). A remembered code needs "this slip" or a trim verb, so
+  // "give me 10 odds for tonight" still builds a fresh slip.
+  // "best 1k odds" / "safest 20" after a slip is in the thread trims that slip,
+  // unless the message also asks for a fresh slip ("for tonight", "build").
+  const softTrim = /\b(safest|best|strongest|pick)\b/i.test(lower) && !buildWords;
+  if (hasCode && target && target >= 1.2 && (inline.length || refers || trimWords || softTrim)) {
+    return { kind: 'trim', code: codes[0], target };
+  }
+  if (hasCode && (riskWords || (inline.length && !target))) {
+    return { kind: 'risk', code: codes[0] };
+  }
+  if (target && target >= 1.2 && buildWords) {
+    return { kind: 'build', target };
+  }
+  return null;
+}
+
+async function callInternal(request, env, pathname, handler, payload) {
+  const targetUrl = new URL(request.url);
+  targetUrl.pathname = pathname;
+  const response = await handler(new Request(targetUrl, {
+    method: 'POST',
+    headers: {
+      origin: request.headers.get('origin') || targetUrl.origin,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  }), env);
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, data };
+}
+
+function oddsText(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return '—';
+  return number >= 1000
+    ? number.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : number.toFixed(2);
+}
+
+async function askConvert(request, env, intent) {
+  if (intent.target !== 'sportybet') {
+    return json({
+      intent: 'convert',
+      answer: `I can't build a ${intent.targetLabel} code yet. SportyBet is the only book this desk can mint codes on, so ask "convert to SportyBet" and I'll rebuild it there. Nothing was created.`,
+      aiError: null,
+      event: null,
+    });
+  }
+  const results = [];
+  for (const code of intent.codes) {
+    const { ok, data } = await callInternal(request, env, '/api/convert-code', handleCodeConvert, {
+      code,
+      target: 'sportybet',
+      from: intent.from || undefined,
+    });
+    results.push({ code, ok, ...data });
+  }
+  const lines = results.map((row) => {
+    if (!row.ok || !row.bookingCode) return `${row.code}: ${row.error || 'could not be converted'}.`;
+    const carried = Array.isArray(row.perLeg) ? row.perLeg.filter((leg) => leg.status === 'carried').length : row.legs;
+    const total = Array.isArray(row.perLeg) ? row.perLeg.length : row.legs;
+    const from = row.sourceBook && row.sourceBook !== 'SportyBet' ? ` from ${row.sourceBook}` : '';
+    const lead = carried === total ? `all ${total} legs` : `${carried} of ${total} legs`;
+    return `${row.code}: converted ${lead}${from}. SportyBet ${row.bookingCode.code} (${oddsText(row.combined)} odds · ${row.legs} games).`;
+  });
+  const anyOk = results.some((row) => row.ok && row.bookingCode);
+  return json({
+    intent: 'convert',
+    answer: `${lines.join(' ')} ${anyOk ? 'Prices can move; check the slip before staking. No bet was placed.' : 'No code was created.'}`.trim(),
+    aiError: null,
+    event: null,
+    conversions: results,
+  });
+}
+
+async function askCombine(request, env, intent) {
+  const { ok, data } = await callInternal(request, env, '/api/combine', handleCombine, { codes: intent.codes });
+  if (!ok) {
+    return json({ intent: 'combine', answer: data.error || 'Those codes could not be combined.', aiError: null, event: null, combine: { ...data, sourceCodes: intent.codes } });
+  }
+  const left = [];
+  if (data.started?.length) left.push(`${data.started.length} started leg(s) were left out`);
+  if (data.duplicates?.length) left.push(`${data.duplicates.length} duplicate(s) were kept once`);
+  return json({
+    intent: 'combine',
+    answer: `Combined ${data.sourceCodes.length} SportyBet slips into ${data.legs.length} legs at ${oddsText(data.combined)} odds.${left.length ? ` ${left.join('; ')}.` : ''} SportyBet: ${data.bookingCode.code}. No bet was placed.`,
+    aiError: null,
+    event: null,
+    combine: data,
+  });
+}
+
+async function askRisk(request, env, intent) {
+  const { ok, data } = await callInternal(request, env, '/api/slip', handleSlip, { code: intent.code });
+  if (!ok || !data.resolved) {
+    return json({ intent: 'risk', answer: data.message || data.error || `I couldn't read ${intent.code}.`, aiError: null, event: null });
+  }
+  // Rank legs by how much the data argues against them, then by how far the
+  // price sits from the slip's own average: the leg most likely to cut it.
+  const weight = (leg) => (leg.flags || []).reduce((sum, flag) => sum + (flag.level === 'avoid' ? 3 : flag.level === 'caution' ? 1 : 0), 0);
+  const ranked = [...data.legs]
+    .map((leg) => ({ leg, score: weight(leg), implied: Number(leg.odds) > 1 ? 1 / Number(leg.odds) : 1 }))
+    .sort((a, b) => b.score - a.score || a.implied - b.implied);
+  const riskiest = ranked.filter((row) => row.score > 0).slice(0, 3);
+  const single = data.legs.length === 1;
+  const pick = riskiest.length ? riskiest : ranked.slice(0, 1);
+  const describe = ({ leg }) => {
+    const reason = (leg.flags || []).find((flag) => flag.level === 'avoid')?.text
+      || (leg.flags || []).find((flag) => flag.level === 'caution')?.text
+      || `${data.legs.length === 1 ? 'priced at' : 'the longest price on the slip,'} ${Math.round(100 / Number(leg.odds || 1))}% implied`;
+    return `${leg.event} · ${leg.market || 'market'} · ${leg.selection || 'pick'} @ ${oddsText(leg.odds)}: ${String(reason).replace(/[.\s]+$/, '')}`;
+  };
+  const without = pick[0] && Number(pick[0].leg.odds) > 1 ? Number(data.combined) / Number(pick[0].leg.odds) : null;
+  const header = riskiest.length
+    ? `The leg carrying most risk in ${data.code} is ${describe(pick[0])}.`
+    : single
+      ? `${data.code} has one leg and nothing in the feed argues against it: ${describe(pick[0])}.`
+      : `Nothing in the feed argues against a leg in ${data.code}, so the weakest leg is the one the book rates least likely: ${describe(pick[0])}.`;
+  const more = riskiest.length > 1 ? ` Also watch: ${riskiest.slice(1).map(describe).join('; ')}.` : '';
+  const trimmed = without && !single ? ` Drop it and the slip pays ${oddsText(without)}.` : '';
+  const cover = data.analysedCount === data.legs.length
+    ? ` ${single ? 'The leg has' : `All ${data.legs.length} legs have`} feed research behind it.`
+    : single || !data.analysedCount
+      ? ` No feed research matched ${single ? 'this leg' : 'any leg'}; only the book price is known.`
+      : ` ${data.analysedCount} of ${data.legs.length} legs had feed research; the rest are price-only.`;
+  return json({
+    intent: 'risk',
+    answer: `${header}${more}${trimmed}${cover}${data.ai?.summary ? ` ${data.ai.summary}` : ''}`.slice(0, 1800),
+    aiError: data.aiError || null,
+    event: null,
+    slip: {
+      code: data.code,
+      combined: data.combined,
+      legs: data.legs.length,
+      analysedCount: data.analysedCount,
+      impliedWinChance: data.structure?.impliedWinChance ?? null,
+      risky: pick.map(({ leg, score }) => ({
+        event: leg.event,
+        market: leg.market,
+        selection: leg.selection,
+        odds: leg.odds,
+        level: score >= 3 ? 'avoid' : score > 0 ? 'caution' : 'longest',
+        flags: (leg.flags || []).map((flag) => flag.text).slice(0, 3),
+      })),
+    },
+  });
+}
+
+async function askSplit(request, env, intent) {
+  const { ok, data } = await callInternal(request, env, '/api/split', handleSplit, { code: intent.code, windowMinutes: intent.windowMinutes });
+  if (!ok) return json({ intent: 'split', answer: data.error || `I couldn't split ${intent.code}.`, aiError: null, event: null });
+  const span = intent.windowMinutes === 0 ? 'identical kickoff times'
+    : intent.windowMinutes % 60 === 0 ? `${intent.windowMinutes / 60}-hour kickoff windows`
+      : `${intent.windowMinutes}-minute kickoff windows`;
+  const made = data.groups.filter((group) => group.bookingCode).length;
+  const lines = data.groups.map((group) => {
+    const when = group.from
+      ? `${new Date(group.from).toLocaleTimeString('en-GB', { timeZone: 'Africa/Lagos', hour: '2-digit', minute: '2-digit' })} WAT`
+      : 'unknown kickoff';
+    return `${when}: ${group.legs.length} leg(s) at ${oddsText(group.combined)}${group.bookingCode ? ` → ${group.bookingCode.code}` : ''}`;
+  });
+  const startedNote = data.started.length ? ` ${data.started.length} started leg(s) were left out.` : '';
+  return json({
+    intent: 'split',
+    answer: `Split ${intent.code} into ${data.groups.length} slip(s) by ${span}; ${made} new SportyBet code(s) created.${startedNote}\n${lines.join('\n')}\nNo bet was placed.`,
+    aiError: null,
+    event: null,
+    split: data,
+  });
+}
+
 function askLeagueKeys(sport, question) {
   const text = String(question || '').toLowerCase();
   const inferred = /\b(basketball|nba)\b/.test(text) ? 'nba'
@@ -1272,48 +1557,43 @@ async function handleAsk(request, env) {
 
   const question = String(body.question || '').slice(0, 400).trim();
   if (!question) return json({ error: 'Ask a question first' }, 400);
-  const trimRequest = parseAskTrimRequest(question);
+  const contextCodes = Array.isArray(body.contextCodes) ? body.contextCodes.slice(-4).map(String) : [];
+  const intent = parseAskIntent(question, contextCodes);
+  if (intent?.kind === 'convert') return askConvert(request, env, intent);
+  if (intent?.kind === 'combine') return askCombine(request, env, intent);
+  if (intent?.kind === 'risk') return askRisk(request, env, intent);
+  if (intent?.kind === 'split') return askSplit(request, env, intent);
+  const trimRequest = intent?.kind === 'trim' ? { code: intent.code, target: intent.target } : parseAskTrimRequest(question);
   if (trimRequest) {
-    const targetUrl = new URL(request.url);
-    targetUrl.pathname = '/api/trim';
-    const trimResponse = await handleTrim(new Request(targetUrl, {
-      method: 'POST',
-      headers: {
-        origin: request.headers.get('origin') || targetUrl.origin,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(trimRequest),
-    }), env);
-    const trim = await trimResponse.json().catch(() => ({}));
-    if (!trimResponse.ok) return json({ error: trim.error || 'Could not trim the slip' }, trimResponse.status);
+    const { ok, status, data: trim } = await callInternal(request, env, '/api/trim', handleTrim, trimRequest);
+    if (!ok) return json({ error: trim.error || 'Could not trim the slip' }, status);
     const result = Number(trim.combined).toFixed(2);
     const reached = trim.reached ? 'met' : 'did not reach';
     const codeStatus = trim.bookingCode
       ? 'A new SportyBet code is ready to load and review; no bet was placed.'
       : 'No new SportyBet code was created.';
     const answer = `I trimmed ${trimRequest.code} to ${result} combined odds, ${reached} the ${trimRequest.target} target, and kept ${trim.kept.length} leg(s). ${codeStatus}`;
-    return json({ answer, aiError: null, event: null, trim });
+    return json({ intent: 'trim', answer, aiError: null, event: null, trim });
   }
   const sport = String(body.sport || 'all').toLowerCase();
-  const buildRequest = parseAskBuildRequest(question);
-  const explicitFootball = sport === 'football' || /\b(football|soccer)\b/i.test(question);
-  const teamQuery = askTeamQuery(question);
+  const buildRequest = parseAskBuildRequest(question)
+    || (intent?.kind === 'build' && intent.target <= 5000 ? { target: intent.target, marketPreference: 'any' } : null);
+  // Codes can only be minted for SportyBet football, so a build with no other
+  // sport named is a football build rather than a refusal.
+  const otherSportNamed = /\b(basketball|nba|hockey|nhl|baseball|mlb|nfl|american football|tennis)\b/i.test(question);
+  const explicitFootball = sport === 'football'
+    || /\b(football|soccer)\b/i.test(question)
+    || (sport === 'all' && !otherSportNamed);
+  const teamQuery = askTeamQuery(question)
+    .split(' ')
+    .filter((token) => token && !/^(tonight|weekend|sure|banker|need|want|safe|safest|best|odd|conservative|please|code|sportybet|sporty|good)$/.test(token))
+    .join(' ');
   if (buildRequest && !teamQuery && explicitFootball) {
-    const targetUrl = new URL(request.url);
-    targetUrl.pathname = '/api/build';
-    const buildResponse = await handleBuild(new Request(targetUrl, {
-      method: 'POST',
-      headers: {
-        origin: request.headers.get('origin') || targetUrl.origin,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({
-        ...buildRequest,
-        day: String(body.day || '').slice(0, 10),
-      }),
-    }), env);
-    const build = await buildResponse.json().catch(() => ({}));
-    if (!buildResponse.ok) return json({ error: build.error || 'Could not build a slip' }, buildResponse.status);
+    const { ok, status, data: build } = await callInternal(request, env, '/api/build', handleBuild, {
+      ...buildRequest,
+      day: String(body.day || '').slice(0, 10),
+    });
+    if (!ok) return json({ error: build.error || 'Could not build a slip' }, status);
     const answer = build.bookingCode
       ? `I built a verified SportyBet football slip at ${Number(build.combined).toFixed(2)} combined odds${build.reachedTarget ? `, meeting your ${build.target} target` : `; the ${build.target} target was not reached`}. Check every leg and price before loading it.`
       : build.bookingCodeMessage || 'I could not create a verified booking code from the available markets.';
@@ -1396,8 +1676,8 @@ async function handleAsk(request, env) {
   }
 
   const fixture = selected ? { id: selected.id, name: selected.name, start: selected.start } : null;
-  if (!env.OPENAI_API_KEY) {
-    return json({ answer: null, aiError: 'OPENAI_API_KEY is not configured', event: fixture });
+  if (!aiConfigured(env)) {
+    return json({ answer: null, aiError: 'ANTHROPIC_API_KEY is not configured', event: fixture });
   }
 
   try {
@@ -1992,7 +2272,7 @@ async function handleSlip(request, env) {
   const beforeAi = Date.now();
   let ai = null;
   let aiError = null;
-  if (env.OPENAI_API_KEY) {
+  if (aiConfigured(env)) {
     try {
       ai = readAiJson(await aiCall(
         env,
@@ -2665,6 +2945,102 @@ async function handleCombine(request) {
     console.error('SportyBet combination failed:', error);
     return json({ error: String(error?.message || 'SportyBet could not create the combined code.'), duplicates, started }, 422);
   }
+}
+
+/* ------------------------------------------------------- split by kickoff */
+
+/** Group legs by kickoff. A group opens at its first kickoff and takes every
+ * later leg that starts within `windowMinutes` of it; 0 means identical
+ * kickoff times only. Legs without a kickoff form their own group. Pure. */
+export function groupLegsByKickoff(legs, windowMinutes = 0) {
+  const windowMs = Math.max(0, Number(windowMinutes) || 0) * 60_000;
+  const timed = legs
+    .map((leg, index) => ({ leg, index, at: Date.parse(leg.kickoff || '') }))
+    .filter((row) => Number.isFinite(row.at))
+    .sort((a, b) => a.at - b.at || a.index - b.index);
+  const groups = [];
+  for (const row of timed) {
+    const current = groups[groups.length - 1];
+    if (current && row.at - current.startAt <= windowMs) {
+      current.rows.push(row);
+      current.endAt = row.at;
+    } else {
+      groups.push({ startAt: row.at, endAt: row.at, rows: [row] });
+    }
+  }
+  const untimed = legs.map((leg, index) => ({ leg, index })).filter((row) => !Number.isFinite(Date.parse(row.leg.kickoff || '')));
+  const shaped = groups.map((group) => ({
+    from: new Date(group.startAt).toISOString(),
+    to: new Date(group.endAt).toISOString(),
+    legs: group.rows.map((row) => row.leg),
+  }));
+  if (untimed.length) shaped.push({ from: null, to: null, legs: untimed.map((row) => row.leg) });
+  return shaped;
+}
+
+async function handleSplit(request) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  const code = extractBookingCode(body.code).slice(0, 24);
+  if (!code || !CODE_SHAPE.test(code)) return json({ error: 'Paste a valid SportyBet code or share link.' }, 400);
+  const windowMinutes = Math.min(24 * 60, Math.max(0, Math.round(Number(body.windowMinutes ?? 60) || 0)));
+  const mint = body.mint !== false;
+
+  let resolved;
+  try {
+    resolved = await resolveSportyCode(code);
+  } catch (error) {
+    console.error('Split lookup failed:', error);
+    return json({ error: 'The SportyBet slip reader is unavailable right now. Try again shortly.' }, 502);
+  }
+  if (!resolved.ok) return json({ error: `The SportyBet reader could not resolve ${code}. Only SportyBet codes can be split right now.` }, 400);
+
+  const now = Date.now();
+  const started = resolved.legs.filter((leg) => leg.kickoff && Date.parse(leg.kickoff) <= now);
+  const open = resolved.legs.filter((leg) => !started.includes(leg));
+  if (!open.length) return json({ error: 'Every match on this slip has already started, so there is nothing to split.', started: started.map((leg) => leg.event) }, 422);
+
+  const grouped = groupLegsByKickoff(open, windowMinutes);
+  const groups = [];
+  for (const group of grouped) {
+    const combined = group.legs.reduce((total, leg) => total * (Number(leg.odds) || 1), 1);
+    const row = {
+      from: group.from,
+      to: group.to,
+      combined: Number(combined.toFixed(2)),
+      legs: group.legs.map(({ event, market, selection, odds, kickoff }) => ({ event, market, selection, odds, kickoff })),
+      bookingCode: null,
+      error: null,
+    };
+    const selections = group.legs.map((leg) => leg.sourceSelection).filter((sel) => sel?.eventId && sel?.marketId && sel?.outcomeId);
+    if (!mint) {
+      // preview only
+    } else if (selections.length !== group.legs.length) {
+      row.error = 'A leg in this group has no native selection IDs, so no code was created.';
+    } else if (selections.length > 20) {
+      row.error = 'More than 20 selections; SportyBet share codes are limited to 20.';
+    } else {
+      try {
+        row.bookingCode = await createSportyBetBookingCode(selections);
+      } catch (error) {
+        row.error = String(error?.message || 'SportyBet could not create this code.').slice(0, 200);
+      }
+    }
+    groups.push(row);
+  }
+
+  return json({
+    sourceCode: code,
+    windowMinutes,
+    groups,
+    started: started.map((leg) => leg.event || 'Started event'),
+    note: 'Each group is a separate SportyBet code holding the legs that kick off together. Prices may have moved; check each slip before staking. No bet was placed.',
+  });
 }
 
 /* --------------------------------------------------------------- helpers */
@@ -3950,8 +4326,8 @@ async function buildReport(env, event) {
   if (!event.market) {
     notes.push('No moneyline prices were published yet, so probabilities are unavailable.');
   }
-  if (!env.OPENAI_API_KEY) {
-    notes.push('AI narrative is off. Add OPENAI_API_KEY to enable it — market numbers are computed either way.');
+  if (!aiConfigured(env)) {
+    notes.push('AI narrative is off. Add ANTHROPIC_API_KEY to enable it — market numbers are computed either way.');
   }
 
   return {
@@ -4052,9 +4428,7 @@ function localPublicLimit(key, max = PUBLIC_CONVERT_PER_MINUTE, windowMs = 60_00
 }
 
 async function publicConvertAllowed(env, request) {
-  const client = request.headers.get('cf-connecting-ip')
-    || (request.headers.get('x-forwarded-for') || '').split(',')[0].trim()
-    || 'unknown-client';
+  const client = clientIp(request) || 'unknown-client';
   if (env.PUBLIC_RATE_LIMITER) {
     try {
       const { success } = await env.PUBLIC_RATE_LIMITER.limit({ key: `convert:${client}` });
@@ -4194,28 +4568,44 @@ async function handlePublicConvert(request, fromRaw, toRaw, codeRaw, wantsJson) 
   return send(payload.ok ? 200 : (response.status || 422), payload);
 }
 
+const AI_ROUTES = new Set(['/api/research', '/api/ask', '/api/slip', '/api/convert-code', '/api/combine', '/api/trim', '/api/build', '/api/split']);
+
+function clientIp(request) {
+  return request.headers.get('x-real-ip')
+    || (request.headers.get('x-forwarded-for') || '').split(',')[0].trim()
+    || request.headers.get('cf-connecting-ip')
+    || '';
+}
+
+/* An injected limiter (anything with `limit({ key }) -> { success }`, e.g. an
+ * Upstash/KV adapter) wins. Without one, a per-instance counter applies; it is
+ * approximate on serverless, and skipped when the client cannot be identified. */
+async function withinLimit(limiter, key, localKey, client, max) {
+  if (limiter) {
+    try {
+      const { success } = await limiter.limit({ key });
+      return success;
+    } catch {
+      return true;
+    }
+  }
+  if (!client) return true;
+  return localPublicLimit(localKey, max);
+}
+
 async function route(request, env) {
   const url = new URL(request.url);
   const { pathname } = url;
 
   if (pathname.startsWith('/api/') && request.method !== 'OPTIONS') {
-    const client = request.headers.get('CF-Connecting-IP') || 'unknown-client';
-    const key = `${client}:${pathname}`;
-    if (env.API_RATE_LIMITER) {
-      const { success } = await env.API_RATE_LIMITER.limit({ key });
-      if (!success) {
-        return rateLimitError('Too many requests. Please wait a minute and try again.');
-      }
+    const client = clientIp(request);
+    const key = `${client || 'unknown-client'}:${pathname}`;
+    const aiRoute = AI_ROUTES.has(pathname);
+    if (!(await withinLimit(env.API_RATE_LIMITER, key, `api:${key}`, client, 120))) {
+      return rateLimitError('Too many requests. Please wait a minute and try again.');
     }
-
-    if (
-      env.AI_RATE_LIMITER &&
-      ['/api/research', '/api/ask', '/api/slip', '/api/convert-code', '/api/combine', '/api/trim', '/api/build'].includes(pathname)
-    ) {
-      const { success } = await env.AI_RATE_LIMITER.limit({ key });
-      if (!success) {
-        return rateLimitError('The research service is busy. Please wait a minute before trying again.');
-      }
+    if (aiRoute && !(await withinLimit(env.AI_RATE_LIMITER, key, `ai:${key}`, client, 10))) {
+      return rateLimitError('The research service is busy. Please wait a minute before trying again.');
     }
   }
 
@@ -4230,8 +4620,8 @@ async function route(request, env) {
     return json({
       ok: true,
       name: 'Sport Analyst',
-      ai: Boolean(env.OPENAI_API_KEY),
-      model: env.OPENAI_API_KEY ? (env.AI_MODEL || 'gpt-4o-mini') : null,
+      ai: aiConfigured(env),
+      model: aiConfigured(env) ? aiModel(env) : null,
       oddsProvider: 'sportybet',
       extraBooks: env.ODDS_API_KEY ? 'the-odds-api' : null,
       platforms: PLATFORMS,
@@ -4251,6 +4641,7 @@ async function route(request, env) {
   if (pathname === '/api/combine' && request.method === 'POST') return handleCombine(request);
   if (pathname === '/api/trim' && request.method === 'POST') return handleTrim(request, env);
   if (pathname === '/api/build' && request.method === 'POST') return handleBuild(request, env);
+  if (pathname === '/api/split' && request.method === 'POST') return handleSplit(request);
 
   if (pathname.startsWith('/api/')) return json({ error: 'Not found' }, 404);
 

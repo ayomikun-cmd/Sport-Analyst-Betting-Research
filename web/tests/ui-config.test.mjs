@@ -10,21 +10,22 @@ import {
   recordMetrics,
 } from '../public/record-store.js';
 
-test('AI provider defaults are consistent', async () => {
+test('Claude model defaults are consistent', async () => {
   const [envExample, setKey, worker] = await Promise.all([
     readFile('.env.example', 'utf8'),
     readFile('scripts/set-key.mjs', 'utf8'),
     readFile('worker.js', 'utf8'),
   ]);
-  const endpoint = 'https://freebuff.com/api/v1/paid';
-  const model = 'gpt-4o-mini';
+  for (const text of [envExample, setKey, worker]) assert.match(text, /claude-opus-5-5/);
+  for (const text of [envExample, setKey]) assert.match(text, /ANTHROPIC_API_KEY/);
+  assert.doesNotMatch(worker, /OPENAI_API_KEY|chat\/completions/);
+});
 
-  assert.match(envExample, new RegExp(endpoint));
-  assert.match(envExample, new RegExp(model));
-  assert.match(setKey, new RegExp(endpoint));
-  assert.match(setKey, new RegExp(model));
-  assert.match(worker, new RegExp(endpoint));
-  assert.match(worker, new RegExp(model));
+test('Vercel routes every dynamic path to the function', async () => {
+  const config = JSON.parse(await readFile('vercel.json', 'utf8'));
+  const sources = config.rewrites.map((row) => row.source);
+  assert.deepEqual(sources, ['/api/:path*', '/convert/:path*', '/go/:path*']);
+  assert.equal(config.outputDirectory, 'public');
 });
 
 test('mobile and accessible navigation are present', async () => {
@@ -138,7 +139,7 @@ test('configured rate limiters reject with 429 before route work', async () => {
   };
   const response = await worker.fetch(
     new Request('https://sport-analyst.example/api/health', {
-      headers: { 'CF-Connecting-IP': '203.0.113.8' },
+      headers: { 'x-forwarded-for': '203.0.113.8' },
     }),
     { API_RATE_LIMITER: limiter },
   );
@@ -155,7 +156,7 @@ test('AI routes use the additional AI rate limit', async () => {
   const response = await worker.fetch(
     new Request('https://sport-analyst.example/api/ask', {
       method: 'POST',
-      headers: { 'CF-Connecting-IP': '203.0.113.8', 'content-type': 'application/json' },
+      headers: { 'x-forwarded-for': '203.0.113.8', 'content-type': 'application/json' },
       body: JSON.stringify({ question: 'Explain the market' }),
     }),
     {
@@ -169,4 +170,14 @@ test('AI routes use the additional AI rate limit', async () => {
     ['api', { key: '203.0.113.8:/api/ask' }],
     ['ai', { key: '203.0.113.8:/api/ask' }],
   ]);
+});
+
+test('the Vercel entry restores the original path from the rewrite', async () => {
+  const { GET } = await import('../api/index.js');
+  const response = await GET(new Request('https://sport-analyst.example/api/index?__path=/api/health'));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.name, 'Sport Analyst');
+  const redirect = await GET(new Request('https://sport-analyst.example/api/index?__path=/go/sportybet/ABC123'));
+  assert.equal(redirect.status, 302);
 });

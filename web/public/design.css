@@ -352,6 +352,10 @@ main.wrap { padding-top: 10px; }
 .ask { padding: clamp(15px, 3vw, 21px); }
 .ask-scope { display: grid; grid-template-columns: auto minmax(180px, 260px); align-items: center; gap: 10px; margin-bottom: 14px; }
 .ask-scope .label { color: var(--muted); font-size: 11px; }
+.ask-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.ask-top .ask-scope { margin-bottom: 0; }
+.ask-message > div, .ask-message > p { white-space: normal; margin-top: 10px; }
+@media (max-width: 520px) { .ask-scope { grid-template-columns: 1fr; } .ask-top { align-items: stretch; } }
 .ask-thread { display: grid; gap: 10px; max-height: 460px; overflow-y: auto; margin-bottom: 14px; padding-right: 2px; }
 .ask-message { padding: 13px 15px; border: 1px solid var(--line); border-radius: 12px; color: #dcdce2; font-size: 13px; line-height: 1.65; white-space: pre-wrap; }
 .ask-message.user { margin-left: clamp(0px, 10vw, 90px); background: rgba(227, 6, 19, 0.08); border-color: rgba(227, 6, 19, 0.24); }

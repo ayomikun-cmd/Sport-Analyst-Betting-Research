@@ -3,16 +3,18 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Football-first market research: SportyBet prices, de-vigged probabilities, form and head-to-head context, grounded LLM narration.",
+  "description": "Football-first market research: SportyBet prices, de-vigged probabilities, form and head-to-head context, narrated by Claude.",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "dev": "node --env-file-if-exists=.env scripts/dev-server.mjs",
     "set-key": "node scripts/set-key.mjs",
-    "check-ai": "node scripts/check-ai.mjs",
-    "check": "node --check worker.js && node --check public/app.js && node --check public/record-store.js",
+    "check-ai": "node --env-file-if-exists=.env scripts/check-ai.mjs",
+    "check": "node --check worker.js && node --check api/index.js && node --check scripts/dev-server.mjs && node --check public/app.js && node --check public/record-store.js",
     "test": "node --test tests/*.test.mjs"
   },
-  "devDependencies": {
-    "wrangler": "^4.42.0"
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

@@ -369,8 +369,10 @@ html { scroll-behavior: smooth; }
   color-scheme: dark;
 }
 
-.trim-row { display: flex; gap: 8px; margin-top: 10px; }
-.trim-row .input { max-width: 230px; }
+.trim-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.trim-row .input { flex: 1 1 160px; max-width: 230px; }
+.trim-row .select { flex: 0 1 170px; width: auto; }
+.trim-row .btn { white-space: nowrap; }
 
 /* ----------------------------------------------------------------- board */
 

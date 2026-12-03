@@ -6,6 +6,7 @@ __pycache__/
 .venv/
 site-packages/
 node_modules/
-.wrangler/
+.vercel/
 assets/xy/
 /injected/
+.env

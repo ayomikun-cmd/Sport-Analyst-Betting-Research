@@ -4,8 +4,8 @@
 
 Sport Analyst is a football-first betting research workspace for Nigerian punters.
 It reads live prices from SportyBet, de-vigs them into fair probabilities in the
-worker, and sets each fixture against current form, head-to-head history and
-corners per game. A language model narrates the numbers; it never produces them.
+server, and sets each fixture against current form, head-to-head history and
+corners per game. Claude (Anthropic's API) narrates the numbers; it never produces them.
 
 The product rule is simple: **every number shown is computed from a feed, and
 every gap is named out loud.** When the data cannot support a claim, the app says
@@ -30,9 +30,9 @@ so instead of filling the space with confident-sounding text.
 | Leg research | Each pick checked against price, form, H2H and corners, with reasons |
 | Avoid list | Legs the data argues against, named rather than buried |
 | Trim to a target | Keeps the safest legs until a combined price is reached, swaps a pick for a safer market when the book leans against it, lists swaps and cuts, and creates a new SportyBet code when all kept picks are bookable |
-| Split by kickoff | Groups a slip by the hour each match starts |
+| Split by kickoff | Splits a SportyBet slip into one new code per kickoff window (same kickoff, 1h, 2h, 3h or 12h); started legs are left out and listed. Also works from Ask: "4K9TZQ split by kickoff time" or "split this into 2 hour groups" |
 | Build a slip | "Give me 10 odds" → compares SportyBet match result, double chance, half-point handicaps, half-step goal totals, both-teams-to-score and win-to-nil markets; creates a native code when every chosen market is bookable |
-| Ask desk | Plain-English questions answered from the same computed numbers |
+| Ask desk | One chat for every job: paste a code and say *convert*, *trim to 20 odds*, *combine*, or *which leg is risky?*; ask for *10 odds for tonight*; or ask a research question. Follow-ups like "safest 20 odds from this" reuse the last code in the thread, which is kept in this browser across reloads |
 | Slip lab | Audit, convert at equivalent odds, EV and Kelly stake sizing |
 | My record | Local bet log with settled ROI and win rate |
 
@@ -44,7 +44,7 @@ so instead of filling the space with confident-sounding text.
 - **Booking codes:** SportyBet's own slip endpoint (`/orders/share/<code>`).
 - **SportyBet code generation:** SportyBet's share endpoint (`POST /orders/share`); creates a loadable slip code only, never places a bet.
 - **Form, head-to-head, corners:** ESPN team feeds and match summaries.
-- **Narration:** an OpenAI-compatible gateway, configured with `AI_BASE_URL`, `AI_MODEL` and `OPENAI_API_KEY`.
+- **Narration:** Anthropic's Claude API (`claude-opus-5-5` by default), via the official `@anthropic-ai/sdk`. Set `ANTHROPIC_API_KEY`; `ANTHROPIC_MODEL` overrides the model.
 
 The model receives a DATA block and is instructed to quote it exactly. It has no
 permission to invent a referee, an injury, a line-up or a price.
@@ -86,11 +86,12 @@ permission to invent a referee, an injury, a line-up or a price.
 
 ```bash
 npm install
-cp .env.example .env      # add AI keys if you want narration
+cp .env.example .env      # add ANTHROPIC_API_KEY if you want narration
 npm run dev               # http://127.0.0.1:8787
+npm run check-ai          # confirms the key and model work
 ```
 
-No key is required to browse prices. Without `OPENAI_API_KEY` the market tables
+No key is required to browse prices. Without `ANTHROPIC_API_KEY` the market tables
 still work and the AI panels report that narration is disabled.
 
 Run `npm test` for focused checks and `npm run check` for JavaScript syntax validation.
@@ -105,17 +106,25 @@ Settled ROI excludes open stakes, while total staked still includes them.
 
 `migrations/0001_manual_tipster_feed.sql` defines the initial D1 schema for
 profiles, follows, manual slip posts and their legs, stars, comments and custom
-feed filters. It is not wired into the Worker yet: a D1 binding and authenticated
-user identity must be configured before social feed routes can safely read or
-write this data.
+feed filters. It is not wired into the app yet: a SQL database (for example
+Vercel Postgres/Neon, after porting the schema) and authenticated user identity must be
+configured before social feed routes can safely read or write this data.
 
-Cloudflare rate limits are approximate per location and per client IP + API route:
-120 requests/minute for API routes and an additional 10/minute for research,
-Ask, slip reading, conversion, combining, trimming and building. Change the two `namespace_id` values in
-`wrangler.toml` if they are already used by another rate-limit binding in your account.
+## Deploy on Vercel
 
-Deploy with Wrangler (`npm run deploy`) or the Freebuff Sites deployer. Static
-assets live in `public/`; all routes and adapters live in `worker.js`.
+Import the repository in Vercel and set **Root Directory** to `web`. No build
+step is needed: `public/` is served as static files and `api/index.js` is a
+Vercel Function that hands every `/api/*`, `/convert/*` and `/go/*` request to
+the handler in `worker.js` (see `vercel.json`). Add `ANTHROPIC_API_KEY` (and
+optionally `ANTHROPIC_MODEL`, `ODDS_API_KEY`) under Project Settings →
+Environment Variables. Functions may run up to 60 seconds, which slip research needs.
+
+Rate limits: 120 requests/minute per client IP and API route, plus 10/minute for
+research, Ask, slip reading, conversion, combining, trimming, building and
+splitting. On Vercel these counters live in each function instance, so they are
+approximate; for strict limits pass a shared limiter (anything with
+`limit({ key }) → { success }`, such as an Upstash Redis adapter) as
+`API_RATE_LIMITER` / `AI_RATE_LIMITER` in the env given to the handler.
 
 ---
 
@@ -123,13 +132,14 @@ assets live in `public/`; all routes and adapters live in `worker.js`.
 
 ```
 worker.js              all routes, feed adapters, maths, prompts
+api/index.js           Vercel Function entry that calls worker.js
+vercel.json            rewrites and function settings
 public/index.html      the app shell
 public/style.css       red/black theme, motion, layout
 public/app.js          client logic: feed, days, research, slip, build
 public/img/logo.svg    the shield mark
 migrations/            D1 schema for the planned manual tipster feed
-scripts/               AI key checks and setup helpers
-web/                   the Worker build published from this repo
+scripts/               dev server, Claude key check and setup helpers
 ```
 
 The original Reflex/Python research app remains in `app/`, `db_migrations/` and

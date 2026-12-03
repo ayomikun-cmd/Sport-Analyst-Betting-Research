@@ -162,6 +162,7 @@ async function boot() {
   loadFeed(state.sport);
   renderRecord();
   bind();
+  loadAskThread();
   observeReveals();
 }
 
@@ -732,9 +733,103 @@ function renderAskThread() {
       ${!trim.bookingCode && trim.bookingCodeMessage ? `<p class="booking-note">${escapeHtml(trim.bookingCodeMessage)}</p>` : ''}
       <div class="legs">${trim.kept.map((leg) => `<div class="leg${leg.swapped ? ' risk-ok' : ''}"><span>${escapeHtml(leg.event || '')}<br /><span class="hint">${escapeHtml(leg.market || 'Market')} · ${escapeHtml(leg.selection || 'pick')}</span>${leg.swapped ? `<span class="swap-from">was ${escapeHtml(leg.from.market || '')} · ${escapeHtml(leg.from.selection || '')} @ ${price(leg.from.odds)}</span>` : ''}</span><span class="leg-price">${price(leg.odds)}</span><span class="tag">${leg.implied}%</span></div>`).join('')}</div>
       ${trim.note ? `<p class="hint">${escapeHtml(trim.note)}</p>` : ''}` : '';
-    return `<article class="ask-message ${role}"><span class="who">${label}</span>${escapeHtml(message.content)}${buildHtml}${trimHtml}</article>`;
+    const simpleLegs = (legs) => (legs?.length ? `<div class="legs">${legs.map((leg) => `<div class="leg"><span>${escapeHtml(leg.event || '')}<br /><span class="hint">${escapeHtml(leg.market || 'Market')} · ${escapeHtml(leg.selection || 'pick')}</span></span><span class="leg-price">${price(leg.odds)}</span></div>`).join('')}</div>` : '');
+    const convertHtml = (message.conversions || []).map((row) => `
+      <div class="verdict"><b>${row.combined == null ? '—' : price(row.combined)}</b><span>${escapeHtml(row.code)}${row.sourceBook ? ` · ${escapeHtml(row.sourceBook)}` : ''} → SportyBet${Array.isArray(row.perLeg) ? ` · ${row.perLeg.filter((leg) => leg.status === 'carried').length} of ${row.perLeg.length} legs carried` : ''}</span></div>
+      ${bookingCodeHtml(row.bookingCode)}
+      ${row.bookingCode ? '' : `<p class="booking-note">${escapeHtml(row.error || 'No code was created.')}</p>`}
+      ${(row.skipped || []).length ? `<div class="warn-line"><b>${row.skipped.length} not carried</b><span>${row.skipped.map((leg) => escapeHtml(leg.event || 'Leg')).join(' · ')} — open the Convert panel to pick a swap.</span></div>` : ''}`).join('');
+    const combine = message.combine;
+    const combineHtml = combine?.bookingCode ? `
+      <div class="verdict"><b>${price(combine.combined)}</b><span>combined odds · ${combine.legs.length} legs from ${combine.sourceCodes.length} codes</span></div>
+      ${bookingCodeHtml(combine.bookingCode)}
+      ${combine.started?.length ? `<div class="warn-line"><b>Started, left out</b><span>${combine.started.map(escapeHtml).join(' · ')}</span></div>` : ''}
+      ${combine.duplicates?.length ? `<div class="warn-line"><b>Duplicates kept once</b><span>${combine.duplicates.map(escapeHtml).join(' · ')}</span></div>` : ''}
+      ${simpleLegs(combine.legs)}` : '';
+    const slip = message.slip;
+    const riskHtml = slip ? `
+      <div class="verdict"><b>${price(slip.combined)}</b><span>${escapeHtml(slip.code)} · ${slip.legs} legs · ${slip.analysedCount} researched${slip.impliedWinChance != null ? ` · ${Number(slip.impliedWinChance).toFixed(1)}% implied at book prices` : ''}</span></div>
+      <div class="legs">${slip.risky.map((leg) => `<div class="leg ${leg.level === 'avoid' ? 'risk-high' : 'risk-mid'}"><span>${escapeHtml(leg.event || '')}<br /><span class="hint">${escapeHtml(leg.market || 'Market')} · ${escapeHtml(leg.selection || 'pick')}</span>${leg.flags.length ? `<span class="hint">${leg.flags.map(escapeHtml).join(' · ')}</span>` : ''}</span><span class="leg-price">${price(leg.odds)}</span><span class="tag ${leg.level === 'avoid' ? 'bad' : 'warn'}">${escapeHtml(leg.level)}</span></div>`).join('')}</div>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
+        <button class="chip" type="button" data-q="Trim this slip to the safest 10 odds">Trim to 10 odds</button>
+        <button class="chip" type="button" data-q="Convert this slip to SportyBet">Re-issue code</button>
+        <button class="chip" type="button" data-q="Split this slip by kickoff time">Split by kickoff</button>
+      </div>` : '';
+    // The message box keeps the reply's line breaks (pre-wrap), so strip the
+    // template's own whitespace between card elements.
+    const cards = `${buildHtml}${trimHtml}${convertHtml}${combineHtml}${riskHtml}${splitGroupsHtml(message.split)}`.replace(/>\s+</g, '><').trim();
+    return `<article class="ask-message ${role}"><span class="who">${label}</span>${escapeHtml(message.content)}${cards}</article>`;
   }).join('');
   thread.scrollTop = thread.scrollHeight;
+  saveAskThread();
+}
+
+function splitGroupsHtml(split) {
+  if (!split?.groups?.length) return '';
+  const when = (group) => (group.from
+    ? new Date(group.from).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+      + (group.to && group.to !== group.from ? `–${new Date(group.to).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '')
+    : 'Kickoff unknown');
+  return `${split.groups.map((group) => `<div class="split-group">
+      <div class="split-head"><b>${escapeHtml(when(group))}</b><span>${group.legs.length} legs · ${price(group.combined)}</span></div>
+      <ul class="res-list">${group.legs.map((leg) => `<li><span>${escapeHtml(leg.event || '')} · ${escapeHtml(leg.selection || '')}</span><b>${price(leg.odds)}</b></li>`).join('')}</ul>
+      ${bookingCodeHtml(group.bookingCode)}
+      ${group.error ? `<p class="booking-note">${escapeHtml(group.error)}</p>` : ''}
+    </div>`).join('')}
+    ${split.started?.length ? `<div class="warn-line"><b>Started, left out</b><span>${split.started.map(escapeHtml).join(' · ')}</span></div>` : ''}`;
+}
+
+/* The thread and the codes in it survive a reload, so "trim this slip" still
+ * knows which slip. Browser storage only; it never leaves this device. */
+const ASK_STORE_KEY = 'sa-ask-thread-v1';
+const ASK_WELCOME = '<div class="ask-message assistant"><span class="who">analyst</span>Paste a booking code and say what you want: convert it, trim it to a target, combine it with another code, or ask which leg is risky. Or ask for a fresh slip at the odds you want. I won\u2019t invent odds or promise outcomes.</div>';
+const ASK_CODE_PATTERN = /\b[A-Za-z0-9]{5,12}\b/g;
+
+function codesInText(text) {
+  return (String(text || '').match(ASK_CODE_PATTERN) || [])
+    .filter((token) => /[a-z]/i.test(token) && /\d/.test(token) && !/^\d+(?:k|st|nd|rd|th|odds?|legs?|games?)$/i.test(token)
+      && !/^(?:bet9ja|1xbet|22bet)$/i.test(token))
+    .map((token) => token.toUpperCase());
+}
+
+function codesInMessage(message) {
+  if (message.role === 'user') return codesInText(message.content);
+  return [
+    message.slip?.code,
+    message.trim?.bookingCode?.code,
+    message.build?.bookingCode?.code,
+    message.combine?.bookingCode?.code,
+    ...(message.conversions || []).map((row) => row.bookingCode?.code),
+    ...(message.split?.groups || []).map((group) => group.bookingCode?.code),
+  ].filter(Boolean);
+}
+
+function askContextCodes() {
+  const codes = state.askMessages.flatMap(codesInMessage);
+  return [...new Set(codes.reverse())].reverse().slice(-4);
+}
+
+function saveAskThread() {
+  try {
+    localStorage.setItem(ASK_STORE_KEY, JSON.stringify(state.askMessages.slice(-30)));
+  } catch { /* storage unavailable: the thread just won't persist */ }
+}
+
+function loadAskThread() {
+  try {
+    const rows = JSON.parse(localStorage.getItem(ASK_STORE_KEY) || '[]');
+    if (Array.isArray(rows)) {
+      state.askMessages = rows.filter((row) => row && typeof row.content === 'string' && ['user', 'assistant'].includes(row.role));
+    }
+  } catch { state.askMessages = []; }
+  if (state.askMessages.length) renderAskThread();
+}
+
+function clearAskThread() {
+  state.askMessages = [];
+  state.askEvent = null;
+  try { localStorage.removeItem(ASK_STORE_KEY); } catch { /* ignore */ }
+  $('#ask-thread').innerHTML = ASK_WELCOME;
 }
 
 function askRequestBody(question) {
@@ -746,6 +841,7 @@ function askRequestBody(question) {
     sport: $('#ask-sport').value,
     day: state.day,
     eventId: state.askEvent?.id,
+    contextCodes: askContextCodes(),
     history,
   };
   let body = JSON.stringify(payload);
@@ -780,6 +876,10 @@ async function runAsk(question) {
       content: data.answer,
       build: data.build || null,
       trim: data.trim || null,
+      conversions: data.conversions || null,
+      combine: data.combine || null,
+      slip: data.slip || null,
+      split: data.split || null,
     });
     renderAskThread();
   } catch (error) {
@@ -1112,29 +1212,28 @@ function bind() {
     renderFeed();
   });
 
-  $('#split-run').addEventListener('click', () => {
-    const data = state.lastSlip;
+  $('#split-run').addEventListener('click', async () => {
+    const code = state.lastSlip?.resolved ? state.lastSlip.code : $('#slip-input').value.trim();
+    if (!code) return toast('Paste or open a code first');
     const out = $('#trim-out');
-    if (!data || !data.resolved) return toast('Open a code first');
-    const groups = {};
-    for (const leg of data.legs) {
-      const key = leg.kickoff ? new Date(leg.kickoff).toISOString().slice(0, 13) : 'unknown';
-      (groups[key] = groups[key] || []).push(leg);
-    }
-    const keys = Object.keys(groups).sort();
+    const button = $('#split-run');
     out.className = 'panel';
     out.hidden = false;
-    out.innerHTML = `<p class="label" style="margin:0 0 10px">Split by kickoff</p>` + keys.map((key) => {
-      const legs = groups[key];
-      const odds = legs.reduce((total, leg) => total * (leg.odds || 1), 1);
-      const when = key === 'unknown'
-        ? 'Kickoff unknown'
-        : new Date(`${key}:00:00Z`).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-      return `<div class="split-group">
-        <div class="split-head"><b>${escapeHtml(when)}</b><span>${legs.length} legs · ${price(odds)}</span></div>
-        <ul class="res-list">${legs.map((leg) => `<li><span>${escapeHtml(leg.event || '')} · ${escapeHtml(leg.selection || '')}</span><b>${price(leg.odds)}</b></li>`).join('')}</ul>
-      </div>`;
-    }).join('');
+    out.innerHTML = '<div class="skeleton" style="height:120px"></div>';
+    setBusy(button, true, 'Splitting…');
+    try {
+      const data = await api('/api/split', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code, windowMinutes: Number($('#split-window').value) }),
+      });
+      out.innerHTML = `<p class="label" style="margin:0 0 10px">Split by kickoff · ${data.groups.length} slip(s)</p>${splitGroupsHtml(data)}<p class="booking-note">${escapeHtml(data.note || '')}</p>`;
+    } catch (error) {
+      out.className = 'panel empty-state';
+      out.textContent = error.message;
+    } finally {
+      setBusy(button, false);
+    }
   });
 
   $('#build-run').addEventListener('click', async () => {
@@ -1289,15 +1388,34 @@ function bind() {
   });
 
   $('#ask-suggest').addEventListener('click', (event) => {
+    const fill = event.target.closest('[data-fill]');
+    if (fill) {
+      // Code-based jobs need the user's code, so drop the template in the box
+      // with the caret where the code goes instead of sending it half-empty.
+      const input = $('#ask-input');
+      const template = fill.dataset.fill;
+      const gap = template.indexOf('  ');
+      const caret = gap >= 0 ? gap + 1 : 0;
+      input.value = template;
+      input.focus();
+      input.setSelectionRange(caret, caret);
+      return;
+    }
     const chip = event.target.closest('[data-q]');
     if (!chip) return;
-    $('#ask-input').value = chip.dataset.q;
     runAsk(chip.dataset.q);
   });
 
   $('#ask-sport').addEventListener('change', () => { state.askEvent = null; });
 
+  $('#ask-new').addEventListener('click', clearAskThread);
+
   $('#ask-thread').addEventListener('click', async (event) => {
+    const followUp = event.target.closest('[data-q]');
+    if (followUp) {
+      runAsk(followUp.dataset.q);
+      return;
+    }
     const button = event.target.closest('[data-copy-code]');
     if (!button) return;
     try {
