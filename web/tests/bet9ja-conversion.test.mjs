@@ -538,3 +538,64 @@ test('a swapped Bet9ja leg carries the chosen price instead of being re-mapped',
     { eventId: 'sr:match:840001', marketId: '37', outcomeId: '794', specifier: 'total=4.5' },
   ]);
 });
+
+/** A 1X2 & Over/Under combo market, priced on one goal line. */
+const comboMarket = ({ id, total, homeUnderId, homeUnderOdds, homeOverId, homeOverOdds }) => ({
+  id,
+  desc: `1X2 & Over/Under ${total}`,
+  specifier: `total=${total}`,
+  outcomes: [
+    { id: homeUnderId, desc: `Home & Under ${total}`, odds: homeUnderOdds },
+    { id: homeOverId, desc: `Home & Over ${total}`, odds: homeOverOdds },
+  ],
+});
+
+test('swap suggestions put the equivalent pick above cheaper, different bets', async () => {
+  const stub = stubFetch({
+    legs: [
+      // "Home Under 3.5": the line lives in the coupon key, not in the selection.
+      labelledLeg({
+        id: '841001',
+        name: 'Riverton Town - Ashford City',
+        market: 'Home/Away - Over/Under',
+        sgn: 'Home Under',
+        odds: 3.2,
+        key: 'S_HOU@3.5_O',
+      }),
+    ],
+    fixtures: [sportyFixture({ id: 'sr:match:841001', home: 'Riverton Town', away: 'Ashford City' })],
+    // SportyBet prices the 3.5 combo, but the 4.5 combo is much shorter and a
+    // plain Under 4.5 is shorter still, so ranking on price alone buried it.
+    markets: [
+      totalsMarket({ id: '18', total: 4.5, overId: '13', underId: '14', underOdds: '1.10', overOdds: '6.50' }),
+      comboMarket({ id: '37', total: 4.5, homeUnderId: '794', homeUnderOdds: '1.65', homeOverId: '795', homeOverOdds: '2.40' }),
+      comboMarket({ id: '38', total: 3.5, homeUnderId: '796', homeUnderOdds: '3.20', homeOverId: '797', homeOverOdds: '5.00' }),
+      resultMarket(),
+    ],
+  });
+
+  const { status, body } = await withFetch(stub.handler, () =>
+    convert({ code: 'B9RANK', target: 'sportybet', from: 'bet9ja' }),
+  );
+
+  assert.equal(status, 422);
+  const alternatives = body.skipped[0].alternatives;
+  assert.ok(alternatives.length, 'alternatives are offered');
+  assert.equal(alternatives[0].marketId, '38', 'the same pick on the same line is first');
+  assert.equal(alternatives[0].selection, 'Home & Under 3.5');
+  assert.equal(alternatives[0].odds, 3.2);
+
+  const order = alternatives.map((alt) => alt.selection);
+  assert.ok(
+    order.indexOf('Home & Under 3.5') < order.indexOf('Home & Under 4.5'),
+    'the same pick on another line still comes before a cheaper, unrelated bet',
+  );
+  assert.ok(
+    order.indexOf('Home & Under 4.5') < order.indexOf('Under 4.5'),
+    'keeping both sides of the combo beats dropping one of them for a shorter price',
+  );
+  assert.ok(
+    order.indexOf('Home & Under 4.5') < order.indexOf('Home & Over 3.5'),
+    'the same total side outranks the opposite side',
+  );
+});

@@ -3049,6 +3049,11 @@ async function handleCodeConvert(request) {
           marketId: leg.sourceSelection?.marketId || null,
           market: leg.market,
           selection: leg.selection,
+          // The coupon key carries the line ("S_HOU@3.5"), while the selection
+          // text is only "Home Under", so without this a 3.5 pick looks like
+          // every other combo on the fixture.
+          line: leg.line,
+          odds: leg.odds,
         },
         usable,
       );
@@ -4280,6 +4285,23 @@ const MARKET_GROUPS = {
   cards: 'cards',
 };
 
+/** Every side a pick names, so a combo like "Home Under" is not read as a
+ * plain home pick with the total silently ignored. */
+const PICK_SIDES = [
+  ['home', /\bhome\b|^1$/],
+  ['away', /\baway\b|^2$/],
+  ['draw', /\bdraw\b|^x$/],
+  ['over', /\bover\b/],
+  ['under', /\bunder\b/],
+  ['yes', /\byes\b/],
+  ['no', /\bno\b/],
+];
+
+function pickSides(text) {
+  const value = String(text || '').toLowerCase();
+  return PICK_SIDES.filter(([, pattern]) => pattern.test(value)).map(([side]) => side);
+}
+
 function selectionDirection(text) {
   const value = String(text || '').toLowerCase();
   if (/\bover\b/.test(value)) return 'over';
@@ -4315,28 +4337,53 @@ function closestSelections(leg, tree, limit = 4) {
   const family = marketFamily(marketText) === 'other' ? marketFamily(selectionText) : marketFamily(marketText);
   const group = MARKET_GROUPS[family] || family;
   const direction = selectionDirection(selectionText) || selectionDirection(marketText);
-  const line = goalsLine(`${selectionText} ${marketText}`);
+  // The coupon key carries the line ("S_HOU@3.5") while the selection text can
+  // be only "Home Under", so both sources are read before ranking.
+  const sides = pickSides(selectionText);
+  const line = Number.isFinite(leg.line) ? leg.line : goalsLine(`${selectionText} ${marketText}`);
   const candidates = [];
 
   for (const market of tree) {
     const candidateFamily = marketFamily(market.desc);
     const candidateGroup = MARKET_GROUPS[candidateFamily] || candidateFamily;
+    const sameMarket = Boolean(marketText) && outcomeKey(market.desc) === outcomeKey(marketText);
     let base;
     if (candidateFamily === family) base = 50;
+    else if (sameMarket) base = 40;
     else if (candidateGroup === group && group !== 'other') base = 26;
     else continue;
     const linePenalty =
       Number.isFinite(market.total) && line !== null ? Math.min(Math.abs(market.total - line) * 8, 40) : 0;
     for (const outcome of market.outcomes) {
+      const candidateSides = pickSides(outcome.desc);
+      const matched = sides.filter((side) => candidateSides.includes(side)).length;
+      const conflicts = sides.length
+        ? candidateSides.filter((side) => !sides.includes(side)).length
+        : 0;
+      const pickMatch = sides.length > 0 && matched === sides.length && conflicts === 0;
+      const sameLine =
+        line !== null && Number.isFinite(market.total) && Math.abs(market.total - line) < 1e-9;
       const candidateDirection = selectionDirection(outcome.desc);
-      let score = base - linePenalty;
+      let score = base - linePenalty + matched * 12 - conflicts * 9;
       if (direction && candidateDirection === direction) score += 18;
       else if (direction && candidateDirection) score -= 8;
-      if (score < 30) continue;
+      if (score < 30 && !pickMatch) continue;
+      // The same bet first, then the same sides, then the same market, then
+      // merely related prices. Price only breaks ties inside a tier, so an
+      // equivalent pick can never be buried under a cheaper, different bet.
+      let tier;
+      if (pickMatch && (line === null || sameLine)) tier = 0;
+      else if (pickMatch) tier = 1;
+      else if (sameMarket) tier = 2;
+      else if (candidateFamily === family) tier = 3;
+      else tier = 4;
       let reason;
-      if (candidateFamily !== family) reason = 'Related goals market';
-      else if (!direction) reason = 'Same market';
-      else reason = candidateDirection === direction ? 'Same market, same side' : 'Same market, other side';
+      if (tier === 0) reason = 'Same pick';
+      else if (tier === 1) reason = 'Same pick, different line';
+      else if (tier === 2) reason = 'Same market';
+      else if (candidateFamily !== family) reason = 'Related goals market';
+      else if (conflicts > 0) reason = 'Same market, other side';
+      else reason = 'Same market, same side';
       candidates.push({
         market: market.desc || marketText || 'Market',
         selection: outcome.desc,
@@ -4345,6 +4392,7 @@ function closestSelections(leg, tree, limit = 4) {
         outcomeId: outcome.id,
         specifier: market.specifier ?? null,
         reason,
+        tier,
         score,
       });
     }
@@ -4352,7 +4400,7 @@ function closestSelections(leg, tree, limit = 4) {
 
   const seen = new Set();
   return candidates
-    .sort((a, b) => b.score - a.score || a.odds - b.odds)
+    .sort((a, b) => a.tier - b.tier || b.score - a.score || a.odds - b.odds)
     .filter((row) => {
       const key = `${row.marketId}:${row.outcomeId}`;
       if (seen.has(key)) return false;
@@ -4360,7 +4408,7 @@ function closestSelections(leg, tree, limit = 4) {
       return true;
     })
     .slice(0, limit)
-    .map(({ score, ...row }) => row);
+    .map(({ score, tier, ...row }) => row);
 }
 
 /** De-vigged probabilities for every outcome in one market tree node. */
