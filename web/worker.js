@@ -2100,7 +2100,7 @@ async function handleTipsters(request, env, pathname) {
     // The same daily cron settles the prediction ledger.
     const ledger = ledgerService(env);
     const ledgerSettled = ledger
-      ? await ledger.settle({ budget: 40 }).catch((error) => {
+      ? await ledger.settle({ days: 10, forms: 40 }).catch((error) => {
           logError('Ledger settle failed:', error);
           return null;
         })
@@ -2138,18 +2138,165 @@ async function handleTipsters(request, env, pathname) {
 
 /* ---------------------------------------------------- prediction ledger */
 
+/** SportyBet's results list for a time window, paged until every wanted event
+ * is found or the list runs out. */
+export async function fetchSportyResults(startMs, endMs, wanted = new Set()) {
+  const found = [];
+  const missing = new Set(wanted);
+  for (let page = 1; page <= 6; page += 1) {
+    const url = new URL(`${SPORTYBET_BASE}/eventResultList`);
+    url.searchParams.set('pageNum', String(page));
+    url.searchParams.set('pageSize', '100');
+    url.searchParams.set('sportId', 'sr:sport:1');
+    url.searchParams.set('startTime', String(startMs));
+    url.searchParams.set('endTime', String(endMs));
+    const res = await fetchWithTimeout(url.toString(), { headers: SPORTYBET_HEADERS });
+    if (!res.ok) throw new Error(`SportyBet results ${res.status}`);
+    const data = (await res.json().catch(() => null))?.data || {};
+    const events = (data.tournaments || []).flatMap((tournament) => tournament.events || []);
+    for (const event of events) {
+      found.push(event);
+      missing.delete(String(event.eventId));
+    }
+    const total = Number(data.totalNum) || 0;
+    if (!events.length || page * 100 >= total || (wanted.size && !missing.size)) break;
+  }
+  return found;
+}
+
+function formSummary(matches) {
+  if (!matches.length) return { played: 0, ppg: null, gf: null, ga: null };
+  const points = matches.reduce((sum, row) => sum + (row.gf > row.ga ? 3 : row.gf === row.ga ? 1 : 0), 0);
+  const per = (value) => Number((value / matches.length).toFixed(2));
+  return {
+    played: matches.length,
+    ppg: per(points),
+    gf: per(matches.reduce((sum, row) => sum + row.gf, 0)),
+    ga: per(matches.reduce((sum, row) => sum + row.ga, 0)),
+  };
+}
+
+/** A team's completed matches from ESPN schedules, from its own side. */
+export function teamMatchesBefore(schedules, teamId, beforeMs) {
+  const seen = new Set();
+  const rows = [];
+  for (const schedule of schedules) {
+    for (const event of schedule?.events || []) {
+      const comp = event.competitions?.[0];
+      const when = Date.parse(comp?.date || event.date || '');
+      if (!comp?.status?.type?.completed || !(when < beforeMs)) continue;
+      const own = (comp.competitors || []).find((c) => String(c.team?.id) === String(teamId));
+      const opp = (comp.competitors || []).find((c) => String(c.team?.id) !== String(teamId));
+      const gf = numericScore(own?.score);
+      const ga = numericScore(opp?.score);
+      if (!own || !opp || gf === null || ga === null) continue;
+      const id = String(event.id || comp.id || when);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      rows.push({ when, gf, ga, opponentId: String(opp.team?.id ?? ''), home: own.homeAway === 'home' });
+    }
+  }
+  return rows.sort((a, b) => b.when - a.when);
+}
+
+/** Form and head-to-head as they stood at kickoff, for the ledger. */
+export async function ledgerFormAsOf(fixture) {
+  const kickoff = Date.parse(fixture.kickoff);
+  if (!Number.isFinite(kickoff)) return null;
+  const keys = contextKeysFor({ league: fixture.leagueKey, leagueLabel: fixture.league });
+  if (!keys.length) return null;
+  const lists = await Promise.all(keys.map((key) => espnTeamList(key).catch(() => null)));
+  const resolve = (name) => {
+    let best = null;
+    lists.forEach((teams, index) => {
+      for (const team of teams || []) {
+        const score = teamScore(team.displayName, name);
+        if (!best || score > best.score) best = { team, score, key: keys[index] };
+      }
+    });
+    return best && best.score >= 2 ? best : null;
+  };
+  const home = resolve(fixture.home);
+  const away = resolve(fixture.away);
+  if (!home || !away || String(home.team.id) === String(away.team.id)) return null;
+  const season = new Date(kickoff).getUTCFullYear();
+  const [homeNow, homeLast, awayNow] = await Promise.all([
+    espnSchedule(home.key, home.team.id),
+    espnSchedule(home.key, home.team.id, season - 1).catch(() => null),
+    espnSchedule(away.key, away.team.id),
+  ]);
+  const homeMatches = teamMatchesBefore([homeNow, homeLast], home.team.id, kickoff);
+  const awayMatches = teamMatchesBefore([awayNow], away.team.id, kickoff);
+  const meetings = homeMatches.filter((row) => row.opponentId === String(away.team.id)).slice(0, 5);
+  const h2h = formSummary(meetings);
+  return {
+    home: formSummary(homeMatches.slice(0, 6)),
+    away: formSummary(awayMatches.slice(0, 6)),
+    h2h: { played: h2h.played, homePpg: h2h.ppg },
+  };
+}
+
 function ledgerService(env) {
   const store = storeFromEnv(env);
   if (!store?.append) return null;
-  return createLedger({ store, fetchShare: fetchSportyShare, settle: settleShareEvents });
+  return createLedger({ store, fetchResults: fetchSportyResults, fetchForm: ledgerFormAsOf });
 }
 
-/** Writes a minted slip to the ledger. Never fails the request it rides on. */
+/** The fixture-level market a builder option sits in, for the ledger. */
+function fixtureMarketContext(event, tree) {
+  const nativeId = String(event.id || '').replace(/^sporty:/, '');
+  const fairOf = (market, index) => {
+    const fair = market ? marketFair(market) : null;
+    return fair && Number.isFinite(fair[index]) ? Number(fair[index].toFixed(4)) : null;
+  };
+  const result = tree?.find((market) => market.id === '1');
+  const over = tree?.find((market) => market.id === '18' && market.total === 2.5);
+  const btts = tree?.find((market) => market.id === '29');
+  const consensus = event.market?.consensus || {};
+  const fromConsensus = (side) => (Number.isFinite(consensus[side]) ? Number(consensus[side].toFixed(4)) : null);
+  return {
+    eventId: nativeId,
+    event: event.name || null,
+    home: event.home?.name || null,
+    away: event.away?.name || null,
+    league: event.leagueLabel || null,
+    leagueKey: event.league || null,
+    kickoff: event.start || null,
+    market: {
+      home: result ? fairOf(result, 0) : fromConsensus('home'),
+      draw: result ? fairOf(result, 1) : fromConsensus('draw'),
+      away: result ? fairOf(result, 2) : fromConsensus('away'),
+      over25: over
+        ? fairOf(
+            over,
+            over.outcomes.findIndex((row) => /^over/i.test(row.desc)),
+          )
+        : null,
+      btts: btts
+        ? fairOf(
+            btts,
+            btts.outcomes.findIndex((row) => /^yes/i.test(row.desc)),
+          )
+        : null,
+    },
+  };
+}
+
+/** Writes a builder run to the ledger. Never fails the request it rides on.
+ * Unpicked options for a fixture this instance logged in the last half hour
+ * are skipped, so repeated builds do not flood the store with duplicates. */
 async function recordToLedger(env, input) {
   const ledger = ledgerService(env);
   if (!ledger) return null;
+  const pickedEvents = new Set((input.picks || []).map((pick) => pick.sportySelection?.eventId).filter(Boolean));
+  const candidates = (input.candidates || []).filter((option) => {
+    const id = option.sportySelection?.eventId;
+    return id && (pickedEvents.has(id) || !memoGet(`ledgerlogged:${id}`));
+  });
   try {
-    return await ledger.record(input);
+    const entry = await ledger.record({ ...input, candidates });
+    if (entry) for (const id of Object.keys(entry.fixtures || {})) memoSet(`ledgerlogged:${id}`, true, 30 * 60 * 1000);
+    return entry;
   } catch (error) {
     logError('Ledger write failed:', error);
     return null;
@@ -2176,7 +2323,7 @@ async function handleLedger(request, env, pathname) {
   }
   if (!rest) {
     // A small settle on read keeps the numbers current between cron runs.
-    await ledger.settle({ budget: 6 }).catch((error) => logError('Ledger settle failed:', error));
+    await ledger.settle({ days: 1 }).catch((error) => logError('Ledger settle failed:', error));
     return json(await ledger.report());
   }
   return json({ error: 'Not found' }, 404);
@@ -4348,6 +4495,7 @@ async function handleBuild(request, env) {
   }
 
   let marketTreeFailures = 0;
+  const fixtureContexts = new Map();
   const eventChoices = await mapLimit(
     // Market trees are one fetch each, so spend them on the fixtures where the
     // book is most decided (strongest de-vigged favourite), not the earliest.
@@ -4368,6 +4516,7 @@ async function handleBuild(request, env) {
             ...event,
             oddsUpdated: memoTimestamp(`sportytree:${nativeEventId}`) || event.oddsUpdated,
           };
+          fixtureContexts.set(nativeEventId, fixtureMarketContext(event, tree));
           const options = buildMarketOptions(marketEvent, tree, marketPreference);
           if (options.length) return options;
         } catch (error) {
@@ -4495,12 +4644,27 @@ async function handleBuild(request, env) {
     try {
       bookingCode = await createSportyBetBookingCode(picked.map((row) => row.sportySelection));
       bookingCodeMessage = `Native SportyBet booking code created. ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
-      await recordToLedger(env, { source: 'build', code: bookingCode, picks: picked, target, marketPreference });
     } catch (error) {
       logError('SportyBet booking code creation failed:', error);
       bookingCodeMessage = `${String(error?.message || 'SportyBet could not create the booking code.')} ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
     }
   }
+
+  // Every priced option goes to the ledger, picked or not, with its fixture's
+  // wider market. Fixtures priced only from the feed get feed-level context.
+  for (const event of pool) {
+    const nativeId = String(event.id || '').replace(/^sporty:/, '');
+    if (!fixtureContexts.has(nativeId)) fixtureContexts.set(nativeId, fixtureMarketContext(event, null));
+  }
+  await recordToLedger(env, {
+    source: 'build',
+    code: bookingCode,
+    picks: picked,
+    candidates,
+    fixtures: [...fixtureContexts.values()],
+    target,
+    marketPreference,
+  });
 
   return json({
     target,

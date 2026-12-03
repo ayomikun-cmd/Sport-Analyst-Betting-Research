@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker, { h2hRecordForTeam, marketGuideFor, marketModel, parseAskTrimRequest } from '../worker.js';
+import { createLedger } from '../ledger.js';
+import { createMemoryStore } from '../tipsters.js';
 
 const jsonResponse = (value, status = 200) =>
   new Response(JSON.stringify(value), {
@@ -382,6 +384,7 @@ test('build chooses the highest-probability priced market, mints it, and refuses
     return jsonResponse({});
   };
 
+  const ledgerStore = createMemoryStore();
   const build = async () => {
     const response = await worker.fetch(
       new Request('https://sport-analyst.example/api/build', {
@@ -392,7 +395,7 @@ test('build chooses the highest-probability priced market, mints it, and refuses
         },
         body: JSON.stringify({ target: 1.2, day: today, marketPreference }),
       }),
-      {},
+      { TIPSTER_STORE: ledgerStore },
     );
     assert.equal(response.status, 200);
     return response.json();
@@ -419,6 +422,20 @@ test('build chooses the highest-probability priced market, mints it, and refuses
       },
     ]);
     assert.match(result.bookingCodeMessage, /Bet9ja, BetKing, GokaBet, 1xBet/);
+
+    // The build is written to the prediction ledger: the picked leg and the
+    // options it was chosen over, with the fixture's wider market.
+    const ledgerRows = await createLedger({ store: ledgerStore, fetchResults: async () => [] }).rows();
+    const pickedRow = ledgerRows.find((row) => row.picked);
+    assert.equal(pickedRow.selection.marketId, '10');
+    assert.equal(pickedRow.fair, 0.88);
+    assert.equal(pickedRow.result, 'pending');
+    assert.equal(pickedRow.fixture.home, 'Alpha United');
+    assert.ok(pickedRow.fixture.market.home > 0.6);
+    assert.ok(
+      ledgerRows.some((row) => !row.picked),
+      'unpicked options are logged too',
+    );
 
     marketPreference = 'draw-no-bet';
     const dnb = await build();
