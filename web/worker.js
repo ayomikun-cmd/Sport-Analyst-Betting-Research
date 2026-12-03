@@ -1144,6 +1144,14 @@ const MARKET_CATALOGUE = [
     when: 'The default read on any fixture and the only market every book prices the same way.',
   },
   {
+    key: 'corners',
+    label: 'Total corners',
+    role: 'situational',
+    pattern: /corner/,
+    meaning: 'The combined corner count of both sides must finish above or below the bookmaker line.',
+    when: 'Only when the fixture prices a corner line and recent corner counts back it; the line must be near the teams\u2019 own averages, never inferred from goals.',
+  },
+  {
     key: 'double-chance',
     label: 'Double chance',
     role: 'core',
@@ -2826,8 +2834,13 @@ function findSportyOutcome(leg, tree) {
 
   if (/^over\b/i.test(selection) || /^under\b/i.test(selection)) {
     const side = /^over/i.test(selection) ? 'over' : 'under';
+    // A corner pick has to land on a corner line. Matching it against the goal
+    // totals would carry the same shape on the wrong statistic.
+    const cornerPick = marketFamily(leg.market) === 'corners' || marketFamily(leg.selection) === 'corners';
     const market = markets.find(
-      (row) => /over\/under|total goals|^total$/i.test(row.desc) && (line == null || row.total === line),
+      (row) =>
+        (cornerPick ? /corner/i.test(row.desc) : /over\/under|total goals|^total$/i.test(row.desc)) &&
+        (line == null || row.total === line),
     );
     const outcome = market?.outcomes.find((row) => new RegExp(`^${side}\\b`, 'i').test(row.desc));
     if (outcome) return { market, outcome };
@@ -2916,6 +2929,9 @@ async function mapBet9jaLeg(leg) {
 
 async function handleCodeConvert(request) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  // ?format=json returns the structured envelope on its own, so a caller can
+  // reason over fields; without it the app's response keeps its shape.
+  const wantsEnvelope = new URL(request.url).searchParams.get('format') === 'json';
   let body;
   try {
     body = await readBody(request);
@@ -3154,7 +3170,20 @@ async function handleCodeConvert(request) {
     };
   });
 
+  // The same conversion, decoded into betting options rather than prose. It is
+  // additive: the UI reads bookingCode/perLeg as before.
+  const envelope = conversionEnvelope({
+    sourceBook,
+    code,
+    legs,
+    perLeg,
+    skipped,
+    bookingCode,
+    reviewedAt: new Date().toISOString(),
+  });
+
   if (!carried.length) {
+    if (wantsEnvelope) return json(envelope, 422);
     return json(
       {
         error: 'None of the legs in this code could be carried to SportyBet, so no code was created.',
@@ -3164,18 +3193,25 @@ async function handleCodeConvert(request) {
         partial: true,
         skipped,
         perLeg,
+        envelope,
       },
       422,
     );
   }
-  if (carried.length > 20 || inCode.length > 20)
+  if (carried.length > 20 || inCode.length > 20) {
+    if (wantsEnvelope) return json(envelope, 422);
     return json(
-      { error: 'This slip exceeds the 20-selection SportyBet share-code limit. Trim it before rebuilding.' },
+      {
+        error: 'This slip exceeds the 20-selection SportyBet share-code limit. Trim it before rebuilding.',
+        envelope,
+      },
       422,
     );
+  }
 
   if (!bookingCode) {
     logError('SportyBet conversion failed:', mintError);
+    if (wantsEnvelope) return json(envelope, 422);
     return json(
       {
         error: String(mintError?.message || 'SportyBet could not create the converted code.'),
@@ -3185,13 +3221,14 @@ async function handleCodeConvert(request) {
         partial: true,
         skipped,
         perLeg,
+        envelope,
       },
       422,
     );
   }
 
   const combined = inCode.reduce((total, leg) => total * (leg.odds || 1), 1);
-  return json({
+  const payload = {
     sourceBook,
     targetBook: 'SportyBet',
     sourceCode: code,
@@ -3210,7 +3247,9 @@ async function handleCodeConvert(request) {
     note: skipped.length
       ? `${skipped.length} of ${legs.length} leg(s) could not carry over and are not in this code. Swap or drop them, then rebuild. Prices may have changed; check the destination slip before placing a bet.`
       : 'This reloads the same selections as a native SportyBet code. Prices may have changed; check the destination slip before placing a bet.',
-  });
+    envelope,
+  };
+  return wantsEnvelope ? json(envelope) : json(payload);
 }
 
 async function handleCombine(request) {
@@ -3348,6 +3387,12 @@ function json(data, status = 200) {
 
 function rateLimitError(message) {
   const response = json({ error: message }, 429);
+  response.headers.set('retry-after', '60');
+  return response;
+}
+
+function rateLimitUnavailable(message) {
+  const response = json({ error: message }, 503);
   response.headers.set('retry-after', '60');
   return response;
 }
@@ -4357,12 +4402,9 @@ function closestSelections(leg, tree, limit = 4) {
     for (const outcome of market.outcomes) {
       const candidateSides = pickSides(outcome.desc);
       const matched = sides.filter((side) => candidateSides.includes(side)).length;
-      const conflicts = sides.length
-        ? candidateSides.filter((side) => !sides.includes(side)).length
-        : 0;
+      const conflicts = sides.length ? candidateSides.filter((side) => !sides.includes(side)).length : 0;
       const pickMatch = sides.length > 0 && matched === sides.length && conflicts === 0;
-      const sameLine =
-        line !== null && Number.isFinite(market.total) && Math.abs(market.total - line) < 1e-9;
+      const sameLine = line !== null && Number.isFinite(market.total) && Math.abs(market.total - line) < 1e-9;
       const candidateDirection = selectionDirection(outcome.desc);
       let score = base - linePenalty + matched * 12 - conflicts * 9;
       if (direction && candidateDirection === direction) score += 18;
@@ -4416,6 +4458,470 @@ function marketFair(market) {
   const total = market.outcomes.reduce((sum, row) => sum + 1 / row.odds, 0);
   if (!(total > 0)) return null;
   return market.outcomes.map((row) => 1 / row.odds / total);
+}
+
+/* -------------------------------------- odds-generation rules (spec §4-§6) */
+
+/**
+ * Thresholds for choosing between result, goals and corners. One block so a
+ * rule change is a single edit and a single test, not a hunt through callers.
+ */
+export const ODDS_RULES = Object.freeze({
+  SURE_MIN_FAIR: 0.58,
+  SURE_MIN_GAP: 0.12,
+  STRAIGHT_MIN_PRICE: 1.2,
+  STRAIGHT_MAX_PRICE: 4,
+  STRAIGHT_MAX_FAIR: 0.9,
+  TOTAL_MIN_LINE: 0.5,
+  TOTAL_MAX_LINE: 3.5,
+  CORNERS_MIN_FAIR: 0.42,
+  CORNERS_MAX_FAIR: 0.6,
+  CORNERS_MIN_PRICE: 1.6,
+  CORNERS_MAX_PRICE: 2.6,
+  CORNERS_MIN_ADVANTAGE: 0.03,
+  CORNERS_LINE_TOLERANCE: 1.5,
+});
+
+/** The line a market is priced on, from its specifier or its description. */
+function marketLine(market) {
+  if (Number.isFinite(market.total)) return market.total;
+  const spec = String(market.specifier || '');
+  const specLine = spec.match(/total=(-?[0-9.]+)/);
+  if (specLine) return Number(specLine[1]);
+  return goalsLine(market.desc);
+}
+
+/**
+ * Every priced option on one fixture that odds generation may choose from:
+ * result, half-step goal totals and corner totals. Whole goal lines are left
+ * out because they can void, and 4.5+ lines because they are near-certainties
+ * that pad a slip instead of taking a risk.
+ */
+export function oddsCandidates(event, tree, rules = ODDS_RULES) {
+  if (!Array.isArray(tree)) return [];
+  const eventId = event?.id ?? null;
+  const eventName = event?.name ?? null;
+  const rows = [];
+  const push = (market, outcome, fair, family, side, line) => {
+    rows.push({
+      eventId,
+      event: eventName,
+      family,
+      side,
+      subject: 'match',
+      line,
+      period: periodOf(market.desc),
+      marketId: market.id,
+      market: market.desc || null,
+      outcomeId: outcome.id,
+      specifier: market.specifier ?? null,
+      pick: outcome.desc,
+      price: Number(outcome.odds),
+      fair: Number(fair.toFixed(4)),
+    });
+  };
+
+  for (const market of tree) {
+    const fair = marketFair(market);
+    if (!fair) continue;
+    // A full-match suggestion must never be priced from a half or an interval.
+    if (periodOf(market.desc) !== 'full') continue;
+    const family = marketFamily(market.desc);
+    if (family === 'result') {
+      market.outcomes.forEach((outcome, index) => {
+        const side = selectionDirection(outcome.desc);
+        if (side === 'home' || side === 'away' || side === 'draw') {
+          push(market, outcome, fair[index], 'result', side, null);
+        }
+      });
+      continue;
+    }
+    if (family === 'total') {
+      const line = marketLine(market);
+      if (!Number.isFinite(line) || line < rules.TOTAL_MIN_LINE || line > rules.TOTAL_MAX_LINE) continue;
+      if (Number.isInteger(line)) continue;
+      market.outcomes.forEach((outcome, index) => {
+        const side = selectionDirection(outcome.desc);
+        if (side === 'over' || side === 'under') push(market, outcome, fair[index], 'totals', side, line);
+      });
+      continue;
+    }
+    if (family === 'corners') {
+      const line = marketLine(market);
+      if (!Number.isFinite(line)) continue;
+      market.outcomes.forEach((outcome, index) => {
+        const side = selectionDirection(outcome.desc);
+        if (side === 'over' || side === 'under') push(market, outcome, fair[index], 'corners', side, line);
+      });
+    }
+  }
+  return rows;
+}
+
+/**
+ * Chooses between the strongest straight pick and a corner fallback.
+ *
+ * "Not sure" is measured, not felt: the best result/goals pick must reach 58%
+ * fair and lead the next disjoint outcome by 12 points. Only when that fails is
+ * corners considered, and it must be priced, supported by corner evidence, sit
+ * near the evidence-implied total, and beat the straight pick by 3 points.
+ */
+export function chooseMarket(candidates = [], { cornerEvidence = null, rules = ODDS_RULES } = {}) {
+  const usable = (Array.isArray(candidates) ? candidates : []).filter(
+    (row) => row && Number.isFinite(row.fair) && Number.isFinite(row.price) && row.period === 'full',
+  );
+  const straight = usable.filter(
+    (row) =>
+      (row.family === 'result' || row.family === 'totals') &&
+      row.price >= rules.STRAIGHT_MIN_PRICE &&
+      row.price <= rules.STRAIGHT_MAX_PRICE &&
+      row.fair <= rules.STRAIGHT_MAX_FAIR,
+  );
+  const pct = (value) => `${Math.round(value * 100)}%`;
+
+  if (!straight.length) {
+    return {
+      path: 'undecidable',
+      trigger: 'no_market',
+      isSure: false,
+      reason: 'No priced result or goals market sits inside the usable price band.',
+      bestStraight: null,
+      corners: { evaluated: false, accepted: false, rejected: 'no_straight_market' },
+      pick: null,
+    };
+  }
+
+  const ordered = [...straight].sort((a, b) => b.fair - a.fair || a.price - b.price);
+  const best = ordered[0];
+  const secondFair = ordered.length > 1 ? ordered[1].fair : 0;
+  const gap = best.fair - secondFair;
+  // The epsilon absorbs binary rounding at the boundary (0.58 - 0.46 is
+  // 0.11999999999999994 in floating point), so an on-the-line pick is sure.
+  const isSure = best.fair >= rules.SURE_MIN_FAIR && gap + 1e-9 >= rules.SURE_MIN_GAP;
+
+  if (isSure) {
+    return {
+      path: 'straight',
+      trigger: 'clear_favourite',
+      isSure: true,
+      reason: `${best.pick || best.market} is ${pct(best.fair)} fair, ${pct(gap)} clear of the next outcome.`,
+      bestStraight: best,
+      corners: { evaluated: false, accepted: false, rejected: 'straight_pick_is_sure' },
+      pick: best,
+    };
+  }
+
+  const cornerRows = usable
+    .filter(
+      (row) =>
+        row.family === 'corners' &&
+        Number.isFinite(row.line) &&
+        row.fair >= rules.CORNERS_MIN_FAIR &&
+        row.fair <= rules.CORNERS_MAX_FAIR &&
+        row.price >= rules.CORNERS_MIN_PRICE &&
+        row.price <= rules.CORNERS_MAX_PRICE,
+    )
+    .sort((a, b) => b.fair - a.fair || a.price - b.price);
+  const corners = { evaluated: true, accepted: false, rejected: null, line: null, impliedTotal: null, fair: null };
+
+  if (!cornerRows.length) {
+    corners.rejected = 'no_priced_corner_total';
+  } else {
+    const corner = cornerRows[0];
+    corners.line = corner.line;
+    corners.fair = corner.fair;
+    const impliedTotal = Number(cornerEvidence?.impliedTotal);
+    if (!Number.isFinite(impliedTotal)) {
+      corners.rejected = 'no_corner_evidence';
+    } else {
+      corners.impliedTotal = Number(impliedTotal.toFixed(2));
+      if (Math.abs(corner.line - impliedTotal) > rules.CORNERS_LINE_TOLERANCE) {
+        corners.rejected = 'line_off_evidence';
+      } else if (corner.fair + 1e-9 < best.fair + rules.CORNERS_MIN_ADVANTAGE) {
+        // The epsilon keeps an advantage that lands exactly on the threshold
+        // from being rejected by binary rounding (0.55 + 0.03 > 0.58).
+        corners.rejected = 'no_advantage';
+      } else {
+        corners.accepted = true;
+        return {
+          path: 'corners',
+          trigger: 'corners_fallback',
+          isSure: false,
+          reason: `No straight pick reached ${pct(rules.SURE_MIN_FAIR)}; ${corner.pick || 'corners'} is ${pct(
+            corner.fair,
+          )} against ${best.pick || best.market} at ${pct(best.fair)}.`,
+          bestStraight: best,
+          corners,
+          pick: corner,
+        };
+      }
+    }
+  }
+
+  return {
+    path: 'straight',
+    trigger: 'no_clear_favourite',
+    isSure: false,
+    reason: `Nothing is clearly favoured (best straight pick ${pct(best.fair)}, ${pct(
+      gap,
+    )} clear); corners were not a stronger price.`,
+    bestStraight: best,
+    corners,
+    pick: best,
+  };
+}
+
+/* ----------------------------- structured conversion envelope */
+
+const CONVERSION_SCHEMA_VERSION = 1;
+
+/** Canonical family names for the envelope, mapped from the swap families. */
+const ENVELOPE_FAMILIES = {
+  result: { family: 'result', label: 'Match result (1X2)' },
+  doubleChance: { family: 'double_chance', label: 'Double chance' },
+  handicap: { family: 'handicap', label: 'Handicap' },
+  total: { family: 'totals', label: 'Total goals' },
+  teamTotal: { family: 'totals', label: 'Team total goals' },
+  multigoal: { family: 'goal_bounds', label: 'Goal bounds' },
+  btts: { family: 'btts', label: 'Both teams to score' },
+  corners: { family: 'corners', label: 'Corners' },
+  cards: { family: 'cards', label: 'Cards and bookings' },
+  other: { family: 'other', label: 'Unclassified' },
+};
+
+const ENVELOPE_SIDES = new Set(['home', 'away', 'draw', 'over', 'under', 'yes', 'no']);
+
+function sideOf(sides) {
+  // A team total names both an owner and a direction; the direction is the
+  // side, and the owner belongs in selection.subject.
+  const direction = sides.find((side) => side === 'over' || side === 'under' || side === 'yes' || side === 'no');
+  return direction || sides.find((side) => ENVELOPE_SIDES.has(side)) || 'none';
+}
+
+/** whole lines can push, half lines cannot, quarter lines split the stake. */
+function lineKindOf(value) {
+  if (!Number.isFinite(value)) return null;
+  if (Number.isInteger(value)) return 'whole';
+  const fraction = Math.abs(value % 1);
+  if (Math.abs(fraction - 0.5) < 1e-9) return 'half';
+  if (Math.abs(fraction - 0.25) < 1e-9 || Math.abs(fraction - 0.75) < 1e-9) return 'quarter';
+  return 'half';
+}
+
+/** Which slice of the match a market covers. */
+function periodOf(label) {
+  const text = String(label || '').toLowerCase();
+  if (/1st half|first half|half[- ]time|\bht\b/.test(text)) return 'h1';
+  if (/2nd half|second half/.test(text)) return 'h2';
+  if (/\b\d{1,3}\s*(?:-|to)\s*\d{1,3}\s*min|\binterval\b|\b\d{1,3}\s*minute/.test(text)) return 'interval_15';
+  if (/extra time/.test(text)) return 'extra_time';
+  if (/penalt/.test(text)) return 'penalties';
+  return 'full';
+}
+
+/** Conditions a pick silently depends on, so they are never implicit. */
+function impliesFor(text) {
+  if (/win to nil|win to zero/.test(String(text || '').toLowerCase())) return ['team_clean_sheet'];
+  return [];
+}
+
+/** Which team a pick belongs to: match, home or away. */
+function subjectFor(leg) {
+  const selection = String(leg.selection || '');
+  const sides = pickSides(selection);
+  if (sides.includes('home')) return 'home';
+  if (sides.includes('away')) return 'away';
+  const homeKey = teamTokens(leg.home).base.join(' ');
+  const awayKey = teamTokens(leg.away).base.join(' ');
+  const selectionKey = teamTokens(selection).base.join(' ');
+  if (homeKey && selectionKey && selectionKey === homeKey) return 'home';
+  if (awayKey && selectionKey && selectionKey === awayKey) return 'away';
+  return 'match';
+}
+
+/** The canonical family of a decoded leg, including the families the swap
+ * grouping does not name: combos, correct score and player markets. */
+function canonicalMarketFamily(marketText, selectionText) {
+  const market = String(marketText || '');
+  const selection = String(selectionText || '');
+  const text = `${market} ${selection}`;
+  const sides = pickSides(text);
+  const resultSide = sides.some((side) => side === 'home' || side === 'away' || side === 'draw');
+  const totalSide = sides.some((side) => side === 'over' || side === 'under');
+  if (resultSide && totalSide && /[&+]|over\/under|home\/away/i.test(text)) {
+    return { family: 'combo', label: 'Result + total goals' };
+  }
+  if (/draw no bet|\bdnb\b/i.test(text)) return { family: 'draw_no_bet', label: 'Draw no bet' };
+  if (/correct score|exact score|score ?cast/i.test(text)) {
+    return { family: 'correct_score', label: 'Correct score' };
+  }
+  if (/goalscorer|anytime scorer|first scorer|last scorer|player to score|to be booked/i.test(text)) {
+    return { family: 'scorer', label: 'Player markets' };
+  }
+  const key = marketFamily(market) === 'other' ? marketFamily(selection) : marketFamily(market);
+  return ENVELOPE_FAMILIES[key] || ENVELOPE_FAMILIES.other;
+}
+
+/** What the leg schema can currently express for a family, and what it cannot. */
+function supportForFamily(family) {
+  if (family === 'correct_score') {
+    return {
+      expressible: false,
+      gap: 'correct_score',
+      reason: 'A scoreline needs a two-number score field the leg schema does not carry.',
+    };
+  }
+  if (family === 'scorer') {
+    return {
+      expressible: false,
+      gap: 'player_props',
+      reason: 'Player markets need a player entity; a leg only carries fixture and market.',
+    };
+  }
+  if (family === 'cards') {
+    return {
+      expressible: true,
+      note: 'Settlement depends on referee data, which the research feed does not supply.',
+    };
+  }
+  if (family === 'corners') {
+    return { expressible: true, note: 'Carries only when the fixture prices a corner total.' };
+  }
+  if (family === 'combo') {
+    return { expressible: true, note: 'Both components are kept in selection.sides.' };
+  }
+  if (family === 'other') {
+    return {
+      expressible: false,
+      gap: 'unclassified',
+      reason: 'The market name does not map to a known family, so only the raw text is kept.',
+    };
+  }
+  return { expressible: true };
+}
+
+function envelopeStatus(leg, carried) {
+  const text = `${leg.market || ''} ${leg.selection || ''}`;
+  if (/\bvoid\b/i.test(text)) return 'void';
+  if (/\bcash ?out\b/i.test(text)) return 'cashed_out';
+  return carried ? 'mapped' : 'skipped';
+}
+
+function envelopeLine(value) {
+  const kind = lineKindOf(value);
+  return {
+    value: Number.isFinite(value) ? value : null,
+    kind,
+    canPush: kind === 'whole',
+  };
+}
+
+/**
+ * One envelope per reviewed code: every leg decoded into fixture + family +
+ * selection + line + period, plus the gaps the schema cannot express yet.
+ */
+export function conversionEnvelope({
+  sourceBook = null,
+  code = null,
+  legs = [],
+  perLeg = [],
+  skipped = [],
+  bookingCode = null,
+  reviewedAt = new Date().toISOString(),
+} = {}) {
+  const statusByIndex = new Map((perLeg || []).map((row) => [row.index, row.status]));
+  const reasonByIndex = new Map((skipped || []).map((row) => [row.index, row.reason]));
+  const alternativesByIndex = new Map((skipped || []).map((row) => [row.index, row.alternatives || []]));
+  const minted = typeof bookingCode === 'string' ? bookingCode : bookingCode?.code || null;
+
+  const envelopeLegs = (legs || []).map((leg) => {
+    const family = canonicalMarketFamily(leg.market, leg.selection);
+    const sides = pickSides(`${leg.selection || ''} ${leg.market || ''}`);
+    const lineValue = Number.isFinite(leg.line) ? leg.line : goalsLine(`${leg.selection || ''} ${leg.market || ''}`);
+    const carried = statusByIndex.get(leg.index) === 'carried';
+    const status = envelopeStatus(leg, carried);
+    const alternatives = (alternativesByIndex.get(leg.index) || []).map((alt) => {
+      const altFamily = canonicalMarketFamily(alt.market, alt.selection);
+      const altSides = pickSides(`${alt.selection || ''} ${alt.market || ''}`);
+      const altLine = Number.isFinite(alt.line) ? alt.line : goalsLine(`${alt.selection || ''} ${alt.market || ''}`);
+      return {
+        family: altFamily.family,
+        side: sideOf(altSides),
+        sides: altSides,
+        line: envelopeLine(altLine),
+        period: periodOf(alt.market),
+        market: alt.market ?? null,
+        selection: alt.selection ?? null,
+        odds: alt.odds ?? null,
+        marketId: alt.marketId ?? null,
+        outcomeId: alt.outcomeId ?? null,
+        specifier: alt.specifier ?? null,
+        reason: alt.reason ?? null,
+      };
+    });
+
+    return {
+      legId: leg.index,
+      raw: leg.selection || leg.market || null,
+      fixture: {
+        eventId: leg.sourceSelection?.eventId || leg.mappedEventId || null,
+        home: leg.home || null,
+        away: leg.away || null,
+        kickoff: leg.kickoff || null,
+        // The coupon gives a league name, not one of our keys, so the key stays
+        // null rather than being guessed from the label.
+        leagueKey: null,
+        leagueLabel: leg.league || null,
+      },
+      market: {
+        family: family.family,
+        familyLabel: family.label,
+        marketId: leg.sourceSelection?.marketId || null,
+        specifier: leg.sourceSelection?.specifier ?? null,
+        label: leg.market || null,
+      },
+      selection: {
+        side: sideOf(sides),
+        sides,
+        subject: subjectFor(leg),
+        outcomeKey: outcomeKey(leg.selection).replace(/[^a-z0-9]+/g, '_') || null,
+        label: leg.selection || null,
+      },
+      line: envelopeLine(lineValue),
+      period: periodOf(`${leg.market || ''} ${leg.selection || ''}`),
+      odds: leg.odds ?? null,
+      priceSource: 'source_book',
+      quotedAt: reviewedAt,
+      status,
+      support: supportForFamily(family.family),
+      implies: impliesFor(`${leg.market || ''} ${leg.selection || ''}`),
+      reason: carried ? null : reasonByIndex.get(leg.index) || leg.skipReason || leg.mapReason || null,
+      alternatives,
+    };
+  });
+
+  const mapped = envelopeLegs.filter((leg) => leg.status === 'mapped');
+  const eventIds = new Set(mapped.map((leg) => leg.fixture.eventId).filter(Boolean));
+  let slipStructure = 'single';
+  if (mapped.length > 1) {
+    slipStructure = eventIds.size === 1 ? 'same_game_multi' : 'accumulator';
+  }
+
+  return {
+    schemaVersion: CONVERSION_SCHEMA_VERSION,
+    source: { book: sourceBook, code, reviewedAt },
+    resolution: {
+      matched: mapped.length,
+      unmatched: envelopeLegs.length - mapped.length,
+      // The fixture matcher does not report close calls, so this stays null
+      // instead of claiming none were ambiguous.
+      ambiguous: null,
+      mintedSportybetCode: minted,
+    },
+    slipStructure,
+    legs: envelopeLegs,
+    skipped: envelopeLegs.filter((leg) => leg.status !== 'mapped'),
+  };
 }
 
 /**
@@ -4979,6 +5485,9 @@ async function publicConvertAllowed(env, request) {
     request.headers.get('cf-connecting-ip') ||
     (request.headers.get('x-forwarded-for') || '').split(',')[0].trim() ||
     'unknown-client';
+  if (env.REQUIRE_RATE_LIMITING && !env.PUBLIC_RATE_LIMITER) {
+    throw new Error('Public conversion rate limiter is not configured');
+  }
   if (env.PUBLIC_RATE_LIMITER) {
     const { success } = await env.PUBLIC_RATE_LIMITER.limit({ key: `convert:${client}` });
     if (!success) return false;
@@ -5060,7 +5569,7 @@ td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   });
 }
 
-async function handlePublicConvert(request, fromRaw, toRaw, codeRaw, wantsJson) {
+async function handlePublicConvert(request, fromRaw, toRaw, codeRaw, wantsJson, url) {
   const from = publicBookSlug(fromRaw);
   const to = publicBookSlug(toRaw);
   const code = String(codeRaw || '').toUpperCase();
@@ -5127,6 +5636,11 @@ async function handlePublicConvert(request, fromRaw, toRaw, codeRaw, wantsJson) 
     skipped: data.skipped || [],
     message: data.note || data.error || null,
   };
+  // ?format=json returns the structured envelope instead of the page-shaped
+  // payload. The HTML page and the default JSON are unchanged.
+  if (data.envelope && url && url.searchParams.get('format') === 'json') {
+    return publicJson(data.envelope, payload.ok ? 200 : response.status || 422);
+  }
   return send(payload.ok ? 200 : response.status || 422, payload);
 }
 
@@ -5135,28 +5649,45 @@ async function route(request, env) {
   const { pathname } = url;
 
   if (pathname.startsWith('/api/') && request.method !== 'OPTIONS') {
+    if (pathname !== '/api/health' && env.REQUIRE_RATE_LIMITING && !env.API_RATE_LIMITER) {
+      return rateLimitUnavailable('API rate limiting is not configured. Please try again later.');
+    }
+
     const client = request.headers.get('CF-Connecting-IP') || 'unknown-client';
     const key = `${client}:${pathname}`;
     if (env.API_RATE_LIMITER) {
-      const { success } = await env.API_RATE_LIMITER.limit({ key });
+      let success;
+      try {
+        ({ success } = await env.API_RATE_LIMITER.limit({ key }));
+      } catch (error) {
+        logError('API rate limiter failed:', error);
+        return rateLimitUnavailable('API rate limiting is temporarily unavailable. Please try again later.');
+      }
       if (!success) {
         return rateLimitError('Too many requests. Please wait a minute and try again.');
       }
     }
 
-    if (
-      env.AI_RATE_LIMITER &&
-      [
-        '/api/research',
-        '/api/ask',
-        '/api/slip',
-        '/api/convert-code',
-        '/api/combine',
-        '/api/trim',
-        '/api/build',
-      ].includes(pathname)
-    ) {
-      const { success } = await env.AI_RATE_LIMITER.limit({ key });
+    const usesAiRateLimit = [
+      '/api/research',
+      '/api/ask',
+      '/api/slip',
+      '/api/convert-code',
+      '/api/combine',
+      '/api/trim',
+      '/api/build',
+    ].includes(pathname);
+    if (usesAiRateLimit && env.REQUIRE_RATE_LIMITING && !env.AI_RATE_LIMITER) {
+      return rateLimitUnavailable('Research rate limiting is not configured. Please try again later.');
+    }
+    if (usesAiRateLimit && env.AI_RATE_LIMITER) {
+      let success;
+      try {
+        ({ success } = await env.AI_RATE_LIMITER.limit({ key }));
+      } catch (error) {
+        logError('Research rate limiter failed:', error);
+        return rateLimitUnavailable('Research rate limiting is temporarily unavailable. Please try again later.');
+      }
       if (!success) {
         return rateLimitError('The research service is busy. Please wait a minute before trying again.');
       }
@@ -5248,6 +5779,7 @@ async function route(request, env) {
       publicConvert[2],
       publicConvert[3],
       Boolean(publicConvert[4]),
+      url,
     );
   }
 
