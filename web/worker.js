@@ -694,13 +694,79 @@ function numericScore(node) {
   return Number.isFinite(value) ? value : null;
 }
 
-async function espnTeamList(key) {
+/* Research beyond the tracked leagues. A key is either a LEAGUES key or
+ * "espn:<slug>" for any ESPN soccer competition. SportyBet labels a match
+ * "Country · Tournament"; the country picks which ESPN competitions to look
+ * in, and each team is found in whichever of them knows it (cup ties often
+ * pair clubs from different divisions). Only competitions ESPN returns a team
+ * list for are listed. */
+export function espnSlug(key) {
+  if (typeof key === 'string' && key.startsWith('espn:')) return key.slice(5);
   const league = LEAGUES[key];
-  if (!league || league.sport !== 'soccer') return null;
+  return league && league.sport === 'soccer' ? league.espn : null;
+}
+
+const ESPN_BY_COUNTRY = {
+  england: ['eng.1', 'eng.2', 'eng.3', 'eng.4', 'eng.fa', 'eng.league_cup'],
+  spain: ['esp.1', 'esp.2', 'esp.copa_del_rey'],
+  italy: ['ita.1', 'ita.2', 'ita.coppa_italia'],
+  germany: ['ger.1', 'ger.2', 'ger.dfb_pokal'],
+  france: ['fra.1', 'fra.2', 'fra.coupe_de_france'],
+  netherlands: ['ned.1', 'ned.2', 'ned.cup'],
+  portugal: ['por.1', 'por.taca.portugal'],
+  turkiye: ['tur.1'],
+  turkey: ['tur.1'],
+  scotland: ['sco.1', 'sco.2'],
+  belgium: ['bel.1'],
+  austria: ['aut.1'],
+  switzerland: ['sui.1'],
+  denmark: ['den.1'],
+  sweden: ['swe.1'],
+  norway: ['nor.1'],
+  greece: ['gre.1'],
+  romania: ['rou.1'],
+  israel: ['isr.1'],
+  cyprus: ['cyp.1'],
+  russia: ['rus.1'],
+  usa: ['usa.1'],
+  mexico: ['mex.1'],
+  brazil: ['bra.1'],
+  argentina: ['arg.1'],
+  colombia: ['col.1'],
+  chile: ['chi.1'],
+  japan: ['jpn.1'],
+  china: ['chn.1'],
+  'saudi arabia': ['ksa.1'],
+  australia: ['aus.1'],
+  'south africa': ['rsa.1'],
+  nigeria: ['nga.1'],
+  'international clubs': [
+    'uefa.champions',
+    'uefa.europa',
+    'uefa.europa.conf',
+    'conmebol.libertadores',
+    'conmebol.sudamericana',
+    'caf.champions',
+    'caf.confed',
+    'afc.champions',
+  ],
+};
+
+/** The research keys to try for a fixture, most specific first. */
+export function contextKeysFor(event) {
+  if (espnSlug(event?.league)) return [event.league];
+  const label = String(event?.leagueLabel || event?.country || '');
+  const country = label.split('·')[0].trim().toLowerCase();
+  return (ESPN_BY_COUNTRY[country] || []).map((slug) => `espn:${slug}`);
+}
+
+async function espnTeamList(key) {
+  const slug = espnSlug(key);
+  if (!slug) return null;
   const cacheKey = `espnteams:${key}`;
   const cached = memoGet(cacheKey);
   if (cached) return cached;
-  const res = await fetchWithTimeout(`${ESPN_BASE}/soccer/${league.espn}/teams`, {
+  const res = await fetchWithTimeout(`${ESPN_BASE}/soccer/${slug}/teams`, {
     headers: { accept: 'application/json' },
   });
   if (!res.ok) return null;
@@ -727,12 +793,12 @@ async function withCornerSlot(task) {
 }
 
 async function cornersForEvent(key, eventId) {
-  const league = LEAGUES[key];
-  if (!league || league.sport !== 'soccer' || !eventId) return null;
+  const slug = espnSlug(key);
+  if (!slug || !eventId) return null;
   const cacheKey = `corners:${eventId}`;
   const cached = memoGet(cacheKey);
   if (cached) return cached;
-  const res = await fetchWithTimeout(`${ESPN_BASE}/soccer/${league.espn}/summary?event=${eventId}`, {
+  const res = await fetchWithTimeout(`${ESPN_BASE}/soccer/${slug}/summary?event=${eventId}`, {
     headers: { accept: 'application/json' },
     signal: AbortSignal.timeout(10_000),
   });
@@ -752,13 +818,13 @@ async function cornersForEvent(key, eventId) {
 }
 
 async function espnSchedule(key, teamId, season) {
-  const league = LEAGUES[key];
-  if (!league || league.sport !== 'soccer' || !teamId) return null;
+  const slug = espnSlug(key);
+  if (!slug || !teamId) return null;
   const cacheKey = `espnsched:${key}:${teamId}:${season || 'current'}`;
   const cached = memoGet(cacheKey);
   if (cached) return cached;
   const suffix = season ? `?season=${season}` : '';
-  const res = await fetchWithTimeout(`${ESPN_BASE}/soccer/${league.espn}/teams/${teamId}/schedule${suffix}`, {
+  const res = await fetchWithTimeout(`${ESPN_BASE}/soccer/${slug}/teams/${teamId}/schedule${suffix}`, {
     headers: { accept: 'application/json' },
   });
   if (!res.ok) return null;
@@ -811,11 +877,22 @@ export function h2hRecordForTeam(meetings, teamId) {
  * be resolved, because a wrong form line is worse than none.
  */
 async function fetchMatchContext(event) {
-  const teams = await espnTeamList(event.league);
-  if (!teams || !teams.length) return null;
+  const keys = contextKeysFor(event);
+  if (!keys.length) return null;
+  const lists = await Promise.all(keys.map((key) => espnTeamList(key).catch(() => null)));
 
-  const resolve = (name) =>
-    teams.map((team) => ({ team, score: teamScore(team.displayName, name) })).sort((a, b) => b.score - a.score)[0];
+  // Best match for a team name across the candidate competitions; the first
+  // (league) list wins ties, so form comes from league games where possible.
+  const resolve = (name) => {
+    let best = null;
+    lists.forEach((teams, index) => {
+      for (const team of teams || []) {
+        const score = teamScore(team.displayName, name);
+        if (!best || score > best.score) best = { team, score, key: keys[index] };
+      }
+    });
+    return best;
+  };
 
   const home = resolve(event.home.name);
   const away = resolve(event.away.name);
@@ -824,9 +901,9 @@ async function fetchMatchContext(event) {
 
   const lastSeason = new Date().getUTCFullYear() - 1;
   const [homeSchedule, awaySchedule, homeLastSeason] = await Promise.all([
-    espnSchedule(event.league, home.team.id),
-    espnSchedule(event.league, away.team.id),
-    espnSchedule(event.league, home.team.id, lastSeason).catch(() => null),
+    espnSchedule(home.key, home.team.id),
+    espnSchedule(away.key, away.team.id),
+    espnSchedule(home.key, home.team.id, lastSeason).catch(() => null),
   ]);
 
   const homeResults = recentResults(homeSchedule, home.team.id);
@@ -877,7 +954,7 @@ async function fetchMatchContext(event) {
 
   const cornerRows = new Map();
   await mapLimit(ids, 6, async (id) => {
-    const row = await withCornerSlot(() => cornersForEvent(event.league, id)).catch(() => null);
+    const row = await withCornerSlot(() => cornersForEvent(home.key, id)).catch(() => null);
     if (row && (row.home !== null || row.away !== null)) cornerRows.set(id, row);
   });
 
@@ -917,6 +994,7 @@ async function fetchMatchContext(event) {
   return {
     teams: { home: home.team.displayName, away: away.team.displayName },
     ids: { home: home.team.id, away: away.team.id },
+    sources: { home: espnSlug(home.key), away: espnSlug(away.key) },
     form: {
       home: { team: home.team.displayName, sequence: homeResults.map((r) => r.result).join(''), results: homeResults },
       away: { team: away.team.displayName, sequence: awayResults.map((r) => r.result).join(''), results: awayResults },
@@ -2000,6 +2078,7 @@ async function resolveSportyCode(code) {
         home: event?.homeTeamName || null,
         away: event?.awayTeamName || null,
         league: event?.sport?.category?.tournament?.name || null,
+        country: event?.sport?.category?.name || null,
         kickoff: event?.estimateStartTime ? new Date(Number(event.estimateStartTime)).toISOString() : null,
         market: market?.desc || null,
         selection: outcome?.desc || null,
@@ -2303,7 +2382,21 @@ async function enrichLeg(events, leg) {
   const event =
     events.find((row) => legEventId && String(row.id).replace(/^sporty:/, '') === legEventId) ||
     events.find((row) => teamScore(row.home.name, leg.home) >= 2 && teamScore(row.away.name, leg.away) >= 2) ||
-    null;
+    // Outside the priced feed: still research form and head-to-head from
+    // ESPN where the competition is known there; only the price check is lost.
+    (leg.home && leg.away && contextKeysFor({ leagueLabel: leg.country }).length
+      ? {
+          id: legEventId ? `sporty:${legEventId}` : null,
+          name: `${leg.home} vs ${leg.away}`,
+          home: { name: leg.home },
+          away: { name: leg.away },
+          league: null,
+          leagueLabel: [leg.country, leg.league].filter(Boolean).join(' · '),
+          hasDraw: true,
+          market: null,
+          outsideFeed: true,
+        }
+      : null);
 
   if (!event) {
     return { ...base, read: 'Fixture is outside the leagues this app prices, so only the book price is known.' };
@@ -2386,8 +2479,14 @@ async function enrichLeg(events, leg) {
     }
   }
 
-  if (!event.market)
+  if (!event.market && !event.outsideFeed)
     flags.push({ level: 'caution', text: 'No price in the feed for this fixture, so the base cannot be checked.' });
+  if (event.outsideFeed && !context) {
+    return {
+      ...base,
+      read: 'Fixture is outside the leagues this app prices and ESPN has no form for it, so only the book price is known.',
+    };
+  }
 
   let read = flags.length ? flags[0].text : 'Nothing in the feed contradicts this pick.';
   if (model && Number.isFinite(model.probability) && leg.odds) {

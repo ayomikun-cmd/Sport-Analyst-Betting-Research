@@ -211,3 +211,14 @@ test("a slip settles from the book's own result fields", () => {
   assert.equal(settleShareEvents([shareEvent(1, 3, 0, 1)]).status, 'push');
   assert.equal(settleShareEvents([shareEvent(1, 3, 1, 0.5)]).status, 'manual');
 });
+
+import { contextKeysFor, espnSlug } from '../worker.js';
+
+test('research reaches competitions outside the tracked leagues', () => {
+  assert.equal(espnSlug('epl'), 'eng.1');
+  assert.equal(espnSlug('espn:ger.dfb_pokal'), 'ger.dfb_pokal');
+  assert.deepEqual(contextKeysFor({ league: 'epl' }), ['epl']);
+  assert.ok(contextKeysFor({ league: 'football', leagueLabel: 'Germany · DFB Pokal' }).includes('espn:ger.dfb_pokal'));
+  assert.ok(contextKeysFor({ leagueLabel: 'Germany · DFB Pokal' })[0] === 'espn:ger.1');
+  assert.deepEqual(contextKeysFor({ leagueLabel: 'Slovakia · Slovensky Pohar' }), []);
+});
