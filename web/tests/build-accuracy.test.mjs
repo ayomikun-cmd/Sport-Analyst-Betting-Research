@@ -1,0 +1,285 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { lagosDay, parseAskAdjust, parseAskBuildLeagues, parseAskBuildRequest } from '../worker.js';
+
+const jsonResponse = (value, status = 200) =>
+  new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+
+const LONGSHOT =
+  'build a longshot accumulator between tuesday to thursday containing champions league games europa league championship conference league saudi league looking for a 90-120 odds';
+
+const RESULT_MARKET = {
+  id: '1',
+  desc: 'Match Result',
+  outcomes: [
+    { id: '1', desc: 'home', odds: '1.50' },
+    { id: '2', desc: 'draw', odds: '4.00' },
+    { id: '3', desc: 'away', odds: '8.00' },
+  ],
+};
+
+const SAFE_TOTAL = {
+  id: '18',
+  desc: 'Total Goals',
+  specifier: 'total=4.5',
+  outcomes: [
+    { id: '12', desc: 'Under 4.5', odds: '1.24' },
+    { id: '13', desc: 'Over 4.5', odds: '4.20' },
+  ],
+};
+
+function rawEvent({ id, kickoff, category, tournament }) {
+  return {
+    eventId: `sr:match:${id}`,
+    homeTeamName: `Home ${id}`,
+    awayTeamName: `Away ${id}`,
+    estimateStartTime: kickoff,
+    sport: { category: { name: category, tournament: { name: tournament } } },
+    markets: [RESULT_MARKET],
+  };
+}
+
+function stubFeeds(events, { tree = [RESULT_MARKET, SAFE_TOTAL], onShare } = {}) {
+  const original = globalThis.fetch;
+  const calls = { share: 0 };
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.pathname.endsWith('/pcUpcomingEvents')) {
+      if (url.searchParams.get('tournamentId')) return jsonResponse({ data: { tournaments: [] } });
+      return jsonResponse({ data: { totalNum: events.length, tournaments: [{ events }] } });
+    }
+    if (url.pathname.endsWith('/event')) return jsonResponse({ data: { markets: tree } });
+    if (url.pathname.endsWith('/orders/share')) {
+      calls.share += 1;
+      if (onShare) return onShare(JSON.parse(init.body || '{}'));
+      const selections = JSON.parse(init.body || '{}').selections;
+      return jsonResponse({
+        bizCode: 10000,
+        isAvailable: true,
+        data: { shareCode: 'MANUAL1', ticket: { selections } },
+      });
+    }
+    if (url.pathname.endsWith('/scoreboard')) return jsonResponse({ events: [] });
+    return jsonResponse({}, 503);
+  };
+  return {
+    calls,
+    restore() {
+      globalThis.fetch = original;
+    },
+  };
+}
+
+function post(worker, path, body, origin = 'https://sa.test') {
+  return worker.fetch(
+    new Request(`https://sa.test${path}`, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+    {},
+  );
+}
+
+test('the longshot request keeps every league it names', () => {
+  assert.deepEqual(parseAskBuildLeagues(LONGSHOT), [
+    'Champions League',
+    'Europa League',
+    'Conference League',
+    'Championship',
+    'Saudi Pro League',
+  ]);
+  const parsed = parseAskBuildRequest(LONGSHOT, { now: Date.parse('2026-12-03T12:00:00Z') });
+  assert.equal(parsed.target, 120);
+  assert.deepEqual(parsed.leagues, [
+    'Champions League',
+    'Europa League',
+    'Conference League',
+    'Championship',
+    'Saudi Pro League',
+  ]);
+  // Accuracy is the Ask default, not something the sentence has to say.
+  assert.equal(parsed.profile, undefined);
+  assert.deepEqual(parseAskBuildLeagues('build me 20 odds'), []);
+});
+
+test('follow-ups on a slip lower the target, ask for safer legs, or reshuffle', () => {
+  const frame = {
+    target: 120,
+    startDay: '2026-12-08',
+    endDay: '2026-12-10',
+    sport: 'football',
+    profile: 'accuracy',
+    pickedEventIds: ['sporty:sr:match:1', 'sporty:sr:match:2'],
+  };
+  assert.equal(parseAskAdjust('lower to 60 odds', frame).target, 60);
+  assert.equal(parseAskAdjust('lower odds', frame).target, 72);
+  assert.equal(parseAskAdjust('safest picks', frame).profile, 'accuracy');
+  assert.deepEqual(parseAskAdjust('different picks', frame).excludeEventIds, [
+    'sporty:sr:match:1',
+    'sporty:sr:match:2',
+  ]);
+  assert.equal(parseAskAdjust('what changed at half time?', frame), null);
+  assert.equal(parseAskAdjust('lower odds', null), null);
+});
+
+test('accuracy builds take the safe goal line the standard builder skips', async () => {
+  const { default: worker } = await import('../worker.js?accuracy-line');
+  const day = lagosDay(Date.now() + 30 * 60 * 60 * 1000);
+  const kickoff = Date.parse(`${day}T18:00:00Z`);
+  const feeds = stubFeeds([rawEvent({ id: 41001, kickoff, category: 'England', tournament: 'Premier League' })]);
+  try {
+    const standard = await (await post(worker, '/api/build', { target: 1.2, day, profile: 'standard' })).json();
+    assert.equal(standard.picks[0].pick, 'home');
+
+    const accuracy = await (await post(worker, '/api/build', { target: 1.2, day, profile: 'accuracy' })).json();
+    assert.equal(accuracy.profile, 'accuracy');
+    assert.equal(accuracy.picks[0].pick, 'Under 4.5');
+    assert.ok(accuracy.picks[0].fair > 70, String(accuracy.picks[0].fair));
+    // The editor can offer the other priced option on the same fixture.
+    assert.ok(Array.isArray(accuracy.picks[0].alternatives));
+    assert.ok(accuracy.picks[0].alternatives.length >= 1);
+    assert.ok(accuracy.picks[0].alternatives[0].sportySelection);
+  } finally {
+    feeds.restore();
+  }
+});
+
+test('a league-scoped build only books fixtures from those competitions', async () => {
+  const { default: worker } = await import('../worker.js?league-scope');
+  const day = lagosDay(Date.now() + 30 * 60 * 60 * 1000);
+  const kickoff = Date.parse(`${day}T17:45:00Z`);
+  const feeds = stubFeeds([
+    rawEvent({ id: 42001, kickoff, category: 'Europe', tournament: 'UEFA Conference League' }),
+    rawEvent({ id: 42002, kickoff, category: 'England', tournament: 'Championship' }),
+  ]);
+  try {
+    const scoped = await (
+      await post(worker, '/api/build', { target: 1.2, day, leagues: ['Conference League'] })
+    ).json();
+    assert.equal(scoped.fixtures, 1);
+    assert.equal(scoped.picks.length, 1);
+    assert.match(scoped.picks[0].league, /Conference League/);
+    assert.deepEqual(scoped.leagues, ['conference league']);
+
+    const missing = await post(worker, '/api/build', { target: 1.2, day, leagues: ['Saudi Pro League'] });
+    assert.equal(missing.status, 404);
+    assert.match((await missing.json()).error, /Saudi Pro League/i);
+  } finally {
+    feeds.restore();
+  }
+});
+
+test('a follow-up reshuffles the slip already in the thread', async () => {
+  const { default: worker } = await import('../worker.js?follow-up');
+  const day = lagosDay(Date.now() + 30 * 60 * 60 * 1000);
+  const kickoff = Date.parse(`${day}T18:00:00Z`);
+  const feeds = stubFeeds(
+    [1, 2, 3, 4].map((index) =>
+      rawEvent({ id: 61000 + index, kickoff, category: 'England', tournament: 'Premier League' }),
+    ),
+  );
+  try {
+    const first = await (
+      await post(worker, '/api/ask', {
+        question: 'build me a 1.2 odds accumulator',
+        sport: 'football',
+        day,
+      })
+    ).json();
+    assert.ok(first.build?.picks?.length, JSON.stringify(first));
+    const picked = first.build.picks.map((pick) => pick.eventId);
+
+    const next = await (
+      await post(worker, '/api/ask', {
+        question: 'different picks',
+        sport: 'football',
+        lastBuild: {
+          target: first.build.target,
+          startDay: first.build.startDay,
+          endDay: first.build.endDay,
+          sport: 'football',
+          profile: 'accuracy',
+          pickedEventIds: picked,
+        },
+      })
+    ).json();
+    assert.ok(next.build, JSON.stringify(next));
+    assert.ok(next.build.picks.length > 0);
+    assert.ok(next.build.picks.every((pick) => !picked.includes(pick.eventId)));
+  } finally {
+    feeds.restore();
+  }
+});
+
+test('a rebuild drops only the legs SportyBet refuses', async () => {
+  const { default: worker } = await import('../worker.js?rebuild-retry');
+  let share = 0;
+  const feeds = stubFeeds([], {
+    onShare: (body) => {
+      share += 1;
+      if (share === 1) {
+        return jsonResponse({
+          bizCode: 10000,
+          isAvailable: false,
+          data: { unavailableOutcomes: [{ outcomeId: '12' }], ticket: { selections: body.selections } },
+        });
+      }
+      return jsonResponse({
+        bizCode: 10000,
+        isAvailable: true,
+        data: { shareCode: 'KEPT1', ticket: { selections: body.selections } },
+      });
+    },
+  });
+  try {
+    const moved = { eventId: 'sr:match:55601', marketId: '18', specifier: 'total=4.5', outcomeId: '12' };
+    const held = { eventId: 'sr:match:55602', marketId: '1', specifier: null, outcomeId: '1' };
+    const response = await post(worker, '/api/rebuild', { selections: [moved, held] });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.bookingCode.code, 'KEPT1');
+    assert.deepEqual(data.dropped, [0]);
+    assert.deepEqual(data.selections, [held]);
+    assert.match(data.note, /moved 1 leg/i);
+    assert.equal(share, 2);
+  } finally {
+    feeds.restore();
+  }
+});
+
+test('the manual editor mints a code from the exact legs it was given', async () => {
+  const { default: worker } = await import('../worker.js?rebuild');
+  const feeds = stubFeeds([]);
+  try {
+    const selection = { eventId: 'sr:match:55501', marketId: '18', specifier: 'total=4.5', outcomeId: '12' };
+    const ok = await post(worker, '/api/rebuild', { selections: [selection] });
+    assert.equal(ok.status, 200);
+    const created = await ok.json();
+    assert.equal(created.bookingCode.code, 'MANUAL1');
+    assert.equal(created.dropped, undefined);
+    assert.equal(created.legs, 1);
+    assert.deepEqual(created.selections, [selection]);
+    assert.equal(feeds.calls.share, 1);
+
+    const bad = await post(worker, '/api/rebuild', {
+      selections: [{ eventId: 'sr:match:55501', marketId: 'drop table', outcomeId: '12' }],
+    });
+    assert.equal(bad.status, 400);
+    assert.match((await bad.json()).error, /SportyBet market/i);
+
+    const empty = await post(worker, '/api/rebuild', { selections: [] });
+    assert.equal(empty.status, 400);
+
+    const many = await post(worker, '/api/rebuild', {
+      selections: Array.from({ length: 21 }, () => selection),
+    });
+    assert.equal(many.status, 400);
+    assert.match((await many.json()).error, /between 1 and 20/i);
+
+    const crossOrigin = await post(worker, '/api/rebuild', { selections: [selection] }, 'https://evil.test');
+    assert.equal(crossOrigin.status, 403);
+  } finally {
+    feeds.restore();
+  }
+});

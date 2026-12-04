@@ -809,7 +809,7 @@ function renderAskThread() {
   const thread = $('#ask-thread');
   thread.innerHTML = state.askMessages.length
     ? state.askMessages
-        .map((message) => {
+        .map((message, messageIndex) => {
           const role = message.role === 'user' ? 'user' : 'assistant';
           const label = role === 'user' ? 'you' : 'Sport Analyst';
           const build = message.build;
@@ -819,6 +819,8 @@ function renderAskThread() {
       <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span><span class="tag good">${build.picks?.length || 0} picks</span><span class="tag">target ${price(build.target)}</span></div>
       <div class="verdict"><b>${price(build.combined)}</b><span>combined odds · ${build.reachedTarget ? 'target met' : 'target not reached'} · ${build.considered || 0} options checked</span></div>
       ${build.picks?.length ? `<div class="legs">${build.picks.map((pick) => `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}% market</span></div>`).join('')}</div>` : ''}
+      ${build.picks?.length ? `<div class="build-actions"><button class="btn btn-ghost btn-sm" type="button" data-edit-build="${messageIndex}">${build.editing ? 'Hide editor' : 'Edit manually'}</button><span class="hint">Remove a leg, or swap in another priced pick on the same game.</span></div>` : ''}
+      ${build.editing ? buildEditorHtml(build, messageIndex) : ''}
       ${build.bookingCode ? `<div class="booking-result"><div><span class="booking-label">Verified SportyBet booking code</span><strong class="booking-code">${escapeHtml(build.bookingCode.code)}</strong></div><div class="row"><button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(build.bookingCode.code)}">Copy code</button><a class="btn btn-red btn-sm" href="${escapeHtml(build.bookingCode.url)}" target="_blank" rel="noopener noreferrer">Open on SportyBet ↗</a></div></div>` : ''}
       ${build.bookingCodeMessage ? `<p class="booking-note">${escapeHtml(build.bookingCodeMessage)}</p>` : ''}
       ${build.note ? `<p class="hint">${escapeHtml(build.note)}</p>` : ''}`
@@ -838,16 +840,91 @@ function renderAskThread() {
     : '<div class="ask-message assistant"><span class="who">Sport Analyst</span>Tell me what you’re looking for. I can compare supported fixtures and available markets; I won’t invent odds or promise outcomes.</div>';
   thread.scrollTop = thread.scrollHeight;
   refreshOddsSnapshots();
+  renderAskSuggestions();
+}
+
+function buildEditorHtml(build, messageIndex) {
+  const picks = build.picks || [];
+  return `<div class="build-editor" data-msg="${messageIndex}">
+    <div class="build-editor-head"><b>Your slip</b><span class="hint">${picks.length} legs · ${price(build.combined)} combined</span></div>
+    <ul class="build-editor-list">
+      ${picks
+        .map(
+          (pick, index) => `<li>
+        <div class="be-leg"><b>${escapeHtml(pick.event)}</b><span class="hint">${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick || '')}</span></div>
+        <span class="leg-price">${price(pick.price)}</span>
+        ${
+          pick.alternatives?.length
+            ? `<select class="select be-swap" data-be-swap="${index}" aria-label="Replace ${escapeHtml(pick.pick || 'pick')}"><option value="">Swap pick…</option>${pick.alternatives
+                .map(
+                  (alt, altIndex) =>
+                    `<option value="${altIndex}">${escapeHtml(alt.market)} · ${escapeHtml(alt.pick)} @ ${price(alt.price)}</option>`,
+                )
+                .join('')}</select>`
+            : '<span class="hint be-static">No other priced pick</span>'
+        }
+        <button class="btn btn-ghost btn-sm" type="button" data-be-remove="${index}">Remove</button>
+      </li>`,
+        )
+        .join('')}
+    </ul>
+    <div class="build-editor-foot"><span class="hint">Combined <b>${price(build.combined)}</b></span>
+      <button class="btn btn-red btn-sm" type="button" data-be-code>Create new code</button></div>
+    <p class="hint" data-be-status>${escapeHtml(
+      build.editorStatus ||
+        'Swaps and removals use the prices quoted above. SportyBet mints the code only when you ask for it.',
+    )}</p>
+  </div>`;
+}
+
+function buildCombined(picks) {
+  const total = picks.reduce((product, pick) => product * Number(pick.price || 0), 1);
+  return Number(total.toFixed(2));
+}
+
+function renderAskSuggestions() {
+  const box = $('#ask-suggest');
+  if (!box) return;
+  const last = [...state.askMessages].reverse().find((message) => message.build || message.trim);
+  const build = last?.build;
+  if (!build?.picks?.length) return;
+  const target = Number(build.target) || 0;
+  const lower = Math.max(2, Math.round(target * 0.6));
+  const chips = [
+    { label: `Lower to ${lower} odds`, q: `lower to ${lower} odds` },
+    { label: 'Safest picks', q: 'safest picks' },
+    { label: 'Different picks', q: 'different picks' },
+  ];
+  box.innerHTML = `<span class="ask-suggest-label">Next</span><div class="ask-suggest-list">${chips
+    .map(
+      (chip) => `<button class="chip" type="button" data-q="${escapeHtml(chip.q)}">${escapeHtml(chip.label)}</button>`,
+    )
+    .join('')}</div>`;
 }
 
 function askRequestBody(question) {
   const history = askHistory(state.askMessages);
+  const lastBuild = [...state.askMessages].reverse().find((message) => message.build)?.build;
   const payload = {
     question,
     sport: $('#ask-sport').value,
     day: state.day,
     eventId: state.askEvent?.id,
     lastCode: recallCode(),
+    lastBuild: lastBuild
+      ? {
+          target: lastBuild.target,
+          startDay: lastBuild.startDay,
+          endDay: lastBuild.endDay,
+          sport: lastBuild.sport || 'football',
+          profile: lastBuild.profile || 'standard',
+          leagues: Array.isArray(lastBuild.leagues) ? lastBuild.leagues.slice(0, 8) : [],
+          pickedEventIds: (lastBuild.picks || [])
+            .map((pick) => pick.eventId)
+            .filter(Boolean)
+            .slice(0, 20),
+        }
+      : null,
     history,
   };
   let body = JSON.stringify(payload);
@@ -1484,13 +1561,95 @@ function bind() {
 
   $('#ask-thread').addEventListener('click', async (event) => {
     const button = event.target.closest('[data-copy-code]');
-    if (!button) return;
-    try {
-      await navigator.clipboard.writeText(button.dataset.copyCode);
-      toast('Booking code copied');
-    } catch {
-      toast('Copy unavailable — select the code and copy it manually');
+    if (button) {
+      try {
+        await navigator.clipboard.writeText(button.dataset.copyCode);
+        toast('Booking code copied');
+      } catch {
+        toast('Copy unavailable — select the code and copy it manually');
+      }
+      return;
     }
+
+    const edit = event.target.closest('[data-edit-build]');
+    if (edit) {
+      const build = state.askMessages[Number(edit.dataset.editBuild)]?.build;
+      if (!build) return;
+      build.editing = !build.editing;
+      saveAskConversation();
+      renderAskThread();
+      return;
+    }
+
+    const editor = event.target.closest('.build-editor');
+    const build = editor ? state.askMessages[Number(editor.dataset.msg)]?.build : null;
+    if (!build) return;
+
+    const remove = event.target.closest('[data-be-remove]');
+    if (remove) {
+      build.picks.splice(Number(remove.dataset.beRemove), 1);
+      build.combined = buildCombined(build.picks);
+      build.bookingCode = null;
+      build.editorStatus = 'Leg removed. Create a new code to match this slip.';
+      saveAskConversation();
+      renderAskThread();
+      return;
+    }
+
+    const make = event.target.closest('[data-be-code]');
+    if (!make) return;
+    if (!build.picks.length) return toast('Keep at least one leg');
+    const selections = build.picks.map((pick) => pick.sportySelection).filter(Boolean);
+    if (selections.length !== build.picks.length) {
+      build.editorStatus =
+        'Some legs have no verified SportyBet market, so this slip cannot be minted. Swap those legs first.';
+      renderAskThread();
+      return;
+    }
+    setBusy(make, true, 'Creating…');
+    try {
+      const data = await api('/api/rebuild', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ selections }),
+      });
+      if (Array.isArray(data.dropped) && data.dropped.length) {
+        build.picks = build.picks.filter((_, index) => !data.dropped.includes(index));
+        build.combined = buildCombined(build.picks);
+      }
+      build.bookingCode = data.bookingCode || null;
+      build.editorStatus = data.bookingCode
+        ? `New code ${data.bookingCode.code} created for ${data.legs} legs at ${price(build.combined)}. ${data.note || ''} No bet was placed.`
+        : 'SportyBet did not return a code for this slip.';
+      if (data.bookingCode) toast('New booking code created');
+    } catch (error) {
+      build.editorStatus = error.message;
+      toast('Could not create a code');
+    } finally {
+      setBusy(make, false);
+      saveAskConversation();
+      renderAskThread();
+    }
+  });
+
+  $('#ask-thread').addEventListener('change', (event) => {
+    const swap = event.target.closest('[data-be-swap]');
+    if (!swap || swap.value === '') return;
+    const editor = swap.closest('.build-editor');
+    const build = editor ? state.askMessages[Number(editor.dataset.msg)]?.build : null;
+    if (!build) return;
+    const index = Number(swap.dataset.beSwap);
+    const pick = build.picks[index];
+    const alternative = pick?.alternatives?.[Number(swap.value)];
+    if (!alternative) return;
+    build.picks[index] = { ...pick, ...alternative };
+    build.combined = buildCombined(build.picks);
+    build.bookingCode = null;
+    build.editorStatus = `Swapped to ${alternative.market} · ${alternative.pick} at ${price(
+      alternative.price,
+    )}. Create a new code to match.`;
+    saveAskConversation();
+    renderAskThread();
   });
 
   $('#lab-tabs').addEventListener('click', (event) => {

@@ -17,6 +17,7 @@ function storedBuild(value) {
   if (!value || typeof value !== 'object') return null;
   const picks = Array.isArray(value.picks)
     ? value.picks.slice(0, 20).map((pick) => ({
+        eventId: limitedText(pick.eventId, 64),
         event: limitedText(pick.event, 120),
         league: limitedText(pick.league, 80),
         sportLabel: limitedText(pick.sportLabel, 60),
@@ -38,6 +39,13 @@ function storedBuild(value) {
     endDay: limitedText(value.endDay, 10),
     day: limitedText(value.day, 10),
     considered: Number.isFinite(Number(value.considered)) ? Number(value.considered) : 0,
+    profile: limitedText(value.profile, 16) || 'standard',
+    leagues: Array.isArray(value.leagues)
+      ? value.leagues
+          .slice(0, 8)
+          .map((league) => limitedText(league, 40))
+          .filter(Boolean)
+      : [],
     sport: limitedText(value.sport, 24),
     sportLabel: limitedText(value.sportLabel, 60),
     note: limitedText(value.note, 500),

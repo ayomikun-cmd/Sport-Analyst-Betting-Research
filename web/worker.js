@@ -1552,6 +1552,84 @@ function askTeamQuery(question) {
     .join(' ');
 }
 
+// Words that scope a build without naming a fixture: "champions league games
+// for a longshot accumulator" is still a general build, not "Arsenal v Chelsea".
+const ASK_BUILD_VOCAB = new Set([
+  'build',
+  'building',
+  'make',
+  'create',
+  'generate',
+  'longshot',
+  'longshots',
+  'accumulator',
+  'accumulators',
+  'acca',
+  'parlay',
+  'league',
+  'leagues',
+  'champions',
+  'championship',
+  'europa',
+  'conference',
+  'saudi',
+  'premier',
+  'liga',
+  'serie',
+  'bundesliga',
+  'ligue',
+  'eredivisie',
+  'mls',
+  'uefa',
+  'cup',
+  'looking',
+  'want',
+  'need',
+  'include',
+  'including',
+  'containing',
+  'contain',
+  'only',
+  'accurate',
+  'accuracy',
+  'possible',
+  'safest',
+  'safer',
+  'pick',
+  'picks',
+  'leg',
+  'legs',
+  'different',
+  'other',
+  'change',
+  'reshuffle',
+  'lower',
+  'raise',
+  'higher',
+  'reduce',
+  'increase',
+  'smaller',
+  'bigger',
+  'push',
+  'risk',
+  'low',
+  'high',
+  'big',
+  'small',
+  'football',
+  'soccer',
+  'sports',
+  'sport',
+  'mixed',
+]);
+
+function askBuildFixtureQuery(question) {
+  return askTeamQuery(question)
+    .split(' ')
+    .filter((token) => token && !ASK_BUILD_VOCAB.has(token))
+    .join(' ');
+}
+
 function addIsoDays(day, offset) {
   const date = new Date(`${day}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + offset);
@@ -1625,7 +1703,67 @@ export function parseAskBuildRequest(question, { now = Date.now() } = {}) {
       : /\b(3|three) goals? in a row\b/i.test(question) && /\bno\b/i.test(question)
         ? 'three-in-a-row-no'
         : 'any';
-  return { target, marketPreference, ...askBuildDateRange(question, now) };
+  const leagues = parseAskBuildLeagues(question);
+  const profile = /\b(accurate|accuracy|as accurate|safest|safe as possible|low risk|surest|bankers?)\b/i.test(question)
+    ? 'accuracy'
+    : null;
+  return {
+    target,
+    marketPreference,
+    ...(leagues.length ? { leagues } : {}),
+    ...(profile ? { profile } : {}),
+    ...askBuildDateRange(question, now),
+  };
+}
+
+// League scope named in plain words: "champions league and championship only".
+const ASK_LEAGUE_ALIASES = [
+  { pattern: /\bchampions league\b|\bucl\b/i, label: 'Champions League' },
+  { pattern: /\beuropa league\b|\buel\b/i, label: 'Europa League' },
+  { pattern: /\bconference league\b/i, label: 'Conference League' },
+  { pattern: /\bpremier league\b|\bepl\b/i, label: 'Premier League' },
+  { pattern: /\bchampionship\b/i, label: 'Championship' },
+  { pattern: /\bsaudi\b/i, label: 'Saudi Pro League' },
+  { pattern: /\bla liga\b/i, label: 'La Liga' },
+  { pattern: /\bserie a\b/i, label: 'Serie A' },
+  { pattern: /\bbundesliga\b/i, label: 'Bundesliga' },
+  { pattern: /\bligue 1\b/i, label: 'Ligue 1' },
+  { pattern: /\beredivisie\b/i, label: 'Eredivisie' },
+  { pattern: /\bmls\b/i, label: 'MLS' },
+];
+
+export function parseAskBuildLeagues(question) {
+  const text = String(question || '');
+  return ASK_LEAGUE_ALIASES.filter((entry) => entry.pattern.test(text))
+    .map((entry) => entry.label)
+    .slice(0, 8);
+}
+
+// A follow-up on the slip already in the thread: "lower to 60 odds",
+// "safest picks", "different picks". The client sends the last build's frame.
+export function parseAskAdjust(question, lastBuild) {
+  if (!lastBuild || typeof lastBuild !== 'object') return null;
+  const target = Number(lastBuild.target);
+  if (!(target >= 1.2 && target <= 5000)) return null;
+  const text = String(question || '');
+  const wantsLower = /\b(lower|reduce|bring (?:it )?down|smaller|drop)\b/i.test(text);
+  const wantsHigher = /\b(raise|increase|push (?:it )?up|bigger)\b/i.test(text);
+  const wantsSafer = /\b(safer|safest|accurate|accuracy|surest|banker)\b/i.test(text);
+  const wantsDifferent = /\b(different|other|new|change|reshuffle)\b[^.]{0,20}\b(picks?|legs?|games?|ticket)\b/i.test(
+    text,
+  );
+  if (!wantsLower && !wantsHigher && !wantsSafer && !wantsDifferent) return null;
+  const askedTarget = askOddsTarget(text);
+  const nextTarget = askedTarget || (wantsLower ? Math.max(1.5, Number((target * 0.6).toFixed(0))) : target);
+  const excludeEventIds =
+    wantsDifferent && !askedTarget
+      ? (Array.isArray(lastBuild.pickedEventIds) ? lastBuild.pickedEventIds : []).map(String).slice(0, 20)
+      : [];
+  return {
+    target: nextTarget,
+    profile: wantsSafer ? 'accuracy' : lastBuild.profile === 'accuracy' ? 'accuracy' : 'standard',
+    excludeEventIds,
+  };
 }
 
 // "50 odds", "50-odds", "50odds", the common "50-0dds" typo, "1k odds", "20x odds".
@@ -1732,6 +1870,58 @@ function askLeagueKeys(sport, question) {
   if (selected === 'football') return SLIP_RESEARCH_LEAGUES;
   if (LEAGUES[selected]) return [selected];
   return null;
+}
+
+function askBuildAnswer(build, buildSport) {
+  const dateRange =
+    build.startDay === build.endDay ? `for ${build.startDay}` : `from ${build.startDay} through ${build.endDay}`;
+  const result = Number(build.combined).toFixed(2);
+  const targetStatus = build.reachedTarget ? 'the target was met' : 'the target was not reached';
+  const selectionLabel =
+    buildSport === 'all' ? 'mixed-sport' : build.sportLabel || (buildSport === 'football' ? 'football' : buildSport);
+  const spread =
+    Array.isArray(build.leagueBreakdown) && build.leagueBreakdown.length
+      ? ` ${build.leagueBreakdown.map((row) => `${row.legs} ${row.league}`).join(', ')}.`
+      : '';
+  const requested = Array.isArray(build.requestedLeagues) ? build.requestedLeagues : [];
+  const missing = requested.filter(
+    (token) => !(build.leagueBreakdown || []).some((row) => String(row.league).toLowerCase().includes(token)),
+  );
+  const missingText = missing.length ? ` No priced pick made the ticket from ${missing.join(' or ')}.` : '';
+  const picks = Array.isArray(build.picks) ? build.picks : [];
+  const averageFair = picks.length
+    ? Math.round(picks.reduce((sum, pick) => sum + Number(pick.fair || 0), 0) / picks.length)
+    : 0;
+  const accuracyText =
+    build.profile === 'accuracy' && picks.length ? ` Average market probability ${averageFair}%.` : '';
+  const codeStatus = build.bookingCode
+    ? 'A verified SportyBet booking code is ready to review; no bet was placed.'
+    : build.bookingCodeMessage || 'No verified bookmaker booking code was created.';
+  return `I built a ${selectionLabel} shortlist ${dateRange} at ${result} combined odds; your ${build.target} target: ${targetStatus}.${spread}${missingText}${accuracyText} ${codeStatus} Check every leg and current price before placing anything.`;
+}
+
+async function askBuildShortlist(request, env, params) {
+  const targetUrl = new URL(request.url);
+  targetUrl.pathname = '/api/build';
+  const buildResponse = await handleBuild(
+    new Request(targetUrl, {
+      method: 'POST',
+      headers: {
+        origin: request.headers.get('origin') || targetUrl.origin,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(params),
+    }),
+    env,
+  );
+  const build = await buildResponse.json().catch(() => ({}));
+  if (!buildResponse.ok) {
+    return { status: buildResponse.status, payload: { error: build.error || 'Could not build a slip' } };
+  }
+  return {
+    status: 200,
+    payload: { answer: askBuildAnswer(build, params.sport), aiError: null, event: null, build },
+  };
 }
 
 async function handleAsk(request, env) {
@@ -1867,6 +2057,7 @@ async function handleAsk(request, env) {
   const sport = String(body.sport || 'all').toLowerCase();
   const buildRequest = parseAskBuildRequest(question);
   const teamQuery = askTeamQuery(question);
+  const fixtureQuery = askBuildFixtureQuery(question);
   const mentionedSports = [
     { pattern: /\b(nba|basketball)\b/i, sport: 'nba' },
     { pattern: /\b(nfl|american football)\b/i, sport: 'nfl' },
@@ -1880,44 +2071,43 @@ async function handleAsk(request, env) {
     question,
   );
   const buildSport =
-    sport === 'all' ? (new Set(mentionedSports).size > 1 ? 'all' : mentionedSports[0] || 'all') : sport;
-  if (buildRequest && !teamQuery && !unsupportedBuildSport) {
-    const targetUrl = new URL(request.url);
-    targetUrl.pathname = '/api/build';
-    const buildResponse = await handleBuild(
-      new Request(targetUrl, {
-        method: 'POST',
-        headers: {
-          origin: request.headers.get('origin') || targetUrl.origin,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({
-          ...buildRequest,
-          sport: buildSport,
-          day:
-            buildRequest.startDay ||
-            (/\btomorrow\b/i.test(question)
-              ? lagosDay(Date.now() + 86_400_000)
-              : /\b(today|tonight)\b/i.test(question)
-                ? lagosDay()
-                : String(body.day || '').slice(0, 10)),
-        }),
-      }),
-      env,
-    );
-    const build = await buildResponse.json().catch(() => ({}));
-    if (!buildResponse.ok) return json({ error: build.error || 'Could not build a slip' }, buildResponse.status);
-    const dateRange =
-      build.startDay === build.endDay ? `for ${build.startDay}` : `from ${build.startDay} through ${build.endDay}`;
-    const result = Number(build.combined).toFixed(2);
-    const targetStatus = build.reachedTarget ? 'the target was met' : 'the target was not reached';
-    const selectionLabel =
-      buildSport === 'all' ? 'mixed-sport' : build.sportLabel || (buildSport === 'football' ? 'football' : buildSport);
-    const codeStatus = build.bookingCode
-      ? 'A verified SportyBet booking code is ready to review; no bet was placed.'
-      : build.bookingCodeMessage || 'No verified bookmaker booking code was created.';
-    const answer = `I built a ${selectionLabel} shortlist ${dateRange} at ${result} combined odds; your ${build.target} target: ${targetStatus}. ${codeStatus} Check every leg and current price before placing anything.`;
-    return json({ answer, aiError: null, event: null, build });
+    sport === 'all'
+      ? new Set(mentionedSports).size > 1
+        ? 'all'
+        : buildRequest?.leagues?.length
+          ? 'football'
+          : mentionedSports[0] || 'all'
+      : sport;
+  const adjustment = !fixtureQuery ? parseAskAdjust(question, body.lastBuild) : null;
+  if (adjustment) {
+    const last = body.lastBuild;
+    const result = await askBuildShortlist(request, env, {
+      target: adjustment.target,
+      startDay: String(last.startDay || body.day || '').slice(0, 10),
+      endDay: String(last.endDay || last.startDay || body.day || '').slice(0, 10),
+      sport: String(last.sport || buildSport || 'football'),
+      leagues: Array.isArray(last.leagues) ? last.leagues.slice(0, 8) : undefined,
+      profile: adjustment.profile,
+      excludeEventIds: adjustment.excludeEventIds,
+    });
+    return json(result.payload, result.status);
+  }
+  if (buildRequest && !fixtureQuery && !unsupportedBuildSport) {
+    const result = await askBuildShortlist(request, env, {
+      ...buildRequest,
+      // Ask builds lead with the market's own probability: the punter asked for a
+      // slip they can live with, not the longest shot the feed will carry.
+      profile: buildRequest.profile || 'accuracy',
+      sport: buildSport,
+      day:
+        buildRequest.startDay ||
+        (/\btomorrow\b/i.test(question)
+          ? lagosDay(Date.now() + 86_400_000)
+          : /\b(today|tonight)\b/i.test(question)
+            ? lagosDay()
+            : String(body.day || '').slice(0, 10)),
+    });
+    return json(result.payload, result.status);
   }
   if (buildRequest && !teamQuery && unsupportedBuildSport) {
     return json({
@@ -4421,10 +4611,17 @@ const MAX_BUILD_LEGS = 20;
 // Market-tree lookups per build. Keeps a build (feed pages + trees + the code
 // itself) within a bounded number of outbound requests per invocation.
 const BUILD_TREE_BUDGET = 24;
+/** `accuracy` trades a little upside for legs the market genuinely expects to land. */
+const BUILD_ACCURACY_MIN_FAIR = 60;
+const BUILD_ACCURACY_MAX_FAIR = 0.97;
+const BUILD_ACCURACY_MIN_PRICE = 1.15;
+const BUILD_ACCURACY_MAX_TOTAL = 5.5;
 
 // Youth, women's-qualifier, reserve and lower-tier markets are thin: prices
 // move on little money and results data is patchy. They stay eligible but are
 // priced only after senior competitions have had first call on the budget.
+const UEFA_CUP_TOKENS = new Set(['champions league', 'europa league', 'conference league']);
+const LEAGUE_KEY_ALIASES = { 'champions league': 'ucl', 'europa league': 'uel' };
 const THIN_COMPETITION =
   /\b(women|u-?1\d|u-?2[0-3]|youth|reserves?|amateur|regional|[2-9]\. ?division|division [2-9]|liga [3-9]|oberliga|srl|simulated|esoccer)\b/i;
 
@@ -4574,7 +4771,7 @@ function doubleChanceProbability(outcome, resultMarket) {
   return covered.reduce((sum, side) => sum + result[side], 0);
 }
 
-function buildMarketOptions(event, tree, preference = 'any') {
+function buildMarketOptions(event, tree, preference = 'any', profile = 'standard') {
   const resultMarket = tree.find((market) => market.id === '1');
   const choices = [];
   for (const market of tree) {
@@ -4588,7 +4785,7 @@ function buildMarketOptions(event, tree, preference = 'any') {
     // that pads a slip without adding any risk the punter meant to take.
     if (['18', '20'].includes(market.id) && Number.isFinite(market.total)) {
       if (Number.isInteger(market.total)) continue;
-      if (market.total < 0.5 || market.total > 3.5) continue;
+      if (market.total < 0.5 || market.total > (profile === 'accuracy' ? BUILD_ACCURACY_MAX_TOTAL : 3.5)) continue;
     }
     if (market.id === '16' && (!Number.isFinite(market.hcp) || Math.abs((Math.abs(market.hcp) % 1) - 0.5) > 1e-9))
       continue;
@@ -4609,8 +4806,10 @@ function buildMarketOptions(event, tree, preference = 'any') {
       // choosing freely; an explicit market request is the user's call.
       if (preference === 'any') {
         if (!Number.isFinite(outcome.odds)) continue;
-        if (outcome.odds < BUILD_MIN_LEG_PRICE || outcome.odds > BUILD_MAX_LEG_PRICE) continue;
-        if (fair > BUILD_MAX_FAIR) continue;
+        const minPrice = profile === 'accuracy' ? BUILD_ACCURACY_MIN_PRICE : BUILD_MIN_LEG_PRICE;
+        const maxFair = profile === 'accuracy' ? BUILD_ACCURACY_MAX_FAIR : BUILD_MAX_FAIR;
+        if (outcome.odds < minPrice || outcome.odds > BUILD_MAX_LEG_PRICE) continue;
+        if (fair > maxFair) continue;
       }
 
       choices.push({
@@ -4912,6 +5111,66 @@ async function buildAcrossSports({ env, target, startDay, endDay, bookable, mark
   });
 }
 
+// A slip the punter shaped by hand: only the book's own selection ids travel,
+// so the code is minted from real SportyBet markets and nothing else.
+async function handleRebuild(request) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  const rows = Array.isArray(body.selections) ? body.selections : [];
+  if (!rows.length || rows.length > MAX_BUILD_LEGS) {
+    return json({ error: `Keep between 1 and ${MAX_BUILD_LEGS} legs on a slip` }, 400);
+  }
+  const selections = [];
+  for (const row of rows) {
+    const eventId = String(row?.eventId || '');
+    const marketId = String(row?.marketId || '');
+    const outcomeId = String(row?.outcomeId || '');
+    if (!/^[A-Za-z0-9:_-]{3,64}$/.test(eventId)) {
+      return json({ error: 'One of the legs is not a SportyBet fixture' }, 400);
+    }
+    if (!/^\d{1,6}$/.test(marketId) || !/^[A-Za-z0-9._-]{1,32}$/.test(outcomeId)) {
+      return json({ error: 'One of the legs is not a SportyBet market' }, 400);
+    }
+    selections.push({
+      eventId,
+      marketId,
+      specifier: row?.specifier ? String(row.specifier).slice(0, 64) : null,
+      outcomeId,
+    });
+  }
+  try {
+    const bookingCode = await createSportyBetBookingCode(selections);
+    return json({ bookingCode, legs: selections.length, selections });
+  } catch (error) {
+    // The book may have moved one leg since the builder quoted it. Drop exactly
+    // the refused legs, mint again, and tell the punter what came off.
+    const rejected = Array.isArray(error?.rejectedIndexes) ? error.rejectedIndexes.slice(0, selections.length) : [];
+    if (rejected.length && rejected.length < selections.length) {
+      const kept = selections.filter((_, index) => !rejected.includes(index));
+      try {
+        const bookingCode = await createSportyBetBookingCode(kept);
+        return json({
+          bookingCode,
+          legs: kept.length,
+          selections: kept,
+          dropped: rejected,
+          note: `SportyBet had moved ${rejected.length} leg(s); the code was created without them.`,
+        });
+      } catch (retryError) {
+        logError('SportyBet rebuild retry failed:', retryError);
+        return json({ error: String(retryError?.message || 'SportyBet could not create the booking code.') }, 422);
+      }
+    }
+    logError('SportyBet rebuild failed:', error);
+    return json({ error: String(error?.message || 'SportyBet could not create the booking code.') }, 422);
+  }
+}
+
 async function handleBuild(request, env) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   let body;
@@ -4931,6 +5190,23 @@ async function handleBuild(request, env) {
   if (!BUILD_MARKET_PREFERENCES.has(marketPreference)) {
     return json({ error: 'Choose a supported market preference' }, 400);
   }
+  const profile = body.profile === 'accuracy' ? 'accuracy' : 'standard';
+  const leagueTokens = Array.isArray(body.leagues)
+    ? [
+        ...new Set(
+          body.leagues
+            .map((value) =>
+              String(value || '')
+                .toLowerCase()
+                .trim(),
+            )
+            .filter(Boolean),
+        ),
+      ].slice(0, 8)
+    : [];
+  const excludedEventIds = new Set(
+    (Array.isArray(body.excludeEventIds) ? body.excludeEventIds : []).map((value) => String(value)).slice(0, 60),
+  );
 
   const validDay = (value) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -5002,10 +5278,27 @@ async function handleBuild(request, env) {
   }
   const byId = new Map();
   for (const event of [...tracked, ...wide]) if (!byId.has(event.id)) byId.set(event.id, event);
-  const pool = [...byId.values()];
+  const leagueMatches = (event) => {
+    if (!leagueTokens.length) return true;
+    const label = `${event.leagueLabel || ''} ${LEAGUES[event.league]?.label || ''}`.toLowerCase();
+    return leagueTokens.some((token) => {
+      if (Boolean(LEAGUES[token]) && event.league === token) return true;
+      // "Champions League" in the UEFA sense, not the AFC or CAF version.
+      if (UEFA_CUP_TOKENS.has(token)) return label.includes(`uefa ${token}`);
+      if (LEAGUE_KEY_ALIASES[token] && event.league === LEAGUE_KEY_ALIASES[token]) return true;
+      return label.includes(token);
+    });
+  };
+  const pool = [...byId.values()].filter(
+    (event) =>
+      leagueMatches(event) &&
+      !excludedEventIds.has(String(event.id)) &&
+      !excludedEventIds.has(String(event.id).replace(/^sporty:/, '')),
+  );
   if (!pool.length) {
     const when = startDay === endDay ? startDay : `${startDay} through ${endDay}`;
-    return json({ error: `No football fixtures left to book from ${when}. Try a later date.` }, 404);
+    const scope = leagueTokens.length ? ` in ${leagueTokens.join(', ')}` : '';
+    return json({ error: `No football fixtures left to book${scope} from ${when}. Try a later date.` }, 404);
   }
 
   let marketTreeFailures = 0;
@@ -5031,7 +5324,7 @@ async function handleBuild(request, env) {
             oddsUpdated: memoTimestamp(`sportytree:${nativeEventId}`) || event.oddsUpdated,
           };
           fixtureContexts.set(nativeEventId, fixtureMarketContext(event, tree));
-          const options = buildMarketOptions(marketEvent, tree, marketPreference);
+          const options = buildMarketOptions(marketEvent, tree, marketPreference, profile);
           if (options.length) return options;
         } catch (error) {
           marketTreeFailures += 1;
@@ -5093,11 +5386,16 @@ async function handleBuild(request, env) {
   // while every leg still clears the quality floor, so a 5-odds ask is a short
   // slip rather than eight 1.20s. If no count clears the floor, fall back to
   // the one that lands closest to the target.
-  const MIN_AVERAGE_FAIR = 55;
+  const MIN_AVERAGE_FAIR = profile === 'accuracy' ? BUILD_ACCURACY_MIN_FAIR : 55;
   let best = null;
   let closest = null;
   for (let legs = 2; legs <= MAX_BUILD_LEGS; legs += 1) {
-    const floor = freeChoice ? Math.min(Math.max(target ** (1 / legs), BUILD_MIN_LEG_PRICE), 2.5) : 0;
+    const floor = freeChoice
+      ? Math.min(
+          Math.max(target ** (1 / legs), profile === 'accuracy' ? BUILD_ACCURACY_MIN_PRICE : BUILD_MIN_LEG_PRICE),
+          2.5,
+        )
+      : 0;
     const attempt = pickForTarget(candidates, target, {
       minPrice: floor,
       maxPrice: freeChoice ? BUILD_MAX_LEG_PRICE : Infinity,
@@ -5147,6 +5445,35 @@ async function handleBuild(request, env) {
   }
   const reachedTarget = combined >= target;
 
+  // A leg can be swapped for another priced outcome on the same fixture, so the
+  // manual editor never has to guess what the book is offering.
+  const alternativeFor = (row) => {
+    const seen = new Set();
+    return candidates
+      .filter((candidate) => {
+        if (candidate.eventId !== row.eventId || !candidate.price) return false;
+        const signature = `${candidate.sportySelection?.marketId || candidate.market}:${candidate.sportySelection?.outcomeId || candidate.pick}`;
+        if (seen.has(signature)) return false;
+        if (
+          candidate.sportySelection?.marketId === row.sportySelection?.marketId &&
+          candidate.sportySelection?.outcomeId === row.sportySelection?.outcomeId
+        )
+          return false;
+        seen.add(signature);
+        return true;
+      })
+      .sort((a, b) => b.fair - a.fair)
+      .slice(0, 3)
+      .map((candidate) => ({
+        market: candidate.market,
+        pick: candidate.pick,
+        price: candidate.price,
+        fair: candidate.fair,
+        sportySelection: candidate.sportySelection || null,
+      }));
+  };
+  const picks = picked.map((row) => ({ ...row, alternatives: alternativeFor(row) }));
+
   let bookingCode = null;
   let bookingCodeMessage;
   const unsupportedBooks = ['Bet9ja', 'BetKing', 'GokaBet', '1xBet'];
@@ -5180,17 +5507,31 @@ async function handleBuild(request, env) {
     marketPreference,
   });
 
+  const leagueCounts = new Map();
+  for (const pick of picks) {
+    const label = pick.league || pick.sportLabel || 'Other';
+    leagueCounts.set(label, (leagueCounts.get(label) || 0) + 1);
+  }
+  const leagueBreakdown = [...leagueCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([league, legs]) => ({ league, legs }));
+
   return json({
     target,
     marketPreference,
+    profile,
+    sport: buildSport,
     reachedTarget,
     day: startDay === endDay ? startDay : null,
     startDay,
     endDay,
     combined: Number(combined.toFixed(2)),
-    picks: picked,
+    picks,
     considered: candidates.length,
     fixtures: pool.length,
+    leagueBreakdown,
+    leagues: leagueTokens,
+    requestedLeagues: leagueTokens,
     bookingCode,
     bookingCodeMessage,
     note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested. Probabilities are bookmaker-derived and are not guarantees.${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}`,
@@ -6864,6 +7205,7 @@ async function route(request, env) {
       '/api/combine',
       '/api/trim',
       '/api/build',
+      '/api/rebuild',
     ].includes(pathname);
     if (usesAiRateLimit && env.REQUIRE_RATE_LIMITING && !env.AI_RATE_LIMITER) {
       return rateLimitUnavailable('Research rate limiting is not configured. Please try again later.');
@@ -6920,6 +7262,7 @@ async function route(request, env) {
   if (pathname === '/api/combine' && request.method === 'POST') return handleCombine(request);
   if (pathname === '/api/trim' && request.method === 'POST') return handleTrim(request);
   if (pathname === '/api/build' && request.method === 'POST') return handleBuild(request, env);
+  if (pathname === '/api/rebuild' && request.method === 'POST') return handleRebuild(request);
   if (pathname === '/api/split' && request.method === 'POST') return handleSplit(request);
   if (pathname === '/api/settle' && request.method === 'POST') return handleSettle(request);
   if ((pathname === '/api/ledger' || pathname.startsWith('/api/ledger/')) && request.method === 'GET')
