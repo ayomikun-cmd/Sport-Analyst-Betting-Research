@@ -359,10 +359,6 @@ html { scroll-behavior: smooth; }
 .brand-logo { width: 26px; height: 26px; border-radius: 7px; display: block; }
 .brand { align-items: center; }
 
-.build-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 18px; }
-.build-label { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
-.build-row .input { max-width: 230px; }
-
 .split-group { padding: 10px 0; border-top: 1px solid var(--line-soft); }
 .split-group:first-of-type { border-top: 0; }
 .split-head { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; margin-bottom: 6px; }
@@ -566,7 +562,6 @@ html { scroll-behavior: smooth; }
   color: var(--muted);
   margin-bottom: 6px;
 }
-.search { display: flex; gap: 8px; max-width: 620px; margin-bottom: 22px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 
 .panel {
@@ -1033,9 +1028,6 @@ table.log tr:last-child td { border-bottom: 0; }
   .chip { flex: 0 0 auto; }
   .day-tabs { width: 100%; }
   .day-date { flex: 1 1 130px; min-width: 0; }
-  .build-row { display: grid; grid-template-columns: 1fr 1fr; }
-  .build-label { grid-column: 1 / -1; }
-  .build-row .input { max-width: none; }
   .trim-row { flex-wrap: wrap; }
   .trim-row .input { flex: 1 1 150px; max-width: none; min-width: 0; }
   .ask-form { flex-direction: column; }

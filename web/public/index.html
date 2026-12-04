@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Sport Analyst — ask, research and build a slip</title>
-<meta name="description" content="Ask about football fixtures, research a match, or build a SportyBet slip from live prices." />
+<title>Sport Analyst — Ask, build slips and research fixtures</title>
+<meta name="description" content="Ask about football fixtures, build a SportyBet slip, and discuss your selections using live prices." />
 <meta name="theme-color" content="#08080a" />
 <link rel="icon" href="/img/logo.svg" type="image/svg+xml" />
 <link rel="stylesheet" href="/style.css" />
@@ -134,38 +134,9 @@
     </div>
   </section>
 
-  <section id="build" class="section reveal" hidden>
-    <div class="section-head">
-      <span class="sec-index" aria-hidden="true">03</span>
-      <h2>Build a new slip</h2>
-      <p class="hint">Choose from the markets available for each fixture, not just match winners.</p>
-    </div>
-    <aside class="build-card" aria-label="Build a SportyBet slip">
-      <div class="build-card-head"><strong>SportyBet</strong><span>Football · multi-market</span></div>
-      <label class="build-field" for="build-target">
-        <span class="label">Target combined odds</span>
-        <div class="build-row">
-          <input class="input" id="build-target" type="number" min="1.2" step="1" placeholder="e.g. 10" aria-label="Target combined odds" />
-          <button class="btn btn-red" id="build-run" type="button">Build slip</button>
-        </div>
-      </label>
-      <label class="build-field build-market-field" for="build-market-preference">
-        <span class="label">Market preference</span>
-        <select class="select" id="build-market-preference">
-          <option value="any">Compare supported markets</option>
-          <option value="draw-no-bet">Draw no bet</option>
-          <option value="team-to-score">Team to score 1+ goal</option>
-          <option value="three-in-a-row-no">Any team to score 3 in a row · No</option>
-        </select>
-      </label>
-      <p class="build-help">Also checks double chance, half-point handicaps, goal totals, both teams to score and win to nil where available. The 3-in-a-row market is used only when requested. Prices are not guarantees.</p>
-      <div id="build-out" class="build-out" aria-live="polite" hidden></div>
-    </aside>
-  </section>
-
   <section id="feed" class="section reveal">
     <div class="section-head">
-      <span class="sec-index" aria-hidden="true">04</span>
+      <span class="sec-index" aria-hidden="true">03</span>
       <h2>Upcoming fixtures</h2>
       <p class="hint">Choose a price to add it to your slip, or open a match for research.</p>
       <div class="chips" id="league-chips"></div>
@@ -186,22 +157,9 @@
     <p class="feed-disclaimer">Prices are bookmaker snapshots; displayed percentages are market-derived, not independent forecasts. Confirm the current price before making any decision.</p>
   </section>
 
-  <section id="research" class="section reveal" hidden>
-    <div class="section-head">
-      <span class="sec-index" aria-hidden="true">05</span>
-      <h2>Research desk</h2>
-      <p class="hint">Price, form, head-to-head, and what is missing.</p>
-    </div>
-    <form class="search" id="research-form">
-      <input id="research-input" class="input" placeholder="Search a team — Arsenal, Forest, Milan…" autocomplete="off" aria-label="Search a team or fixture" />
-      <button class="btn btn-red" type="submit">Research</button>
-    </form>
-    <div id="report" class="panel empty-state" aria-live="polite">Pick a fixture in the feed, or search a team above.</div>
-  </section>
-
   <section id="lab" class="section reveal">
     <div class="section-head">
-      <span class="sec-index" aria-hidden="true">07</span>
+      <span class="sec-index" aria-hidden="true">04</span>
       <h2>Slip lab</h2>
       <p class="hint">Audit a slip, calculate typed odds, and price a stake.</p>
     </div>
@@ -250,7 +208,7 @@
 
   <section id="record" class="section reveal">
     <div class="section-head">
-      <span class="sec-index" aria-hidden="true">08</span>
+      <span class="sec-index" aria-hidden="true">05</span>
       <h2>My record</h2>
       <p class="hint">Kept in this browser. Settle bets to keep the ROI honest.</p>
     </div>
@@ -286,7 +244,7 @@
 
   <section id="tipsters" class="section reveal">
     <div class="section-head">
-      <span class="sec-index" aria-hidden="true">09</span>
+      <span class="sec-index" aria-hidden="true">06</span>
       <h2>Tipsters</h2>
       <p class="hint">Records kept honestly: a code counts only if it was posted before its first match kicked off, and it is settled from SportyBet's own results at one unit a slip.</p>
     </div>
@@ -315,7 +273,7 @@
 
   <section id="methodology" class="section reveal">
     <div class="section-head">
-      <span class="sec-index" aria-hidden="true">09</span>
+      <span class="sec-index" aria-hidden="true">07</span>
       <h2>Methodology and evidence</h2>
       <p class="hint">What the numbers mean, how a future model evaluation will be checked, and what we cannot yet claim.</p>
     </div>

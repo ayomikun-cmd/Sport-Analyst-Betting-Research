@@ -41,9 +41,10 @@ test('mobile and accessible navigation are present', async () => {
   const primaryNav = html.match(/<nav[^>]*id="nav"[^>]*>([\s\S]*?)<\/nav>/)?.[1] || '';
   assert.match(primaryNav, /href="#feed"[^>]*>Fixtures/);
   assert.doesNotMatch(primaryNav, /href="#(?:build|research)"/);
-  assert.match(html, /id="build"[^>]*hidden/);
-  assert.match(html, /id="research"[^>]*hidden/);
+  assert.doesNotMatch(html, /id="(?:build|research|build-run|research-form)"/);
   assert.match(app, /data-ask-event=/);
+  assert.match(app, /\/api\/ask/);
+  assert.doesNotMatch(app, /\/api\/research|build-run|research-form/);
   assert.match(app, /ANTHROPIC_API_KEY is not configured/);
   assert.doesNotMatch(app, /OPENAI_API_KEY/);
 });
