@@ -2,6 +2,7 @@ node_modules/
 .wrangler/
 .vercel/
 .vercel-token
+.anthropic-key
 .env
 .env.local
 .dev.vars
