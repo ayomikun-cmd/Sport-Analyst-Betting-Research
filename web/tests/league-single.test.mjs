@@ -9,7 +9,7 @@ import worker from '../worker.js';
  * This test lives in its own file because loadEvents memoises a league's
  * fixtures for the life of the process. Sharing a file with the multi-league
  * sweeps would serve this request a cached card that already carries crests,
- * which would quietly turn the crest check green.
+ * which would quietly change what the crest check sees.
  */
 
 function jsonResponse(value) {
@@ -48,7 +48,7 @@ test('a single league reports its verdict without hiding the fixtures asked for'
         },
       });
     }
-    // No crests resolve: the league cannot clear crest coverage.
+    // ESPN lists no teams here, so crest coverage cannot be measured at all.
     return jsonResponse({});
   };
   try {
@@ -58,8 +58,11 @@ test('a single league reports its verdict without hiding the fixtures asked for'
     assert.equal(body.scope.tierUsed, 'widened');
     assert.equal(body.scope.pricedTotal, 1);
     assert.equal(body.scope.leagues[0].key, 'portugal');
-    assert.equal(body.scope.leagues[0].trust, 'untrusted');
-    assert.equal(body.scope.leagues[0].failed, 'crest_coverage');
+    // A logo outage is reported, not enforced: the league is still trusted.
+    assert.equal(body.scope.leagues[0].trust, 'ok');
+    assert.equal(body.scope.leagues[0].crestsChecked, false);
+    assert.equal(body.scope.leagues[0].logoShare, 0);
+    assert.equal(body.scope.leagues[0].failed, undefined);
     assert.equal(body.listedEvents, 1);
     assert.equal(body.pricedEvents, 1);
   } finally {

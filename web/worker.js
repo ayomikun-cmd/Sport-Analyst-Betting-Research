@@ -4173,6 +4173,10 @@ async function logoIndex(key) {
       )
     ).flat();
   }
+  // Nothing was listed for this league: transparently no crests are known.
+  // That is a fact about ESPN, not about the feed, so it is not memoised as an
+  // empty index and it must never be read as "this league has no crests".
+  if (!teams.length) return null;
   const index = teams
     .map((team) => ({
       keys: nameKeys(team.displayName),
@@ -4201,12 +4205,15 @@ function logoFor(team, index) {
 }
 
 async function attachLogos(events, leagueKey) {
-  const index = await logoIndex(leagueKey).catch(() => []);
+  const index = await logoIndex(leagueKey).catch(() => null);
+  // An index that could not be built says nothing about crest coverage, so the
+  // caller is told it is unchecked instead of being handed a zero.
+  if (!index) return { events, crestsAvailable: false };
   for (const event of events) {
     logoFor(event.home, index);
     logoFor(event.away, index);
   }
-  return events;
+  return { events, crestsAvailable: true };
 }
 
 /* ------------------------------------------------------- league trust (§2) */
@@ -4239,6 +4246,9 @@ function trustReport(pack) {
     averageMargin: trust.averageMargin,
     logoShare: trust.logoShare,
   };
+  // Crest coverage is still reported, but a reader has to be able to tell a
+  // league that genuinely lacks crests from one whose index was unavailable.
+  if (trust.crestsChecked === false) row.crestsChecked = false;
   if (trust.failed) row.failed = trust.failed;
   return row;
 }
@@ -4252,12 +4262,12 @@ async function safeLeaguePack(env, leagueKey) {
   try {
     const { events, source, updated } = await loadEvents(env, leagueKey);
     const listed = events.filter((event) => !event.completed);
-    await attachLogos(listed, leagueKey);
+    const { crestsAvailable } = await attachLogos(listed, leagueKey);
     return {
       key: leagueKey,
       source,
       updated,
-      trust: leagueTrust(listed, { updatedAt: updated }),
+      trust: leagueTrust(listed, { updatedAt: updated, crestsAvailable }),
       priced: listed
         .filter(isPricedEvent)
         .map((event) => ({ ...event, leagueLabel: LEAGUES[leagueKey].label, league: leagueKey })),
@@ -4276,6 +4286,7 @@ async function safeLeaguePack(env, leagueKey) {
         pricedShare: 0,
         averageMargin: null,
         logoShare: 0,
+        crestsChecked: false,
         stalenessMs: null,
       },
       priced: [],
@@ -4371,8 +4382,8 @@ async function handleOdds(url, env) {
     // Crest coverage is part of the verdict, so logos are resolved before it is
     // measured. A single-league request is explicit: its verdict is reported
     // rather than used to hide the fixtures that were asked for.
-    await attachLogos(priced, key);
-    const trust = trustCheckedLeague(key) ? leagueTrust(listed, { updatedAt: updated }) : null;
+    const { crestsAvailable } = await attachLogos(priced, key);
+    const trust = trustCheckedLeague(key) ? leagueTrust(listed, { updatedAt: updated, crestsAvailable }) : null;
     const sorted = priced.sort((a, b) => new Date(a.start || 0) - new Date(b.start || 0)).slice(0, limit);
     return json({
       sport: key,
@@ -5594,7 +5605,10 @@ export const ODDS_RULES = Object.freeze({
  * check that fails. A league with no verdict of its own is untrusted, never
  * assumed good, and a feed error is reported by the caller as `feed_error`.
  */
-export function leagueTrust(events = [], { updatedAt = null, now = Date.now(), rules = ODDS_RULES } = {}) {
+export function leagueTrust(
+  events = [],
+  { updatedAt = null, now = Date.now(), rules = ODDS_RULES, crestsAvailable = true } = {},
+) {
   const listed = (Array.isArray(events) ? events : []).filter((event) => event && !event.completed);
   const priced = listed.filter(isPricedEvent);
   const pricedShare = listed.length ? priced.length / listed.length : 0;
@@ -5613,7 +5627,10 @@ export function leagueTrust(events = [], { updatedAt = null, now = Date.now(), r
   if (priced.length < rules.TRUST_MIN_PRICED_EVENTS) failed = 'no_priced_events';
   else if (pricedShare + 1e-9 < rules.TRUST_MIN_PRICED_SHARE) failed = 'priced_coverage';
   else if (averageMargin === null || averageMargin > rules.TRUST_MAX_MARGIN + 1e-9) failed = 'price_quality';
-  else if (logoShare + 1e-9 < rules.TRUST_MIN_LOGO_SHARE) failed = 'crest_coverage';
+  // Crest coverage is only enforceable when the logo index actually loaded.
+  // A missing team list is an ESPN outage, not a fact about the league, so it
+  // is reported as unchecked rather than used to drop an otherwise sound card.
+  else if (crestsAvailable && logoShare + 1e-9 < rules.TRUST_MIN_LOGO_SHARE) failed = 'crest_coverage';
   else if (stalenessMs === null || stalenessMs > rules.TRUST_MAX_STALENESS_MS) failed = 'stale_feed';
 
   return {
@@ -5624,6 +5641,7 @@ export function leagueTrust(events = [], { updatedAt = null, now = Date.now(), r
     pricedShare: Number(pricedShare.toFixed(4)),
     averageMargin,
     logoShare: Number(logoShare.toFixed(4)),
+    crestsChecked: crestsAvailable,
     stalenessMs,
   };
 }

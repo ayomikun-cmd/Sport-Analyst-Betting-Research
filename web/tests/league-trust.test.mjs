@@ -95,6 +95,20 @@ test('half the crests resolved passes; none resolved fails on crest coverage', (
   assert.equal(bare.failed, 'crest_coverage');
 });
 
+test('an unavailable logo index is reported as unchecked, not enforced', () => {
+  const bare = [priced('a', { home: { name: 'H', logo: null }, away: { name: 'A', logo: null } })];
+  const unchecked = leagueTrust(bare, { ...FRESH, crestsAvailable: false });
+  assert.equal(unchecked.trust, 'ok');
+  assert.equal(unchecked.crestsChecked, false);
+  assert.equal(unchecked.logoShare, 0, 'coverage is still reported');
+
+  // When the index did load, the same fixtures still fail the check.
+  const enforced = leagueTrust(bare, FRESH);
+  assert.equal(enforced.trust, 'untrusted');
+  assert.equal(enforced.failed, 'crest_coverage');
+  assert.equal(enforced.crestsChecked, true);
+});
+
 test('a feed older than 30 minutes is untrusted, and a missing timestamp cannot be cleared', () => {
   const stale = leagueTrust([priced('a')], {
     now: NOW,
