@@ -805,6 +805,27 @@ function splitGroupsHtml(split) {
   return groups + started;
 }
 
+const BUILD_LEGS_PREVIEW = 4;
+
+function buildLegRow(pick) {
+  return `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}%<span class="tag-label"> market</span></span></div>`;
+}
+
+/** The card stays short by default: a handful of legs plus a toggle. The
+ * reference keeps the whole slip one tap away rather than scrolling it out. */
+function buildLegsHtml(build, messageIndex) {
+  const picks = build.picks || [];
+  const open = Boolean(build.legsOpen) || picks.length <= BUILD_LEGS_PREVIEW;
+  const shown = open ? picks : picks.slice(0, BUILD_LEGS_PREVIEW);
+  const hidden = picks.length - shown.length;
+  return `<div class="legs">${shown.map(buildLegRow).join('')}</div>
+    ${
+      picks.length > BUILD_LEGS_PREVIEW
+        ? `<button class="legs-more" type="button" data-more-legs="${messageIndex}">${open ? 'Show fewer legs' : `Show all ${picks.length} legs`}${hidden ? ` <span class="muted">+${hidden} more</span>` : ''}</button>`
+        : ''
+    }`;
+}
+
 function renderAskThread() {
   const thread = $('#ask-thread');
   thread.innerHTML = state.askMessages.length
@@ -818,7 +839,7 @@ function renderAskThread() {
             ? `
       <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span><span class="tag good">${build.picks?.length || 0} picks</span><span class="tag">target ${price(build.target)}</span></div>
       <div class="verdict"><b>${price(build.combined)}</b><span>combined odds · ${build.reachedTarget ? 'target met' : 'target not reached'} · ${build.considered || 0} options checked</span></div>
-      ${build.picks?.length ? `<div class="legs">${build.picks.map((pick) => `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}% market</span></div>`).join('')}</div>` : ''}
+      ${build.picks?.length ? buildLegsHtml(build, messageIndex) : ''}
       ${build.picks?.length ? `<div class="build-actions"><button class="btn btn-ghost btn-sm" type="button" data-edit-build="${messageIndex}">${build.editing ? 'Hide editor' : 'Edit manually'}</button><span class="hint">Remove a leg, or swap in another priced pick on the same game.</span></div>` : ''}
       ${build.editing ? buildEditorHtml(build, messageIndex) : ''}
       ${build.bookingCode ? `<div class="booking-result"><div><span class="booking-label">Verified SportyBet booking code</span><strong class="booking-code">${escapeHtml(build.bookingCode.code)}</strong></div><div class="row"><button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(build.bookingCode.code)}">Copy code</button><a class="btn btn-red btn-sm" href="${escapeHtml(build.bookingCode.url)}" target="_blank" rel="noopener noreferrer">Open on SportyBet ↗</a></div></div>` : ''}
@@ -1631,6 +1652,16 @@ function bind() {
         saveAskConversation();
         renderAskThread();
       }
+      return;
+    }
+
+    const more = event.target.closest('[data-more-legs]');
+    if (more) {
+      const target = state.askMessages[Number(more.dataset.moreLegs)]?.build;
+      if (!target) return;
+      target.legsOpen = !target.legsOpen;
+      saveAskConversation();
+      renderAskThread();
       return;
     }
 
