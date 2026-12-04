@@ -4209,6 +4209,80 @@ async function attachLogos(events, leagueKey) {
   return events;
 }
 
+/* ------------------------------------------------------- league trust (§2) */
+
+/** The leagues the default card draws from, and the explicit 23-league scope. */
+const LEAGUE_SCOPES = {
+  trusted: FOOTBALL_LEAGUES,
+  all: [...FOOTBALL_LEAGUES, ...RESEARCH_ONLY_LEAGUES],
+};
+
+/** Only the football tiers carry a trust verdict; other sports are untouched. */
+function trustCheckedLeague(key) {
+  return FOOTBALL_LEAGUES.includes(key) || RESEARCH_ONLY_LEAGUES.includes(key);
+}
+
+/** A listed fixture is priced when the feed gave it a market and a book. */
+function isPricedEvent(event) {
+  return Boolean(event && !event.completed && event.books?.length && event.market);
+}
+
+/** The public shape of a verdict: no loader internals leak into the feed. */
+function trustReport(pack) {
+  const { trust } = pack;
+  const row = {
+    key: pack.key,
+    trust: trust.trust,
+    listedEvents: trust.listedEvents,
+    pricedEvents: trust.pricedEvents,
+    pricedShare: trust.pricedShare,
+    averageMargin: trust.averageMargin,
+    logoShare: trust.logoShare,
+  };
+  if (trust.failed) row.failed = trust.failed;
+  return row;
+}
+
+/**
+ * One league's card plus the evidence behind its verdict. Logos are resolved
+ * first because crest coverage is one of the checks, and a league that fails
+ * to load is reported as untrusted instead of breaking the whole feed.
+ */
+async function safeLeaguePack(env, leagueKey) {
+  try {
+    const { events, source, updated } = await loadEvents(env, leagueKey);
+    const listed = events.filter((event) => !event.completed);
+    await attachLogos(listed, leagueKey);
+    return {
+      key: leagueKey,
+      source,
+      updated,
+      trust: leagueTrust(listed, { updatedAt: updated }),
+      priced: listed
+        .filter(isPricedEvent)
+        .map((event) => ({ ...event, leagueLabel: LEAGUES[leagueKey].label, league: leagueKey })),
+    };
+  } catch (error) {
+    logError(`League feed failed for ${leagueKey}:`, error);
+    return {
+      key: leagueKey,
+      source: null,
+      updated: null,
+      trust: {
+        trust: 'untrusted',
+        failed: 'feed_error',
+        listedEvents: 0,
+        pricedEvents: 0,
+        pricedShare: 0,
+        averageMargin: null,
+        logoShare: 0,
+        stalenessMs: null,
+      },
+      priced: [],
+    };
+  }
+}
+
 async function handleOdds(url, env) {
   const key = url.searchParams.get('sport') || 'epl';
   if (key !== 'all' && !LEAGUES[key]) return json({ error: `Unknown sport "${key}"` }, 400);
@@ -4218,45 +4292,60 @@ async function handleOdds(url, env) {
     return json({ error: 'Limit must be a positive whole number.' }, 400);
   }
 
+  // Stage B: the default card is the trusted tier. Widening to the research-only
+  // leagues is decided by their feeds, and the 23-league sweep stays explicit.
+  const rawScope = url.searchParams.get('scope');
+  if (rawScope !== null && !LEAGUE_SCOPES[rawScope]) {
+    return json({ error: `Unknown scope "${rawScope}". Use scope=trusted or scope=all.` }, 400);
+  }
+  const requestedScope = rawScope || 'trusted';
+
   if (key === 'all') {
-    const cached = memoGet('feed:all');
+    const cacheKey = `feed:all:${requestedScope}`;
+    const cached = memoGet(cacheKey);
     if (cached) return json(cached);
     try {
-      const packs = await Promise.all(
-        FOOTBALL_LEAGUES.map(async (leagueKey) => {
-          try {
-            const { events } = await loadEvents(env, leagueKey);
-            return (
-              events
-                // A card without a price is noise: keep only fixtures the book prices.
-                .filter((event) => !event.completed && event.books?.length && event.market)
-                .map((event) => ({ ...event, leagueLabel: LEAGUES[leagueKey].label, league: leagueKey }))
-            );
-          } catch {
-            return [];
-          }
-        }),
-      );
+      const packs = await mapLimit(LEAGUE_SCOPES[requestedScope], 8, (leagueKey) => safeLeaguePack(env, leagueKey));
+      // Widening means "the well-known leagues did not give us a usable card",
+      // not "the user asked for everything". Research-only leagues still have to
+      // pass the same checks before their fixtures can be chosen.
+      let tierUsed = requestedScope;
+      let gate = null;
+      if (requestedScope === 'trusted') {
+        gate = escalationDecision(packs);
+        if (gate.widen) {
+          const extra = await mapLimit(RESEARCH_ONLY_LEAGUES, 8, (leagueKey) => safeLeaguePack(env, leagueKey));
+          packs.push(...extra);
+          tierUsed = 'widened';
+        }
+      }
+      // scope=all is the explicit 23-league request, so its fixtures are not
+      // filtered by trust; the verdicts are still reported for every league.
+      const chosen = requestedScope === 'all' ? packs : packs.filter((pack) => pack.trust.trust === 'ok');
       const seen = new Set();
-      const merged = packs.flat().filter((event) => {
-        const id = event.id || event.name;
-        if (seen.has(id)) return false;
-        seen.add(id);
-        return true;
-      });
-      await Promise.all(
-        [...new Set(merged.map((event) => event.league))].map(async (leagueKey) => {
-          await attachLogos(
-            merged.filter((event) => event.league === leagueKey),
-            leagueKey,
-          );
-        }),
-      );
+      const merged = chosen
+        .flatMap((pack) => pack.priced)
+        // A card without a price is noise: keep only fixtures the book prices.
+        .filter((event) => {
+          const id = event.id || event.name;
+          if (seen.has(id)) return false;
+          seen.add(id);
+          return true;
+        });
       merged.sort((a, b) => new Date(a.start || 0) - new Date(b.start || 0));
       const payload = {
         sport: 'all',
         source: 'mixed',
         multiBook: false,
+        scope: {
+          requested: requestedScope,
+          tierUsed,
+          passRate: gate ? gate.passRate : null,
+          pricedTotal: gate ? gate.pricedTotal : null,
+          widenReason: gate ? gate.reason : null,
+          leagues: packs.map((pack) => trustReport(pack)),
+        },
+        listedEvents: chosen.reduce((sum, pack) => sum + pack.trust.listedEvents, 0),
         pricedEvents: merged.length,
         updated:
           merged
@@ -4266,7 +4355,7 @@ async function handleOdds(url, env) {
             .map((value) => new Date(value).toISOString())[0] || null,
         events: merged.slice(0, 240),
       };
-      memoSet('feed:all', payload, 3 * 60 * 1000);
+      memoSet(cacheKey, payload, 3 * 60 * 1000);
       return json(payload);
     } catch (error) {
       logError('Multi-league feed request failed:', error);
@@ -4277,14 +4366,30 @@ async function handleOdds(url, env) {
   try {
     const { events, source, updated } = await loadEvents(env, key);
     const limit = Math.min(requestedLimit, 24);
-    const priced = events.filter((event) => !event.completed && event.books?.length && event.market);
+    const listed = events.filter((event) => !event.completed);
+    const priced = listed.filter(isPricedEvent);
+    // Crest coverage is part of the verdict, so logos are resolved before it is
+    // measured. A single-league request is explicit: its verdict is reported
+    // rather than used to hide the fixtures that were asked for.
+    await attachLogos(priced, key);
+    const trust = trustCheckedLeague(key) ? leagueTrust(listed, { updatedAt: updated }) : null;
     const sorted = priced.sort((a, b) => new Date(a.start || 0) - new Date(b.start || 0)).slice(0, limit);
-    await attachLogos(sorted, key);
     return json({
       sport: key,
       league: LEAGUES[key],
       source,
       multiBook: source === 'oddsapi',
+      scope: trust
+        ? {
+            requested: 'league',
+            tierUsed: RESEARCH_ONLY_LEAGUES.includes(key) ? 'widened' : 'trusted',
+            passRate: null,
+            pricedTotal: trust.pricedEvents,
+            widenReason: null,
+            leagues: [trustReport({ key, trust })],
+          }
+        : null,
+      listedEvents: listed.length,
       pricedEvents: priced.length,
       updated,
       events: sorted,
@@ -5458,6 +5563,16 @@ function marketFair(market) {
  * rule change is a single edit and a single test, not a hunt through callers.
  */
 export const ODDS_RULES = Object.freeze({
+  // League trust (spec §2.1-§2.2). A league failing any check is excluded from
+  // the default card, and the trusted tier is widened to the research-only
+  // leagues only when these thresholds say the trusted card was unusable.
+  TRUST_MIN_PRICED_SHARE: 0.5,
+  TRUST_MIN_PRICED_EVENTS: 1,
+  TRUST_MAX_MARGIN: 0.1,
+  TRUST_MIN_LOGO_SHARE: 0.5,
+  TRUST_MAX_STALENESS_MS: 30 * 60 * 1000,
+  TRUST_MIN_PASS_RATE: 0.6,
+  TRUST_MIN_PRICED_TOTAL: 3,
   SURE_MIN_FAIR: 0.58,
   SURE_MIN_GAP: 0.12,
   STRAIGHT_MIN_PRICE: 1.2,
@@ -5472,6 +5587,69 @@ export const ODDS_RULES = Object.freeze({
   CORNERS_MIN_ADVANTAGE: 0.03,
   CORNERS_LINE_TOLERANCE: 1.5,
 });
+
+/**
+ * Trust verdict for one league's feed (spec §2.1). Pure: it reads the events the
+ * feed just returned plus the timestamp they were cached at, and names the first
+ * check that fails. A league with no verdict of its own is untrusted, never
+ * assumed good, and a feed error is reported by the caller as `feed_error`.
+ */
+export function leagueTrust(events = [], { updatedAt = null, now = Date.now(), rules = ODDS_RULES } = {}) {
+  const listed = (Array.isArray(events) ? events : []).filter((event) => event && !event.completed);
+  const priced = listed.filter(isPricedEvent);
+  const pricedShare = listed.length ? priced.length / listed.length : 0;
+  const margins = priced.map((event) => event.market?.averageMargin).filter((value) => Number.isFinite(value));
+  const averageMargin = margins.length
+    ? Number((margins.reduce((sum, value) => sum + value, 0) / margins.length).toFixed(4))
+    : null;
+  const withCrests = priced.filter((event) => event.home?.logo && event.away?.logo).length;
+  const logoShare = priced.length ? withCrests / priced.length : 0;
+  const updatedMs = updatedAt ? Date.parse(updatedAt) : NaN;
+  const stalenessMs = Number.isFinite(updatedMs) ? Math.max(0, now - updatedMs) : null;
+
+  // The first failing check is the one reported: "untrusted" alone would leave
+  // the reader guessing whether it was the prices, the crests or the clock.
+  let failed = null;
+  if (priced.length < rules.TRUST_MIN_PRICED_EVENTS) failed = 'no_priced_events';
+  else if (pricedShare + 1e-9 < rules.TRUST_MIN_PRICED_SHARE) failed = 'priced_coverage';
+  else if (averageMargin === null || averageMargin > rules.TRUST_MAX_MARGIN + 1e-9) failed = 'price_quality';
+  else if (logoShare + 1e-9 < rules.TRUST_MIN_LOGO_SHARE) failed = 'crest_coverage';
+  else if (stalenessMs === null || stalenessMs > rules.TRUST_MAX_STALENESS_MS) failed = 'stale_feed';
+
+  return {
+    trust: failed ? 'untrusted' : 'ok',
+    failed,
+    listedEvents: listed.length,
+    pricedEvents: priced.length,
+    pricedShare: Number(pricedShare.toFixed(4)),
+    averageMargin,
+    logoShare: Number(logoShare.toFixed(4)),
+    stalenessMs,
+  };
+}
+
+/**
+ * Whether the trusted card is usable (spec §2.2). Widening is a statement about
+ * the feed we just read, not about the user's appetite: a thin pass rate or too
+ * few priced fixtures across the leagues that did pass.
+ */
+export function escalationDecision(reports = [], rules = ODDS_RULES) {
+  const rows = Array.isArray(reports) ? reports : [];
+  const verdictOf = (row) => row?.trust?.trust ?? row?.trust;
+  const pricedOf = (row) => row?.trust?.pricedEvents ?? row?.pricedEvents ?? 0;
+  const passing = rows.filter((row) => verdictOf(row) === 'ok');
+  const passRate = rows.length ? passing.length / rows.length : 0;
+  const pricedTotal = passing.reduce((sum, row) => sum + (Number.isFinite(pricedOf(row)) ? pricedOf(row) : 0), 0);
+  // An on-the-threshold rate is enough: 9 of 15 is 0.6 exactly, not 0.5999.
+  const lowPassRate = passRate + 1e-9 < rules.TRUST_MIN_PASS_RATE;
+  const thinCard = pricedTotal < rules.TRUST_MIN_PRICED_TOTAL;
+  return {
+    widen: lowPassRate || thinCard,
+    reason: lowPassRate ? 'trusted_pass_rate' : thinCard ? 'trusted_priced_total' : null,
+    passRate: Number(passRate.toFixed(4)),
+    pricedTotal,
+  };
+}
 
 /** The line a market is priced on, from its specifier or its description. */
 function marketLine(market) {

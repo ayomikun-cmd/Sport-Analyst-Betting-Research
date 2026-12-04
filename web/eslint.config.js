@@ -3,7 +3,9 @@ import globals from 'globals';
 
 export default [
   {
-    ignores: ['node_modules/**', 'dist/**'],
+    // .wrangler is a leftover from the Cloudflare deploy: its dev bundles are
+    // generated Worker code, not ours, and linting them hides real findings.
+    ignores: ['node_modules/**', 'dist/**', '.wrangler/**'],
   },
   js.configs.recommended,
   {
