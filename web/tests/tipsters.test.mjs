@@ -225,3 +225,31 @@ test('odds come from the prices recorded at posting, and late reads stay out of 
   assert.equal(stats.profitUnits, 1);
   assert.equal(stats.roi, 50);
 });
+
+// vercel.json schedules one job, /api/tipsters/refresh. The PR promises a daily
+// ledger settle, so this pins the fact that the same sweep does both: tipster
+// picks first, then the prediction ledger, and results are returned together.
+test('the daily cron settles the prediction ledger as well as the tipster picks', async () => {
+  const env = { TIPSTER_STORE: createMemoryStore(), CRON_SECRET: 'cron-secret' };
+
+  const unauthorised = await worker.fetch(
+    new Request('https://sa.test/api/tipsters/refresh', { headers: { authorization: 'Bearer wrong' } }),
+    env,
+  );
+  assert.equal(unauthorised.status, 401, 'an unauthenticated sweep does nothing at all');
+
+  const response = await worker.fetch(
+    new Request('https://sa.test/api/tipsters/refresh', { headers: { authorization: 'Bearer cron-secret' } }),
+    env,
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.ok(body.ledger, JSON.stringify(body));
+  assert.deepEqual(Object.keys(body.ledger).sort(), ['formLookups', 'lookups', 'settled']);
+});
+
+test('without a cron secret the sweep is refused, ledger included', async () => {
+  const env = { TIPSTER_STORE: createMemoryStore() };
+  const response = await worker.fetch(new Request('https://sa.test/api/tipsters/refresh'), env);
+  assert.equal(response.status, 401);
+});
