@@ -191,7 +191,7 @@ test('the builder draws on every SportyBet football match that day and skips sta
   }
 });
 
-test('Ask routes the Friday-to-Sunday 200-odds prompt to the date-range builder', async () => {
+test('Ask builds a researched multi-sport shortlist when no sport is specified', async () => {
   const originalFetch = globalThis.fetch;
   const today = lagosDay(Date.now());
   const currentWeekday = new Date(`${today}T00:00:00Z`).getUTCDay();
@@ -219,14 +219,57 @@ test('Ask routes the Friday-to-Sunday 200-odds prompt to the date-range builder'
       ],
     };
   });
+  const nbaEvents = Array.from({ length: 3 }, (_, index) => {
+    const kickoff = new Date(start);
+    kickoff.setUTCDate(kickoff.getUTCDate() + index);
+    const prices = (home, away) => ({
+      provider: { displayName: `Book ${home}` },
+      moneyline: { home: { close: { odds: String(home) } }, away: { close: { odds: String(away) } } },
+    });
+    return {
+      id: `nba-${index}`,
+      date: kickoff.toISOString(),
+      competitions: [
+        {
+          competitors: [
+            { homeAway: 'home', team: { displayName: `NBA Home ${index}` } },
+            { homeAway: 'away', team: { displayName: `NBA Away ${index}` } },
+          ],
+          odds: [prices('1.50', '2.70'), prices('1.55', '2.65')],
+        },
+      ],
+    };
+  });
   globalThis.fetch = async (input) => {
     const url = new URL(typeof input === 'string' ? input : input.url);
     if (url.pathname.endsWith('/pcUpcomingEvents')) {
-      if (url.searchParams.get('tournamentId')) {
-        return new Response(JSON.stringify({ data: { tournaments: [] } }));
+      const tournamentId = url.searchParams.get('tournamentId');
+      if (tournamentId) {
+        const events = tournamentId === 'sr:tournament:17' ? rawEvents : [];
+        return new Response(JSON.stringify({ data: { tournaments: [{ events }] } }));
       }
+    }
+    if (url.pathname === '/apis/site/v2/sports/basketball/nba/scoreboard') {
+      return new Response(JSON.stringify({ events: nbaEvents }));
+    }
+    if (url.pathname.endsWith('/scoreboard')) return new Response(JSON.stringify({ events: [] }));
+    if (url.pathname.endsWith('/event')) {
       return new Response(
-        JSON.stringify({ data: { totalNum: rawEvents.length, tournaments: [{ events: rawEvents }] } }),
+        JSON.stringify({
+          data: {
+            markets: [
+              {
+                id: '1',
+                desc: 'Match result',
+                outcomes: [
+                  { id: '1', desc: 'Home', odds: '1.50' },
+                  { id: '2', desc: 'Draw', odds: '5.00' },
+                  { id: '3', desc: 'Away', odds: '9.00' },
+                ],
+              },
+            ],
+          },
+        }),
       );
     }
     return new Response('{}', { status: 503 });
@@ -247,8 +290,60 @@ test('Ask routes the Friday-to-Sunday 200-odds prompt to the date-range builder'
     assert.equal(data.build.target, 200);
     assert.ok(data.build.picks.length > 0);
     assert.equal(data.build.reachedTarget, false);
+    assert.deepEqual(new Set(data.build.picks.map((pick) => pick.sport)), new Set(['soccer', 'basketball']));
+    assert.equal(data.build.bookingCode, null);
+    assert.match(data.build.bookingCodeMessage, /not all verified as SportyBet-bookable/i);
+    assert.match(data.answer, /mixed-sport shortlist/i);
     assert.match(data.answer, /target was not reached/i);
     assert.match(data.answer, /combined odds/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('all-sports build refuses to fall back to football when only football is priced', async () => {
+  const { default: isolatedWorker } = await import('../worker.js?all-sports-no-fallback');
+  const originalFetch = globalThis.fetch;
+  const day = lagosDay(Date.now() + 36 * 60 * 60 * 1000);
+  const rawEvents = Array.from({ length: 3 }, (_, index) => ({
+    eventId: `sr:match:football-only-${index}`,
+    homeTeamName: `Home ${index}`,
+    awayTeamName: `Away ${index}`,
+    estimateStartTime: Date.parse(`${day}T14:00:00Z`) + index * 60 * 60 * 1000,
+    sport: { category: { name: 'England', tournament: { name: 'Premier League' } } },
+    markets: [
+      {
+        id: '1',
+        outcomes: [
+          { desc: 'Home', odds: '1.50' },
+          { desc: 'Draw', odds: '5.00' },
+          { desc: 'Away', odds: '9.00' },
+        ],
+      },
+    ],
+  }));
+  globalThis.fetch = async (input) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.pathname.endsWith('/pcUpcomingEvents')) {
+      const events = url.searchParams.get('tournamentId') === 'sr:tournament:17' ? rawEvents : [];
+      return new Response(JSON.stringify({ data: { tournaments: [{ events }] } }));
+    }
+    if (url.pathname.endsWith('/scoreboard')) return new Response(JSON.stringify({ events: [] }));
+    return new Response('{}', { status: 503 });
+  };
+  try {
+    const response = await isolatedWorker.fetch(
+      new Request('https://sa.test/api/build', {
+        method: 'POST',
+        headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+        body: JSON.stringify({ target: 3, day, sport: 'all' }),
+      }),
+      {},
+    );
+    const data = await response.json();
+    assert.equal(response.status, 404);
+    assert.match(data.error, /only one sport/i);
+    assert.match(data.error, /did not assume/i);
   } finally {
     globalThis.fetch = originalFetch;
   }

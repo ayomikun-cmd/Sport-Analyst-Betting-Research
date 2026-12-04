@@ -1866,11 +1866,21 @@ async function handleAsk(request, env) {
   }
   const sport = String(body.sport || 'all').toLowerCase();
   const buildRequest = parseAskBuildRequest(question);
-  const explicitFootball = sport === 'football' || /\b(football|soccer)\b/i.test(question);
   const teamQuery = askTeamQuery(question);
-  const unsupportedBuildSport =
-    /\b(basketball|nba|hockey|nhl|baseball|mlb|nfl|american football)\b/i.test(question) ||
-    (sport !== 'all' && sport !== 'football' && !explicitFootball);
+  const mentionedSports = [
+    { pattern: /\b(nba|basketball)\b/i, sport: 'nba' },
+    { pattern: /\b(nfl|american football)\b/i, sport: 'nfl' },
+    { pattern: /\b(mlb|baseball)\b/i, sport: 'mlb' },
+    { pattern: /\b(nhl|hockey)\b/i, sport: 'nhl' },
+    { pattern: /\b(football|soccer)\b/i, sport: 'football' },
+  ]
+    .filter((entry) => entry.pattern.test(question))
+    .map((entry) => entry.sport);
+  const unsupportedBuildSport = /\b(tennis|volleyball|table tennis|darts|rugby|cricket|handball|badminton)\b/i.test(
+    question,
+  );
+  const buildSport =
+    sport === 'all' ? (new Set(mentionedSports).size > 1 ? 'all' : mentionedSports[0] || 'all') : sport;
   if (buildRequest && !teamQuery && !unsupportedBuildSport) {
     const targetUrl = new URL(request.url);
     targetUrl.pathname = '/api/build';
@@ -1883,6 +1893,7 @@ async function handleAsk(request, env) {
         },
         body: JSON.stringify({
           ...buildRequest,
+          sport: buildSport,
           day:
             buildRequest.startDay ||
             (/\btomorrow\b/i.test(question)
@@ -1900,16 +1911,18 @@ async function handleAsk(request, env) {
       build.startDay === build.endDay ? `for ${build.startDay}` : `from ${build.startDay} through ${build.endDay}`;
     const result = Number(build.combined).toFixed(2);
     const targetStatus = build.reachedTarget ? 'the target was met' : 'the target was not reached';
+    const selectionLabel =
+      buildSport === 'all' ? 'mixed-sport' : build.sportLabel || (buildSport === 'football' ? 'football' : buildSport);
     const codeStatus = build.bookingCode
       ? 'A verified SportyBet booking code is ready to review; no bet was placed.'
-      : build.bookingCodeMessage || 'A SportyBet booking code could not be created.';
-    const answer = `I built a SportyBet football shortlist ${dateRange} at ${result} combined odds; your ${build.target} target: ${targetStatus}. ${codeStatus} Check every leg and current price before loading it.`;
+      : build.bookingCodeMessage || 'No verified bookmaker booking code was created.';
+    const answer = `I built a ${selectionLabel} shortlist ${dateRange} at ${result} combined odds; your ${build.target} target: ${targetStatus}. ${codeStatus} Check every leg and current price before placing anything.`;
     return json({ answer, aiError: null, event: null, build });
   }
   if (buildRequest && !teamQuery && unsupportedBuildSport) {
     return json({
       answer:
-        'I can discuss available sports from their feeds, but native booking-code generation is currently verified only for supported SportyBet football markets. Select Football and ask for a target if you want a code; I will not turn NBA or other sports prices into an unverified SportyBet code.',
+        'I do not have a priced, verified feed for that sport yet. I can build from supported football, NBA, NFL, MLB, or NHL prices; I will not substitute another sport without telling you.',
       aiError: null,
       event: null,
     });
@@ -4331,7 +4344,12 @@ function classifyMarket(market) {
 function pickForTarget(
   candidates,
   target,
-  { minPrice = BUILD_MIN_LEG_PRICE, maxPrice = BUILD_MAX_LEG_PRICE, maxLegs = MAX_BUILD_LEGS } = {},
+  {
+    minPrice = BUILD_MIN_LEG_PRICE,
+    maxPrice = BUILD_MAX_LEG_PRICE,
+    maxLegs = MAX_BUILD_LEGS,
+    minDistinctSports = 0,
+  } = {},
 ) {
   const usable = candidates
     .filter((row) => Number.isFinite(row.price) && row.price >= minPrice && row.price <= maxPrice)
@@ -4344,13 +4362,20 @@ function pickForTarget(
   while (remaining.length && picked.length < maxLegs && combined < target) {
     let bestIndex = -1;
     let bestScore = -Infinity;
+    const usedSports = new Set(picked.map((row) => row.sport).filter(Boolean));
+    const needsAnotherSport = usedSports.size < minDistinctSports;
     for (let index = 0; index < remaining.length; index += 1) {
       const row = remaining[index];
+      if (needsAnotherSport && usedSports.has(row.sport)) continue;
       // One leg per fixture; and a slip of four identical market types is one
       // bet wearing four hats, so a fresh market family scores better.
       if (row.eventId && usedEvents.has(row.eventId)) continue;
       const family = row.marketFamily || 'other';
-      const score = row.fair + (row.marketRole === 'core' ? 1 : 0) + (usedFamilies.has(family) ? 0 : 10);
+      const score =
+        row.fair +
+        (row.marketRole === 'core' ? 1 : 0) +
+        (usedFamilies.has(family) ? 0 : 10) +
+        (row.leaguePriority === 0 ? 3 : 0);
       if (score > bestScore) {
         bestScore = score;
         bestIndex = index;
@@ -4524,6 +4549,253 @@ function buildMarketOptions(event, tree, preference = 'any') {
   return options.slice(0, 4);
 }
 
+const MULTISPORT_PRIMARY_LEAGUES = [
+  'epl',
+  'laliga',
+  'seriea',
+  'bundesliga',
+  'ligue1',
+  'ucl',
+  'uel',
+  'nba',
+  'nfl',
+  'mlb',
+  'nhl',
+];
+
+const BUILD_SPORT_LABELS = {
+  soccer: 'Football',
+  basketball: 'Basketball',
+  football: 'American football',
+  baseball: 'Baseball',
+  hockey: 'Hockey',
+};
+
+function chooseBuildShortlist(candidates, target, minDistinctSports) {
+  let closest = null;
+  for (let legs = 2; legs <= MAX_BUILD_LEGS; legs += 1) {
+    const floor = Math.min(Math.max(target ** (1 / legs), BUILD_MIN_LEG_PRICE), 2.5);
+    const attempt = pickForTarget(candidates, target, {
+      minPrice: floor,
+      maxPrice: BUILD_MAX_LEG_PRICE,
+      maxLegs: legs,
+      minDistinctSports,
+    });
+    const sports = new Set(attempt.picked.map((row) => row.sport).filter(Boolean));
+    if (sports.size < minDistinctSports) continue;
+    if (!closest || attempt.combined > closest.combined) closest = attempt;
+    if (attempt.combined >= target) return attempt;
+  }
+  return closest;
+}
+
+async function collectMultiSportCandidates(
+  env,
+  keys,
+  bookable,
+  marketPreference,
+  tier,
+  treeBudget = BUILD_TREE_BUDGET,
+) {
+  const packs = await mapLimit(keys, 8, async (key) => {
+    try {
+      const { events } = await loadEventsCached(env, key);
+      return events
+        .filter(bookable)
+        .map((event) => ({ ...event, league: key, leagueLabel: event.leagueLabel || LEAGUES[key].label }));
+    } catch (error) {
+      logError(`Multi-sport build feed unavailable for ${key}:`, error);
+      return [];
+    }
+  });
+  const byId = new Map();
+  for (const event of packs.flat()) if (!byId.has(event.id)) byId.set(event.id, event);
+  const pool = [...byId.values()].filter((event) => !THIN_COMPETITION.test(event.leagueLabel || ''));
+  const treeEligible = new Set(
+    pool
+      .filter((event) => event.source === 'sportybet' && /^sporty:sr:match:\d+$/.test(event.id))
+      .sort((a, b) => favouriteStrength(b) - favouriteStrength(a))
+      .slice(0, treeBudget)
+      .map((event) => event.id),
+  );
+  const eventChoices = await mapLimit(
+    pool.slice().sort((a, b) => favouriteStrength(b) - favouriteStrength(a)),
+    6,
+    async (event) => {
+      const league = LEAGUES[event.league];
+      const sport = league.sport;
+      const nativeEventId =
+        event.source === 'sportybet' && /^sporty:sr:match:\d+$/.test(event.id)
+          ? event.id.slice('sporty:'.length)
+          : null;
+      const bookmakerCount = Number(event.market?.occurrence) || 0;
+      const minimumMargin = event.source === 'sportybet' ? 0.18 : 0.12;
+      if (!event.market || event.market.averageMargin > minimumMargin) return [];
+      if (bookmakerCount < 2 && !(event.source === 'sportybet' && tier === 0)) return [];
+
+      if (nativeEventId && treeEligible.has(event.id)) {
+        try {
+          const tree = await sportyEventTree(nativeEventId);
+          const options = buildMarketOptions(event, tree, marketPreference);
+          const qualified = options
+            .filter((row) => row.fair >= 55 && row.fair <= BUILD_MAX_FAIR * 100)
+            .map((row) => ({
+              ...row,
+              sport,
+              sportLabel: BUILD_SPORT_LABELS[sport] || sport,
+              leaguePriority: tier,
+              bookmakerCount,
+            }));
+          if (qualified.length) return qualified;
+        } catch (error) {
+          logError('Multi-sport SportyBet market lookup failed:', error);
+        }
+      }
+
+      if (marketPreference !== 'any') return [];
+      const sides = event.hasDraw ? ['home', 'draw', 'away'] : ['home', 'away'];
+      let bestSide = null;
+      for (const side of sides) {
+        const fair = event.market.consensus?.[side];
+        const price = event.market.best?.[side]?.price;
+        if (!Number.isFinite(fair) || !Number.isFinite(price)) continue;
+        if (fair < 0.55 || fair > BUILD_MAX_FAIR || price < BUILD_MIN_LEG_PRICE || price > BUILD_MAX_LEG_PRICE)
+          continue;
+        if (!bestSide || fair > bestSide.fair) {
+          bestSide = {
+            side,
+            fair,
+            price,
+            name: side === 'home' ? event.home.name : side === 'draw' ? 'Draw' : event.away.name,
+          };
+        }
+      }
+      if (!bestSide) return [];
+      return [
+        {
+          event: event.name,
+          eventId: event.id,
+          oddsUpdated: event.oddsUpdated || null,
+          league: event.leagueLabel,
+          kickoff: event.start,
+          market: sport === 'soccer' ? 'Match result' : 'Moneyline',
+          pick: bestSide.name,
+          side: bestSide.side,
+          price: bestSide.price,
+          fair: Number((bestSide.fair * 100).toFixed(1)),
+          probabilityType: 'multi-bookmaker de-vigged probability',
+          marketRole: 'core',
+          marketFamily: 'result',
+          source: event.source,
+          sport,
+          sportLabel: BUILD_SPORT_LABELS[sport] || sport,
+          leaguePriority: tier,
+          bookmakerCount,
+          lineShop: Boolean(event.market.lineShop),
+          sportySelection: null,
+        },
+      ];
+    },
+  );
+  return { pool, candidates: eventChoices.flat(), treeLookups: treeEligible.size };
+}
+
+async function buildAcrossSports({ env, target, startDay, endDay, bookable, marketPreference, requestedSport }) {
+  const allSports = requestedSport === 'all';
+  const primaryKeys = allSports
+    ? MULTISPORT_PRIMARY_LEAGUES
+    : LEAGUES[requestedSport]
+      ? [requestedSport]
+      : Object.keys(LEAGUES).filter((key) => LEAGUES[key].sport === requestedSport);
+  if (!primaryKeys.length) return json({ error: `No supported leagues are configured for "${requestedSport}".` }, 400);
+
+  const primary = await collectMultiSportCandidates(env, primaryKeys, bookable, marketPreference, 0);
+  let pool = primary.pool;
+  let candidates = primary.candidates;
+  let best = chooseBuildShortlist(candidates, target, allSports ? 2 : 1);
+
+  if (allSports && (!best || best.combined < target)) {
+    const primarySet = new Set(MULTISPORT_PRIMARY_LEAGUES);
+    const secondaryKeys = [...FOOTBALL_LEAGUES, ...RESEARCH_ONLY_LEAGUES].filter((key) => !primarySet.has(key));
+    const secondary = await collectMultiSportCandidates(
+      env,
+      secondaryKeys,
+      bookable,
+      marketPreference,
+      1,
+      Math.max(0, BUILD_TREE_BUDGET - primary.treeLookups),
+    );
+    pool = [...pool, ...secondary.pool];
+    candidates = [...candidates, ...secondary.candidates];
+    best = chooseBuildShortlist(candidates, target, 2);
+  }
+
+  if (!best || !best.picked.length) {
+    const availableSports = new Set(candidates.map((row) => row.sport).filter(Boolean));
+    if (allSports && availableSports.size === 1) {
+      return json(
+        {
+          error:
+            'I found prices in only one sport, so I did not assume you wanted football or build a single-sport slip. Add ODDS_API_KEY in Vercel or specify the sport you want.',
+        },
+        404,
+      );
+    }
+    const requested = allSports
+      ? 'across at least two sports'
+      : `for ${BUILD_SPORT_LABELS[requestedSport] || requestedSport}`;
+    return json(
+      {
+        error: `I couldn't find upcoming ${requested} with priced markets that meet the quality checks. I won't fill the slip with unsupported or weak picks. ${allSports ? 'Add ODDS_API_KEY in Vercel for broader multi-bookmaker coverage, or choose a specific sport.' : 'Try another date or add ODDS_API_KEY in Vercel for more bookmaker coverage.'}`,
+      },
+      404,
+    );
+  }
+
+  const picked = best.picked;
+  const sports = [...new Set(picked.map((row) => row.sport))];
+  if (allSports && sports.length < 2) {
+    return json(
+      {
+        error:
+          'I found prices in only one sport, so I did not assume you wanted football or build a single-sport slip. Add ODDS_API_KEY in Vercel or specify the sport you want.',
+      },
+      404,
+    );
+  }
+
+  const combined = best.combined;
+  const reachedTarget = combined >= target;
+  const sportLabel = allSports
+    ? [...new Set(picked.map((row) => row.sportLabel))].join(' + ')
+    : BUILD_SPORT_LABELS[LEAGUES[requestedSport]?.sport] || requestedSport;
+  const bookingCodeMessage =
+    'No native SportyBet code was created: the selected sports and markets are not all verified as SportyBet-bookable.';
+  const note = [
+    !reachedTarget ? 'Target not reached; no weaker picks were added to force the odds higher.' : '',
+    allSports ? 'The shortlist includes picks from more than one sport.' : '',
+    'Non-football picks use moneyline prices only. Market prices are not guarantees, and recent form or injury coverage is not available for every sport.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return json({
+    target,
+    combined: Number(combined.toFixed(2)),
+    reachedTarget,
+    picks: picked,
+    sport: requestedSport,
+    sportLabel,
+    startDay,
+    endDay,
+    fixtures: pool.length,
+    considered: candidates.length,
+    bookingCode: null,
+    bookingCodeMessage,
+    note,
+  });
+}
+
 async function handleBuild(request, env) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   let body;
@@ -4566,6 +4838,30 @@ async function handleBuild(request, env) {
     Date.parse(event.start) > Date.now() + 5 * 60 * 1000 &&
     lagosDay(Date.parse(event.start)) >= startDay &&
     lagosDay(Date.parse(event.start)) <= endDay;
+
+  const requestedSport = String(body.sport || 'football').toLowerCase();
+  const sportAliases = {
+    soccer: 'football',
+    basketball: 'nba',
+    'american football': 'nfl',
+    baseball: 'mlb',
+    hockey: 'nhl',
+  };
+  const buildSport = sportAliases[requestedSport] || requestedSport;
+  if (buildSport !== 'football') {
+    if (buildSport !== 'all' && !['nba', 'nfl', 'mlb', 'nhl'].includes(buildSport)) {
+      return json({ error: `Unsupported build sport "${requestedSport}"` }, 400);
+    }
+    return buildAcrossSports({
+      env,
+      target,
+      startDay,
+      endDay,
+      bookable,
+      marketPreference,
+      requestedSport: buildSport,
+    });
+  }
 
   // The wide SportyBet feed covers the complete date window in one bounded scan.
   let wide = [];

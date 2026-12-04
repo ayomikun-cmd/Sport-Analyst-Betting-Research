@@ -36,8 +36,12 @@ Highlights:
 - Read SportyBet slips for research and read SportyBet or Bet9ja source codes
   for SportyBet conversion; combine/trim tools currently support SportyBet.
   Generate native SportyBet codes for supported selections.
-- Combine, audit, and trim supported slips; build a slip from currently
-  available SportyBet football markets.
+- Combine, audit, and trim supported slips; build from available SportyBet
+  football markets or build a quality-filtered shortlist across supported
+  sports when no sport is selected.
+- Continue conversations about a generated slip and revisit up to 12 saved Ask
+  chats in the same browser. All-sport builds require picks spanning at least
+  two sports and do not produce a native SportyBet code.
 - Ask questions about a fixture or slip, and browse or export the local bet
   record.
 

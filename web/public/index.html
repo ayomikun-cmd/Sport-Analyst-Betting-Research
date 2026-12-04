@@ -49,6 +49,12 @@
           <option value="nhl">Hockey · NHL</option>
         </select>
       </label>
+      <div class="row ask-conversations">
+        <label for="ask-conversation" class="label">Saved conversations</label>
+        <select class="select" id="ask-conversation" aria-label="Saved Ask conversations"></select>
+        <button class="btn btn-ghost btn-sm" type="button" id="ask-new-conversation">New chat</button>
+      </div>
+      <p class="hint" id="ask-storage-status" role="status">Conversations are saved in this browser only.</p>
       <div class="ask-thread" id="ask-thread" aria-live="polite">
         <div class="ask-message assistant"><span class="who">analyst</span>Tell me what you’re looking for. I can compare supported fixtures and available markets; I won’t invent odds or promise outcomes.</div>
       </div>

@@ -32,7 +32,7 @@ so instead of filling the space with confident-sounding text.
 | Avoid list | Legs the data argues against, named rather than buried |
 | Trim to a target | *At least* keeps the safest legs until a combined price is reached; *at most* keeps the safest legs that fit under it ("trim this slip below 20 odds" in Ask). Legs that have kicked off are left out and listed. Swaps swaps a pick for a safer market when the book leans against it, lists swaps and cuts, and creates a new SportyBet code when all kept picks are bookable |
 | Split by kickoff | Splits a SportyBet slip into one new code per kickoff window (same kickoff, 1h, 2h, 3h or 12h; Lagos time). Legs that have kicked off are left out. Reader button, or ask "split this slip by kickoff time" / "split ABC123 into 2 hour groups" |
-| Ask and build | Ask handles research, date-range slip builds (for example, "build a game from Friday to Sunday with about 200 odds"), and follow-up questions about the selected slip. Builds scan upcoming SportyBet football fixtures across leagues, skip started matches, use at most 20 legs, and state actual combined odds, whether the target was reached, and whether a loadable code was created. |
+| Ask and build | Ask handles research, date-range builds and follow-ups about the selected slip. With no sport selected it checks major football, NBA, NFL, MLB and NHL competitions first; if qualifying picks cannot reach the requested odds, it may widen only to the curated secondary football leagues. All-sport builds require picks from at least two sports, use only priced markets that clear the quality checks, and never add weaker picks just to hit a target. Non-football picks use moneyline prices only. Mixed-sport slips do not create a SportyBet code. Chats (up to 12, 60 messages each) and slip context are saved in this browser only. |
 | Fixture research | The Fixtures board's match action opens that event in Ask. The Worker supplies available price, form, head-to-head, corner and market context to the configured model; missing context is not invented. |
 | Builder track record | Every option the builder prices is logged before kickoff, picked or not (selection, price, de-vigged chance, the fixture's 1X2 / over 2.5 / GG chances, hours to kickoff). The daily cron settles them from SportyBet's results list on the 90-minute score and adds team form and head-to-head from ESPN matches played before kickoff. The Methodology section shows hit rate, Brier score against the implied-price baseline and a calibration table, for all options and for picked legs; `/api/ledger/export.csv` downloads the dataset for model training. Needs the Upstash database |
 | Slip lab | Audit, convert at equivalent odds, EV and Kelly stake sizing |
@@ -44,6 +44,10 @@ so instead of filling the space with confident-sounding text.
 ## Where the data comes from
 
 - **Prices:** SportyBet Nigeria's keyless facts-centre feed (`sportybet.com/api/ng`).
+- **Other sports and cross-book prices:** ESPN scoreboard prices when available;
+  optionally The Odds API with `ODDS_API_KEY`. For an all-sport build, non-SportyBet
+  prices need at least two bookmakers, and the builder refuses to silently fall
+  back to football when a second sport has no qualifying prices.
 - **Booking codes:** SportyBet's own slip endpoint (`/orders/share/<code>`).
 - **SportyBet code generation:** SportyBet's share endpoint (`POST /orders/share`); creates a loadable slip code only, never places a bet.
 - **Form, head-to-head, corners:** ESPN team feeds and match summaries.
@@ -58,6 +62,15 @@ permission to invent a referee, an injury, a line-up or a price.
 
 - **One priced book.** SportyBet is the only Nigerian book with an open price
   feed, so most fixtures are single-book. No cross-book edge is claimed.
+- **Multi-sport coverage.** NBA, NFL, MLB and NHL builds need supported
+  moneyline prices from at least two bookmakers. Coverage varies by event,
+  region and provider plan; `ODDS_API_KEY` may be needed. The current feeds do
+  not provide the same form, lineup, injury or settlement coverage for every
+  sport, and market probabilities are not predictions or guarantees.
+- **Saved Ask chats.** Conversation history is stored in browser local storage,
+  not synchronized to an account or another device. Clearing site data removes
+  it. A configured `ANTHROPIC_API_KEY` is still required for free-form AI
+  follow-up discussion; deterministic slip building does not require that key.
 - **SportyBet is the only supported code reader and minter.** Code conversion
   currently means re-issuing a SportyBet slip to SportyBet. Bet9ja, BetKing,
   GokaBet and 1xBet codes cannot be read or minted here.

@@ -7,7 +7,13 @@ import {
   parseRecordExport,
   recordMetrics,
 } from './record-store.js';
-import { askHistory, setBusy } from './ui-behavior.js';
+import {
+  askConversationTitle,
+  askHistory,
+  parseAskConversations,
+  serializeAskConversations,
+  setBusy,
+} from './ui-behavior.js';
 import { oddsSnapshot } from './feed-state.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -25,10 +31,90 @@ const state = {
   feedError: '',
   askEvent: null,
   askMessages: [],
+  askConversations: [],
+  askConversationId: '',
   combinePreviewCodes: null,
 };
 
 const FAV_KEY = 'sport-analyst.favourites.v1';
+const ASK_STORAGE_KEY = 'sport-analyst.ask-conversations.v1';
+
+function newAskConversation() {
+  return {
+    id: globalThis.crypto?.randomUUID?.() || `ask-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+    title: 'New conversation',
+    updatedAt: new Date().toISOString(),
+    sport: 'all',
+    event: null,
+    messages: [],
+  };
+}
+
+function askStorageStatus(message) {
+  const status = $('#ask-storage-status');
+  if (status) status.textContent = message;
+}
+
+function renderAskConversationSelect() {
+  const select = $('#ask-conversation');
+  if (!select) return;
+  select.innerHTML = state.askConversations
+    .map((conversation) => `<option value="${escapeHtml(conversation.id)}">${escapeHtml(conversation.title)}</option>`)
+    .join('');
+  select.value = state.askConversationId;
+}
+
+function saveAskConversation() {
+  let conversation = state.askConversations.find((row) => row.id === state.askConversationId);
+  if (!conversation) {
+    conversation = newAskConversation();
+    state.askConversationId = conversation.id;
+  }
+  conversation.title = askConversationTitle(state.askMessages);
+  conversation.updatedAt = new Date().toISOString();
+  conversation.sport = $('#ask-sport')?.value || 'all';
+  conversation.event = state.askEvent;
+  conversation.messages = state.askMessages;
+  state.askConversations = [conversation, ...state.askConversations.filter((row) => row.id !== conversation.id)].slice(
+    0,
+    12,
+  );
+  renderAskConversationSelect();
+  try {
+    localStorage.setItem(ASK_STORAGE_KEY, serializeAskConversations(state.askConversations));
+    askStorageStatus('Conversations are saved in this browser only.');
+  } catch {
+    askStorageStatus('This conversation could not be saved in this browser. Check local storage settings.');
+  }
+}
+
+function restoreAskConversations() {
+  try {
+    state.askConversations = parseAskConversations(localStorage.getItem(ASK_STORAGE_KEY));
+  } catch {
+    state.askConversations = [];
+    askStorageStatus('Saved conversations could not be read. Start a new conversation or check browser storage.');
+  }
+  const active = state.askConversations[0] || newAskConversation();
+  if (!state.askConversations.length) state.askConversations = [active];
+  state.askConversationId = active.id;
+  state.askMessages = active.messages;
+  state.askEvent = active.event;
+  $('#ask-sport').value = active.sport;
+  renderAskConversationSelect();
+  renderAskThread();
+}
+
+function openAskConversation(id) {
+  const conversation = state.askConversations.find((row) => row.id === id);
+  if (!conversation) return;
+  latestAskRequest += 1;
+  state.askConversationId = conversation.id;
+  state.askMessages = conversation.messages;
+  state.askEvent = conversation.event;
+  $('#ask-sport').value = conversation.sport;
+  renderAskThread();
+}
 
 function loadFavourites() {
   try {
@@ -182,6 +268,7 @@ async function boot() {
   }
   loadFeed(state.sport);
   renderRecord();
+  restoreAskConversations();
   bind();
   observeReveals();
   setInterval(refreshOddsSnapshots, 60_000);
@@ -720,33 +807,35 @@ function splitGroupsHtml(split) {
 
 function renderAskThread() {
   const thread = $('#ask-thread');
-  thread.innerHTML = state.askMessages
-    .map((message) => {
-      const role = message.role === 'user' ? 'user' : 'assistant';
-      const label = role === 'user' ? 'you' : 'analyst';
-      const build = message.build;
-      const trim = message.trim;
-      const buildHtml = build
-        ? `
-      <div class="report-head"><span class="tag src">market-aware build</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span><span class="tag good">${build.picks?.length || 0} picks</span><span class="tag">target ${price(build.target)}</span></div>
+  thread.innerHTML = state.askMessages.length
+    ? state.askMessages
+        .map((message) => {
+          const role = message.role === 'user' ? 'user' : 'assistant';
+          const label = role === 'user' ? 'you' : 'analyst';
+          const build = message.build;
+          const trim = message.trim;
+          const buildHtml = build
+            ? `
+      <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span><span class="tag good">${build.picks?.length || 0} picks</span><span class="tag">target ${price(build.target)}</span></div>
       <div class="verdict"><b>${price(build.combined)}</b><span>combined odds · ${build.reachedTarget ? 'target met' : 'target not reached'} · ${build.considered || 0} options checked</span></div>
-      ${build.picks?.length ? `<div class="legs">${build.picks.map((pick) => `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}% market</span></div>`).join('')}</div>` : ''}
+      ${build.picks?.length ? `<div class="legs">${build.picks.map((pick) => `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}% market</span></div>`).join('')}</div>` : ''}
       ${build.bookingCode ? `<div class="booking-result"><div><span class="booking-label">Verified SportyBet booking code</span><strong class="booking-code">${escapeHtml(build.bookingCode.code)}</strong></div><div class="row"><button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(build.bookingCode.code)}">Copy code</button><a class="btn btn-red btn-sm" href="${escapeHtml(build.bookingCode.url)}" target="_blank" rel="noopener noreferrer">Open on SportyBet ↗</a></div></div>` : ''}
       ${build.bookingCodeMessage ? `<p class="booking-note">${escapeHtml(build.bookingCodeMessage)}</p>` : ''}
       ${build.note ? `<p class="hint">${escapeHtml(build.note)}</p>` : ''}`
-        : '';
-      const trimHtml = trim
-        ? `
+            : '';
+          const trimHtml = trim
+            ? `
       <div class="verdict"><b>${price(trim.combined)}</b><span>combined odds · ${trim.cap ? `limit ${price(trim.target)} ${trim.reached ? 'kept' : 'not possible'}` : `target ${price(trim.target)} ${trim.reached ? 'met' : 'not reached'}`} · ${trim.kept.length} legs kept</span></div>
       ${bookingCodeHtml(trim.bookingCode)}
       ${!trim.bookingCode && trim.bookingCodeMessage ? `<p class="booking-note">${escapeHtml(trim.bookingCodeMessage)}</p>` : ''}
       <div class="legs">${trim.kept.map((leg) => `<div class="leg${leg.swapped ? ' risk-ok' : ''}"><span>${escapeHtml(leg.event || '')}<br /><span class="hint">${escapeHtml(leg.market || 'Market')} · ${escapeHtml(leg.selection || 'pick')}</span>${leg.swapped ? `<span class="swap-from">was ${escapeHtml(leg.from.market || '')} · ${escapeHtml(leg.from.selection || '')} @ ${price(leg.from.odds)}</span>` : ''}</span><span class="leg-price">${price(leg.odds)}</span><span class="tag">${leg.implied}%</span></div>`).join('')}</div>
       ${trim.note ? `<p class="hint">${escapeHtml(trim.note)}</p>` : ''}`
-        : '';
-      const splitHtml = splitGroupsHtml(message.split);
-      return `<article class="ask-message ${role}"><span class="who">${label}</span>${escapeHtml(message.content)}${buildHtml}${trimHtml}${splitHtml}</article>`;
-    })
-    .join('');
+            : '';
+          const splitHtml = splitGroupsHtml(message.split);
+          return `<article class="ask-message ${role}"><span class="who">${label}</span>${escapeHtml(message.content)}${buildHtml}${trimHtml}${splitHtml}</article>`;
+        })
+        .join('')
+    : '<div class="ask-message assistant"><span class="who">analyst</span>Tell me what you’re looking for. I can compare supported fixtures and available markets; I won’t invent odds or promise outcomes.</div>';
   thread.scrollTop = thread.scrollHeight;
   refreshOddsSnapshots();
 }
@@ -776,6 +865,7 @@ async function runAsk(question, context = {}) {
   const submit = $('#ask-form button[type="submit"]');
   setBusy(submit, true, 'Asking…');
   state.askMessages.push({ role: 'user', content: askQuestion });
+  saveAskConversation();
   renderAskThread();
   try {
     const data = await api('/api/ask', {
@@ -793,6 +883,7 @@ async function runAsk(question, context = {}) {
     }
     if (!data.answer) {
       state.askMessages.push({ role: 'assistant', content: data.aiError || 'No answer returned.' });
+      saveAskConversation();
       renderAskThread();
       return;
     }
@@ -803,10 +894,12 @@ async function runAsk(question, context = {}) {
       trim: data.trim || null,
       split: data.split || null,
     });
+    saveAskConversation();
     renderAskThread();
   } catch (error) {
     if (requestId === latestAskRequest) {
       state.askMessages.push({ role: 'assistant', content: error.message });
+      saveAskConversation();
       renderAskThread();
     }
   } finally {
@@ -1367,7 +1460,26 @@ function bind() {
   });
 
   $('#ask-sport').addEventListener('change', () => {
+    latestAskRequest += 1;
     state.askEvent = null;
+    saveAskConversation();
+  });
+
+  $('#ask-conversation').addEventListener('change', (event) => {
+    openAskConversation(event.target.value);
+  });
+
+  $('#ask-new-conversation').addEventListener('click', () => {
+    latestAskRequest += 1;
+    const conversation = newAskConversation();
+    state.askConversations = [conversation, ...state.askConversations].slice(0, 12);
+    state.askConversationId = conversation.id;
+    state.askMessages = [];
+    state.askEvent = null;
+    $('#ask-sport').value = 'all';
+    renderAskConversationSelect();
+    renderAskThread();
+    saveAskConversation();
   });
 
   $('#ask-thread').addEventListener('click', async (event) => {

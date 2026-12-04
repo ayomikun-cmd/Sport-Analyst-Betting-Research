@@ -1,5 +1,161 @@
 const busyCounts = new WeakMap();
 
+const ASK_CONVERSATION_LIMIT = 12;
+const ASK_MESSAGE_LIMIT = 60;
+
+function limitedText(value, limit) {
+  return typeof value === 'string' ? value.slice(0, limit) : '';
+}
+
+function storedBookingCode(value) {
+  const code = String(value?.code || '').toUpperCase();
+  if (!/^[A-Z0-9-]{4,24}$/.test(code)) return null;
+  return { code, url: `/go/sportybet/${encodeURIComponent(code)}` };
+}
+
+function storedBuild(value) {
+  if (!value || typeof value !== 'object') return null;
+  const picks = Array.isArray(value.picks)
+    ? value.picks.slice(0, 20).map((pick) => ({
+        event: limitedText(pick.event, 120),
+        league: limitedText(pick.league, 80),
+        sportLabel: limitedText(pick.sportLabel, 60),
+        source: limitedText(pick.source, 24),
+        bookmakerCount: Number.isFinite(pick.bookmakerCount) ? pick.bookmakerCount : null,
+        market: limitedText(pick.market, 80),
+        pick: limitedText(pick.pick, 80),
+        price: Number.isFinite(Number(pick.price)) ? Number(pick.price) : null,
+        fair: Number.isFinite(Number(pick.fair)) ? Number(pick.fair) : null,
+        probabilityType: limitedText(pick.probabilityType, 100),
+        oddsUpdated: limitedText(pick.oddsUpdated, 40),
+      }))
+    : [];
+  return {
+    target: Number.isFinite(Number(value.target)) ? Number(value.target) : null,
+    combined: Number.isFinite(Number(value.combined)) ? Number(value.combined) : null,
+    reachedTarget: Boolean(value.reachedTarget),
+    startDay: limitedText(value.startDay, 10),
+    endDay: limitedText(value.endDay, 10),
+    day: limitedText(value.day, 10),
+    considered: Number.isFinite(Number(value.considered)) ? Number(value.considered) : 0,
+    sport: limitedText(value.sport, 24),
+    sportLabel: limitedText(value.sportLabel, 60),
+    note: limitedText(value.note, 500),
+    bookingCode: storedBookingCode(value.bookingCode),
+    bookingCodeMessage: limitedText(value.bookingCodeMessage, 300),
+    picks,
+  };
+}
+
+function storedTrim(value) {
+  if (!value || typeof value !== 'object') return null;
+  const kept = Array.isArray(value.kept)
+    ? value.kept.slice(0, 20).map((leg) => ({
+        event: limitedText(leg.event, 120),
+        market: limitedText(leg.market, 80),
+        selection: limitedText(leg.selection, 80),
+        odds: Number.isFinite(leg.odds) ? leg.odds : null,
+        implied: Number.isFinite(leg.implied) ? leg.implied : null,
+        swapped: Boolean(leg.swapped),
+        from: leg.from
+          ? {
+              market: limitedText(leg.from.market, 80),
+              selection: limitedText(leg.from.selection, 80),
+              odds: Number.isFinite(leg.from.odds) ? leg.from.odds : null,
+            }
+          : null,
+      }))
+    : [];
+  return {
+    combined: Number.isFinite(value.combined) ? value.combined : null,
+    target: Number.isFinite(value.target) ? value.target : null,
+    cap: Boolean(value.cap),
+    reached: Boolean(value.reached),
+    bookingCode: storedBookingCode(value.bookingCode),
+    bookingCodeMessage: limitedText(value.bookingCodeMessage, 300),
+    note: limitedText(value.note, 500),
+    kept,
+  };
+}
+
+function storedSplit(value) {
+  if (!value || typeof value !== 'object') return null;
+  const groups = Array.isArray(value.groups)
+    ? value.groups.slice(0, 20).map((group) => ({
+        from: limitedText(group.from, 40),
+        to: limitedText(group.to, 40),
+        combined: Number.isFinite(group.combined) ? group.combined : null,
+        legs: Array.isArray(group.legs)
+          ? group.legs.slice(0, 20).map((leg) => ({
+              event: limitedText(leg.event, 120),
+              selection: limitedText(leg.selection, 80),
+              odds: Number.isFinite(leg.odds) ? leg.odds : null,
+            }))
+          : [],
+        bookingCode: storedBookingCode(group.bookingCode),
+        error: limitedText(group.error, 300),
+      }))
+    : [];
+  return {
+    groups,
+    started: Array.isArray(value.started) ? value.started.slice(0, 20).map((row) => limitedText(row, 120)) : [],
+  };
+}
+
+function storedMessage(message) {
+  if (!message || !['user', 'assistant'].includes(message.role) || typeof message.content !== 'string') return null;
+  return {
+    role: message.role,
+    content: message.content.slice(0, 1800),
+    build: storedBuild(message.build),
+    trim: storedTrim(message.trim),
+    split: storedSplit(message.split),
+  };
+}
+
+function normalizeAskConversations(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .slice(0, ASK_CONVERSATION_LIMIT)
+    .filter((conversation) => conversation && typeof conversation === 'object' && typeof conversation.id === 'string')
+    .map((conversation) => ({
+      id: limitedText(conversation.id, 80),
+      title: limitedText(conversation.title, 60) || 'Saved conversation',
+      updatedAt: limitedText(conversation.updatedAt, 40),
+      sport: limitedText(conversation.sport, 24) || 'all',
+      event:
+        conversation.event && typeof conversation.event === 'object'
+          ? {
+              id: limitedText(conversation.event.id, 120),
+              name: limitedText(conversation.event.name, 120),
+            }
+          : null,
+      messages: Array.isArray(conversation.messages)
+        ? conversation.messages.slice(-ASK_MESSAGE_LIMIT).map(storedMessage).filter(Boolean)
+        : [],
+    }))
+    .filter((conversation) => conversation.id);
+}
+
+export function parseAskConversations(serialized) {
+  if (!serialized) return [];
+  return normalizeAskConversations(JSON.parse(serialized));
+}
+
+export function serializeAskConversations(conversations) {
+  return JSON.stringify(normalizeAskConversations(conversations));
+}
+
+export function askConversationTitle(messages) {
+  const firstQuestion = Array.isArray(messages) ? messages.find((message) => message?.role === 'user')?.content : '';
+  return (
+    String(firstQuestion || 'New conversation')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 52) || 'New conversation'
+  );
+}
+
 function slipSummary(slip) {
   const rows = Array.isArray(slip?.picks) ? slip.picks : Array.isArray(slip?.kept) ? slip.kept : [];
   const selections = rows
@@ -9,7 +165,19 @@ function slipSummary(slip) {
       const market = String(row.market || 'market').slice(0, 32);
       const selection = String(row.pick || row.selection || '').slice(0, 32);
       const price = Number(row.price ?? row.odds);
-      return `${event}: ${market} ${selection}${Number.isFinite(price) ? ` @${price.toFixed(2)}` : ''}`;
+      const sport = String(row.sportLabel || '').slice(0, 24);
+      const league = String(row.league || '').slice(0, 32);
+      const fair = Number(row.fair);
+      const books = Number(row.bookmakerCount);
+      const details = [
+        sport,
+        league,
+        Number.isFinite(fair) ? `${fair}% market` : '',
+        Number.isFinite(books) && books > 0 ? `${books} books` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      return `${event}: ${market} ${selection}${Number.isFinite(price) ? ` @${price.toFixed(2)}` : ''}${details ? ` (${details})` : ''}`;
     })
     .filter((row) => row !== ': market ');
   if (!selections.length) return '';
@@ -27,9 +195,17 @@ function slipSummary(slip) {
 
 export function askHistory(messages) {
   if (!Array.isArray(messages)) return [];
-  return messages
-    .slice(0, -1)
-    .slice(-4)
+  const priorMessages = messages.slice(0, -1);
+  const recent = priorMessages.slice(-4);
+  let latestSlip = null;
+  for (let index = priorMessages.length - 1; index >= 0; index -= 1) {
+    if (priorMessages[index]?.build || priorMessages[index]?.trim) {
+      latestSlip = priorMessages[index];
+      break;
+    }
+  }
+  if (latestSlip && !recent.includes(latestSlip)) recent.unshift(latestSlip);
+  return recent
     .filter((message) => message && ['user', 'assistant'].includes(message.role) && typeof message.content === 'string')
     .map((message) => {
       const context = slipSummary(message.build || message.trim);
