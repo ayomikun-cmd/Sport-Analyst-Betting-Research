@@ -39,35 +39,45 @@
       <p class="hint">Build a slip for a date range and target odds, ask follow-up questions about it, or research a fixture. Prices and analysis use available data and name what is missing.</p>
     </div>
     <div class="ask">
-      <label class="ask-scope" for="ask-sport"><span class="label">Search scope</span>
-        <select class="select" id="ask-sport">
-          <option value="all">All available sports</option>
-          <option value="football">Football</option>
-          <option value="nba">Basketball · NBA</option>
-          <option value="nfl">American football · NFL</option>
-          <option value="mlb">Baseball · MLB</option>
-          <option value="nhl">Hockey · NHL</option>
-        </select>
-      </label>
-      <div class="row ask-conversations">
-        <label for="ask-conversation" class="label">Saved conversations</label>
-        <select class="select" id="ask-conversation" aria-label="Saved Ask conversations"></select>
-        <button class="btn btn-ghost btn-sm" type="button" id="ask-new-conversation">New chat</button>
+      <div class="ask-toolbar">
+        <label class="ask-field ask-scope" for="ask-sport">
+          <span class="label">Search scope</span>
+          <select class="select" id="ask-sport">
+            <option value="all">All available sports</option>
+            <option value="football">Football</option>
+            <option value="nba">Basketball · NBA</option>
+            <option value="nfl">American football · NFL</option>
+            <option value="mlb">Baseball · MLB</option>
+            <option value="nhl">Hockey · NHL</option>
+          </select>
+        </label>
+        <div class="ask-field ask-conversations">
+          <label for="ask-conversation" class="label">Saved conversations</label>
+          <div class="ask-conversation-controls">
+            <select class="select" id="ask-conversation" aria-label="Saved Ask conversations"></select>
+            <button class="btn btn-ghost btn-sm" type="button" id="ask-new-conversation">New chat</button>
+          </div>
+        </div>
+        <p class="hint ask-storage-status" id="ask-storage-status" role="status">Conversations are saved in this browser only.</p>
       </div>
-      <p class="hint" id="ask-storage-status" role="status">Conversations are saved in this browser only.</p>
       <div class="ask-thread" id="ask-thread" aria-live="polite">
-        <div class="ask-message assistant"><span class="who">analyst</span>Tell me what you’re looking for. I can compare supported fixtures and available markets; I won’t invent odds or promise outcomes.</div>
+        <div class="ask-message assistant"><span class="who">Sport Analyst</span>Tell me what you’re looking for. I can compare supported fixtures and available markets; I won’t invent odds or promise outcomes.</div>
       </div>
       <p class="hint ask-ai-status" id="ask-ai-status" role="status" hidden></p>
       <form class="ask-form" id="ask-form">
-        <textarea class="textarea" id="ask-input" rows="2" placeholder="e.g. Build a game from Friday to Sunday with about 200 odds. Then ask me anything about the slip." autocomplete="off" aria-label="Ask Sport Analyst"></textarea>
-        <button class="btn btn-red" type="submit">Ask</button>
+        <div class="ask-composer">
+          <textarea class="textarea" id="ask-input" rows="1" placeholder="e.g. Build a game from Friday to Sunday with about 200 odds. Then ask me anything about the slip." autocomplete="off" aria-label="Ask Sport Analyst"></textarea>
+          <button class="btn btn-red ask-send" type="submit" aria-label="Send question">Ask</button>
+        </div>
       </form>
-      <div class="row ask-suggest" id="ask-suggest" style="margin-top:10px">
-        <button class="chip" data-q="Build a game from Friday to Sunday with about 200 odds">Weekend · 200 odds</button>
-        <button class="chip" data-q="Which upcoming football games have recent corner data?">Corner research</button>
-        <button class="chip" data-q="Which upcoming football games look most draw-prone from the prices?">Draw candidates</button>
-        <button class="chip" data-q="What alternatives to match winner are available for today’s football games?">Other markets</button>
+      <div class="ask-suggest" id="ask-suggest">
+        <span class="ask-suggest-label">Try asking</span>
+        <div class="ask-suggest-list">
+          <button class="chip" data-q="Build a game from Friday to Sunday with about 200 odds">Weekend · 200 odds</button>
+          <button class="chip" data-q="Which upcoming football games have recent corner data?">Corner research</button>
+          <button class="chip" data-q="Which upcoming football games look most draw-prone from the prices?">Draw candidates</button>
+          <button class="chip" data-q="What alternatives to match winner are available for today’s football games?">Other markets</button>
+        </div>
       </div>
     </div>
   </section>

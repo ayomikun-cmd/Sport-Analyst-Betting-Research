@@ -811,7 +811,7 @@ function renderAskThread() {
     ? state.askMessages
         .map((message) => {
           const role = message.role === 'user' ? 'user' : 'assistant';
-          const label = role === 'user' ? 'you' : 'analyst';
+          const label = role === 'user' ? 'you' : 'Sport Analyst';
           const build = message.build;
           const trim = message.trim;
           const buildHtml = build
@@ -835,7 +835,7 @@ function renderAskThread() {
           return `<article class="ask-message ${role}"><span class="who">${label}</span>${escapeHtml(message.content)}${buildHtml}${trimHtml}${splitHtml}</article>`;
         })
         .join('')
-    : '<div class="ask-message assistant"><span class="who">analyst</span>Tell me what you’re looking for. I can compare supported fixtures and available markets; I won’t invent odds or promise outcomes.</div>';
+    : '<div class="ask-message assistant"><span class="who">Sport Analyst</span>Tell me what you’re looking for. I can compare supported fixtures and available markets; I won’t invent odds or promise outcomes.</div>';
   thread.scrollTop = thread.scrollHeight;
   refreshOddsSnapshots();
 }
