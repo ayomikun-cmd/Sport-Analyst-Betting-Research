@@ -1,5 +1,6 @@
+import Anthropic from '@anthropic-ai/sdk';
 /**
- * Sport Analyst — Cloudflare Worker
+ * Sport Analyst — request router (runs on Vercel via vercel-proxy.js)
  *
  * Football-first research. Prices come from SportyBet's Nigerian 1X2 feed;
  * The Odds API and ESPN are fallbacks / extra books.
@@ -19,6 +20,7 @@
  */
 
 import { createTipsterService, monthStart, storeFromEnv } from './tipsters.js';
+import { createLedger, ledgerCsv } from './ledger.js';
 
 const ESPN_BASE = 'https://site.api.espn.com/apis/site/v2/sports';
 const ODDS_BASE = 'https://api.the-odds-api.com/v4';
@@ -1039,11 +1041,7 @@ Reply with ONE JSON object and nothing else:
 "confidence" is 0-100 and refers to your confidence in the market read, not a win guarantee.`;
 
 async function aiNarrate(env, event, context) {
-  const apiKey = env.OPENAI_API_KEY;
-  if (!apiKey) return { ai: null, aiError: 'OPENAI_API_KEY is not configured' };
-
-  const base = (env.AI_BASE_URL || 'https://freebuff.com/api/v1/paid').replace(/\/+$/, '');
-  const model = env.AI_MODEL || 'gpt-4o-mini';
+  if (!aiConfigured(env)) return { ai: null, aiError: 'ANTHROPIC_API_KEY is not configured' };
 
   const pct = (value) => `${(value * 100).toFixed(1)}%`;
   const money = (value) => `${(value * 100).toFixed(1)}%`;
@@ -1073,28 +1071,11 @@ async function aiNarrate(env, event, context) {
         : 'Only one bookmaker available, so no line-shopping signal.',
   };
 
-  const body = {
-    model,
-    temperature: 0.2,
-    messages: [
-      { role: 'system', content: AI_SYSTEM },
-      { role: 'user', content: `DATA:\n${JSON.stringify(data, null, 2)}` },
-    ],
-  };
-
-  const ask = async () => {
-    const res = await fetch(`${base}/chat/completions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(25_000),
+  const ask = () =>
+    claudeText(env, {
+      system: AI_SYSTEM,
+      messages: [{ role: 'user', content: `DATA:\n${JSON.stringify(data, null, 2)}` }],
     });
-    if (!res.ok) throw new Error(`AI provider returned HTTP ${res.status}`);
-    const payload = await res.json();
-    const text = payload.choices?.[0]?.message?.content;
-    if (!text) throw new Error('AI returned no content');
-    return text;
-  };
 
   const parse = (text) => {
     const cleaned = String(text)
@@ -1381,45 +1362,56 @@ Rules:
 Markets you cover:
 ${MARKET_GLOSSARY}`;
 
-async function aiCall(env, system, user) {
-  if (!env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not configured');
-  const base = (env.AI_BASE_URL || 'https://freebuff.com/api/v1/paid').replace(/\/+$/, '');
-  const model = env.AI_MODEL || 'gpt-4o-mini';
-  const res = await fetch(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
-    body: JSON.stringify({
-      model,
-      temperature: 0.2,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ],
-    }),
-    signal: AbortSignal.timeout(30_000),
+/* Research narration runs on Anthropic's Claude API. The model only narrates
+ * numbers in the DATA block; it never produces prices or probabilities. */
+const CLAUDE_MODEL = 'claude-opus-5-5';
+
+export function aiConfigured(env) {
+  return Boolean(env?.ANTHROPIC_API_KEY);
+}
+
+function aiModel(env) {
+  return env?.ANTHROPIC_MODEL || CLAUDE_MODEL;
+}
+
+/** One Claude request: `system` is the fixed instruction block, `messages`
+ * alternate user/assistant. Returns the reply text or throws. */
+export async function claudeText(env, { system, messages, maxTokens = 4000, effort = 'medium' }) {
+  if (!aiConfigured(env)) throw new Error('ANTHROPIC_API_KEY is not configured');
+  const client = new Anthropic({
+    apiKey: env.ANTHROPIC_API_KEY,
+    timeout: 45_000,
+    maxRetries: 1,
+    // Resolve fetch per call so the serverless runtime (and tests) supply it.
+    fetch: (...args) => globalThis.fetch(...args),
   });
-  if (!res.ok) throw new Error(`AI provider returned HTTP ${res.status}`);
-  const payload = await res.json();
-  const text = payload.choices?.[0]?.message?.content;
+  const response = await client.beta.messages.create({
+    model: aiModel(env),
+    max_tokens: maxTokens,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    output_config: { effort },
+    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+    messages,
+  });
+  if (response.stop_reason === 'refusal') throw new Error('The model declined this request');
+  const text = (response.content || [])
+    .filter((block) => block.type === 'text')
+    .map((block) => block.text)
+    .join('')
+    .trim();
   if (!text) throw new Error('AI returned no content');
-  return String(text).trim();
+  return text;
+}
+
+async function aiCall(env, system, user) {
+  return claudeText(env, { system, messages: [{ role: 'user', content: user }] });
 }
 
 async function aiConversationCall(env, messages) {
-  if (!env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not configured');
-  const base = (env.AI_BASE_URL || 'https://freebuff.com/api/v1/paid').replace(/\/+$/, '');
-  const model = env.AI_MODEL || 'gpt-4o-mini';
-  const res = await fetch(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENAI_API_KEY}` },
-    body: JSON.stringify({ model, temperature: 0.2, messages }),
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!res.ok) throw new Error(`AI provider returned HTTP ${res.status}`);
-  const payload = await res.json();
-  const text = payload.choices?.[0]?.message?.content;
-  if (!text) throw new Error('AI returned no content');
-  return String(text).trim();
+  const [first, ...rest] = messages;
+  if (first?.role === 'system') return claudeText(env, { system: first.content, messages: rest });
+  return claudeText(env, { system: '', messages });
 }
 
 function askContext(event, context, markets) {
@@ -1780,6 +1772,37 @@ async function handleAsk(request, env) {
     });
   }
 
+  const splitRequest = parseAskSplit(question, { lastCode });
+  if (splitRequest?.needCode) {
+    return json({
+      answer: 'Which slip? Paste the code with the request, e.g. "split MAG1NM by kickoff time".',
+      aiError: null,
+      event: null,
+    });
+  }
+  if (splitRequest) {
+    const targetUrl = new URL(request.url);
+    targetUrl.pathname = '/api/split';
+    const splitResponse = await handleSplit(
+      new Request(targetUrl, {
+        method: 'POST',
+        headers: { origin: request.headers.get('origin') || targetUrl.origin, 'content-type': 'application/json' },
+        body: JSON.stringify(splitRequest),
+      }),
+    );
+    const split = await splitResponse.json().catch(() => ({}));
+    if (!splitResponse.ok) {
+      return json({ answer: split.error || `I couldn't split ${splitRequest.code}.`, aiError: null, event: null });
+    }
+    return json({
+      answer: splitAnswer(splitRequest.code, splitRequest.windowMinutes, split),
+      aiError: null,
+      event: null,
+      split,
+      code: splitRequest.code,
+    });
+  }
+
   const convertRequest = parseAskConvert(question, { lastCode });
   if (convertRequest) {
     if (!convertRequest.code) {
@@ -1969,8 +1992,8 @@ async function handleAsk(request, env) {
   }
 
   const fixture = selected ? { id: selected.id, name: selected.name, start: selected.start } : null;
-  if (!env.OPENAI_API_KEY) {
-    return json({ answer: null, aiError: 'OPENAI_API_KEY is not configured', event: fixture });
+  if (!aiConfigured(env)) {
+    return json({ answer: null, aiError: 'ANTHROPIC_API_KEY is not configured', event: fixture });
   }
 
   try {
@@ -2109,19 +2132,21 @@ export function settleShareEvents(events, selections = []) {
 
 /* -------------------------------------------------------------- tipsters */
 
+async function fetchSportyShare(code) {
+  const res = await fetchWithTimeout(`https://www.sportybet.com/api/ng/orders/share/${encodeURIComponent(code)}`, {
+    headers: SPORTYBET_HEADERS,
+  });
+  const payload = await res.json().catch(() => null);
+  return payload?.data || null;
+}
+
 function tipsterService(env) {
   const store = storeFromEnv(env);
   if (!store) return null;
   return createTipsterService({
     store,
     settle: settleShareEvents,
-    fetchShare: async (code) => {
-      const res = await fetchWithTimeout(`https://www.sportybet.com/api/ng/orders/share/${encodeURIComponent(code)}`, {
-        headers: SPORTYBET_HEADERS,
-      });
-      const payload = await res.json().catch(() => null);
-      return payload?.data || null;
-    },
+    fetchShare: fetchSportyShare,
     fetchText: async (target) => {
       const res = await fetchWithTimeout(target, { headers: { accept: 'text/html' } });
       if (!res.ok) throw new Error(`${new URL(target).hostname} returned ${res.status}`);
@@ -2160,7 +2185,15 @@ async function handleTipsters(request, env, pathname) {
     if (!env.CRON_SECRET || request.headers.get('authorization') !== `Bearer ${env.CRON_SECRET}`) {
       return json({ error: 'Not allowed' }, 401);
     }
-    return json(await service.refreshAll());
+    // The same daily cron settles the prediction ledger.
+    const ledger = ledgerService(env);
+    const ledgerSettled = ledger
+      ? await ledger.settle({ days: 10, forms: 40 }).catch((error) => {
+          logError('Ledger settle failed:', error);
+          return null;
+        })
+      : null;
+    return json({ ...(await service.refreshAll()), ledger: ledgerSettled });
   }
   if (request.method === 'GET' && !rest) return json({ tipsters: await service.list(), monthStart: monthStart() });
   if (request.method === 'GET') {
@@ -2187,6 +2220,199 @@ async function handleTipsters(request, env, pathname) {
     }
   } catch (error) {
     return json({ error: String(error?.message || 'That did not work.') }, 400);
+  }
+  return json({ error: 'Not found' }, 404);
+}
+
+/* ---------------------------------------------------- prediction ledger */
+
+/** SportyBet's results list for a time window, paged until every wanted event
+ * is found or the list runs out. */
+export async function fetchSportyResults(startMs, endMs, wanted = new Set()) {
+  const found = [];
+  const missing = new Set(wanted);
+  for (let page = 1; page <= 6; page += 1) {
+    const url = new URL(`${SPORTYBET_BASE}/eventResultList`);
+    url.searchParams.set('pageNum', String(page));
+    url.searchParams.set('pageSize', '100');
+    url.searchParams.set('sportId', 'sr:sport:1');
+    url.searchParams.set('startTime', String(startMs));
+    url.searchParams.set('endTime', String(endMs));
+    const res = await fetchWithTimeout(url.toString(), { headers: SPORTYBET_HEADERS });
+    if (!res.ok) throw new Error(`SportyBet results ${res.status}`);
+    const data = (await res.json().catch(() => null))?.data || {};
+    const events = (data.tournaments || []).flatMap((tournament) => tournament.events || []);
+    for (const event of events) {
+      found.push(event);
+      missing.delete(String(event.eventId));
+    }
+    const total = Number(data.totalNum) || 0;
+    if (!events.length || page * 100 >= total || (wanted.size && !missing.size)) break;
+  }
+  return found;
+}
+
+function formSummary(matches) {
+  if (!matches.length) return { played: 0, ppg: null, gf: null, ga: null };
+  const points = matches.reduce((sum, row) => sum + (row.gf > row.ga ? 3 : row.gf === row.ga ? 1 : 0), 0);
+  const per = (value) => Number((value / matches.length).toFixed(2));
+  return {
+    played: matches.length,
+    ppg: per(points),
+    gf: per(matches.reduce((sum, row) => sum + row.gf, 0)),
+    ga: per(matches.reduce((sum, row) => sum + row.ga, 0)),
+  };
+}
+
+/** A team's completed matches from ESPN schedules, from its own side. */
+export function teamMatchesBefore(schedules, teamId, beforeMs) {
+  const seen = new Set();
+  const rows = [];
+  for (const schedule of schedules) {
+    for (const event of schedule?.events || []) {
+      const comp = event.competitions?.[0];
+      const when = Date.parse(comp?.date || event.date || '');
+      if (!comp?.status?.type?.completed || !(when < beforeMs)) continue;
+      const own = (comp.competitors || []).find((c) => String(c.team?.id) === String(teamId));
+      const opp = (comp.competitors || []).find((c) => String(c.team?.id) !== String(teamId));
+      const gf = numericScore(own?.score);
+      const ga = numericScore(opp?.score);
+      if (!own || !opp || gf === null || ga === null) continue;
+      const id = String(event.id || comp.id || when);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      rows.push({ when, gf, ga, opponentId: String(opp.team?.id ?? ''), home: own.homeAway === 'home' });
+    }
+  }
+  return rows.sort((a, b) => b.when - a.when);
+}
+
+/** Form and head-to-head as they stood at kickoff, for the ledger. */
+export async function ledgerFormAsOf(fixture) {
+  const kickoff = Date.parse(fixture.kickoff);
+  if (!Number.isFinite(kickoff)) return null;
+  const keys = contextKeysFor({ league: fixture.leagueKey, leagueLabel: fixture.league });
+  if (!keys.length) return null;
+  const lists = await Promise.all(keys.map((key) => espnTeamList(key).catch(() => null)));
+  const resolve = (name) => {
+    let best = null;
+    lists.forEach((teams, index) => {
+      for (const team of teams || []) {
+        const score = teamScore(team.displayName, name);
+        if (!best || score > best.score) best = { team, score, key: keys[index] };
+      }
+    });
+    return best && best.score >= 2 ? best : null;
+  };
+  const home = resolve(fixture.home);
+  const away = resolve(fixture.away);
+  if (!home || !away || String(home.team.id) === String(away.team.id)) return null;
+  const season = new Date(kickoff).getUTCFullYear();
+  const [homeNow, homeLast, awayNow] = await Promise.all([
+    espnSchedule(home.key, home.team.id),
+    espnSchedule(home.key, home.team.id, season - 1).catch(() => null),
+    espnSchedule(away.key, away.team.id),
+  ]);
+  const homeMatches = teamMatchesBefore([homeNow, homeLast], home.team.id, kickoff);
+  const awayMatches = teamMatchesBefore([awayNow], away.team.id, kickoff);
+  const meetings = homeMatches.filter((row) => row.opponentId === String(away.team.id)).slice(0, 5);
+  const h2h = formSummary(meetings);
+  return {
+    home: formSummary(homeMatches.slice(0, 6)),
+    away: formSummary(awayMatches.slice(0, 6)),
+    h2h: { played: h2h.played, homePpg: h2h.ppg },
+  };
+}
+
+function ledgerService(env) {
+  const store = storeFromEnv(env);
+  if (!store?.append) return null;
+  return createLedger({ store, fetchResults: fetchSportyResults, fetchForm: ledgerFormAsOf });
+}
+
+/** The fixture-level market a builder option sits in, for the ledger. */
+function fixtureMarketContext(event, tree) {
+  const nativeId = String(event.id || '').replace(/^sporty:/, '');
+  const fairOf = (market, index) => {
+    const fair = market ? marketFair(market) : null;
+    return fair && Number.isFinite(fair[index]) ? Number(fair[index].toFixed(4)) : null;
+  };
+  const result = tree?.find((market) => market.id === '1');
+  const over = tree?.find((market) => market.id === '18' && market.total === 2.5);
+  const btts = tree?.find((market) => market.id === '29');
+  const consensus = event.market?.consensus || {};
+  const fromConsensus = (side) => (Number.isFinite(consensus[side]) ? Number(consensus[side].toFixed(4)) : null);
+  return {
+    eventId: nativeId,
+    event: event.name || null,
+    home: event.home?.name || null,
+    away: event.away?.name || null,
+    league: event.leagueLabel || null,
+    leagueKey: event.league || null,
+    kickoff: event.start || null,
+    market: {
+      home: result ? fairOf(result, 0) : fromConsensus('home'),
+      draw: result ? fairOf(result, 1) : fromConsensus('draw'),
+      away: result ? fairOf(result, 2) : fromConsensus('away'),
+      over25: over
+        ? fairOf(
+            over,
+            over.outcomes.findIndex((row) => /^over/i.test(row.desc)),
+          )
+        : null,
+      btts: btts
+        ? fairOf(
+            btts,
+            btts.outcomes.findIndex((row) => /^yes/i.test(row.desc)),
+          )
+        : null,
+    },
+  };
+}
+
+/** Writes a builder run to the ledger. Never fails the request it rides on.
+ * Unpicked options for a fixture this instance logged in the last half hour
+ * are skipped, so repeated builds do not flood the store with duplicates. */
+async function recordToLedger(env, input) {
+  const ledger = ledgerService(env);
+  if (!ledger) return null;
+  const pickedEvents = new Set((input.picks || []).map((pick) => pick.sportySelection?.eventId).filter(Boolean));
+  const candidates = (input.candidates || []).filter((option) => {
+    const id = option.sportySelection?.eventId;
+    return id && (pickedEvents.has(id) || !memoGet(`ledgerlogged:${id}`));
+  });
+  try {
+    const entry = await ledger.record({ ...input, candidates });
+    if (entry) for (const id of Object.keys(entry.fixtures || {})) memoSet(`ledgerlogged:${id}`, true, 30 * 60 * 1000);
+    return entry;
+  } catch (error) {
+    logError('Ledger write failed:', error);
+    return null;
+  }
+}
+
+async function handleLedger(request, env, pathname) {
+  const ledger = ledgerService(env);
+  if (!ledger) {
+    return json(
+      { error: 'The prediction ledger needs the Upstash Redis database (UPSTASH_REDIS_REST_URL and TOKEN).' },
+      503,
+    );
+  }
+  const rest = pathname.slice('/api/ledger'.length).replace(/^\//, '');
+  if (rest === 'export.csv') {
+    return new Response(ledgerCsv(await ledger.rows()), {
+      headers: {
+        'content-type': 'text/csv; charset=utf-8',
+        'content-disposition': 'attachment; filename="sport-analyst-ledger.csv"',
+        'cache-control': 'no-store',
+      },
+    });
+  }
+  if (!rest) {
+    // A small settle on read keeps the numbers current between cron runs.
+    await ledger.settle({ days: 1 }).catch((error) => logError('Ledger settle failed:', error));
+    return json(await ledger.report());
   }
   return json({ error: 'Not found' }, 404);
 }
@@ -2848,7 +3074,7 @@ async function handleSlip(request, env) {
   const beforeAi = Date.now();
   let ai = null;
   let aiError = null;
-  if (env.OPENAI_API_KEY) {
+  if (aiConfigured(env)) {
     try {
       ai = readAiJson(
         await aiCall(
@@ -3658,6 +3884,155 @@ async function handleCombine(request) {
   }
 }
 
+/* ------------------------------------------------------- split by kickoff */
+
+/** Group legs by kickoff. A group opens at its first kickoff and takes every
+ * later leg that starts within `windowMinutes` of it; 0 means identical
+ * kickoff times only. Legs without a kickoff form their own group. Pure. */
+export function groupLegsByKickoff(legs, windowMinutes = 0) {
+  const windowMs = Math.max(0, Number(windowMinutes) || 0) * 60_000;
+  const timed = legs
+    .map((leg, index) => ({ leg, index, at: Date.parse(leg.kickoff || '') }))
+    .filter((row) => Number.isFinite(row.at))
+    .sort((a, b) => a.at - b.at || a.index - b.index);
+  const groups = [];
+  for (const row of timed) {
+    const current = groups[groups.length - 1];
+    if (current && row.at - current.startAt <= windowMs) {
+      current.rows.push(row);
+      current.endAt = row.at;
+    } else {
+      groups.push({ startAt: row.at, endAt: row.at, rows: [row] });
+    }
+  }
+  const shaped = groups.map((group) => ({
+    from: new Date(group.startAt).toISOString(),
+    to: new Date(group.endAt).toISOString(),
+    legs: group.rows.map((row) => row.leg),
+  }));
+  const untimed = legs.filter((leg) => !Number.isFinite(Date.parse(leg.kickoff || '')));
+  if (untimed.length) shaped.push({ from: null, to: null, legs: untimed });
+  return shaped;
+}
+
+// Returns null when the question is not a split, { needCode: true } when it is
+// one but no code was given or remembered, else { code, windowMinutes }.
+export function parseAskSplit(question, { lastCode = '' } = {}) {
+  const text = String(question || '');
+  const lower = text.toLowerCase();
+  const splitWord = /\b(split|separate|break (?:it |this |the slip )?(?:up|down)|group)\b/.test(lower);
+  const timeWord = /\b(kick ?-?off|kickoffs?|time|times|start|starting|hours?|hrs?|mins?|minutes)\b/.test(lower);
+  if (!splitWord || !timeWord) return null;
+  const hours = lower.match(/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b/);
+  const minutes = lower.match(/\b(\d+)\s*(?:minutes?|mins?)\b/);
+  const exact = /\b(same|exact|identical) (kick ?-?off|time|start)/.test(lower);
+  const windowMinutes = exact ? 0 : hours ? Math.round(Number(hours[1]) * 60) : minutes ? Number(minutes[1]) : 60;
+  const code = askCodeIn(text) || lastCodeFrom(lastCode);
+  if (!code || !CODE_SHAPE.test(code)) return { needCode: true, windowMinutes };
+  return { code, windowMinutes };
+}
+
+async function handleSplit(request) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  const code = extractBookingCode(body.code).slice(0, 24);
+  if (!code || !CODE_SHAPE.test(code)) return json({ error: 'Paste a valid SportyBet code or share link.' }, 400);
+  const windowMinutes = Math.min(24 * 60, Math.max(0, Math.round(Number(body.windowMinutes ?? 60) || 0)));
+
+  let resolved;
+  try {
+    resolved = await resolveSportyCode(code);
+  } catch (error) {
+    logError('Split lookup failed:', error);
+    return json({ error: 'The SportyBet slip reader is unavailable right now. Try again shortly.' }, 502);
+  }
+  if (!resolved.ok) {
+    return json(
+      { error: `The SportyBet reader could not resolve ${code}. Only SportyBet codes can be split right now.` },
+      400,
+    );
+  }
+
+  const now = Date.now();
+  const started = resolved.legs.filter((leg) => leg.kickoff && Date.parse(leg.kickoff) <= now);
+  const open = resolved.legs.filter((leg) => !started.includes(leg));
+  if (!open.length) {
+    return json(
+      {
+        error: 'Every match on this slip has already started, so there is nothing to split.',
+        started: started.map((leg) => leg.event),
+      },
+      422,
+    );
+  }
+
+  const groups = [];
+  for (const group of groupLegsByKickoff(open, windowMinutes)) {
+    const combined = group.legs.reduce((total, leg) => total * (Number(leg.odds) || 1), 1);
+    const row = {
+      from: group.from,
+      to: group.to,
+      combined: Number(combined.toFixed(2)),
+      legs: group.legs.map(({ event, market, selection, odds, kickoff }) => ({
+        event,
+        market,
+        selection,
+        odds,
+        kickoff,
+      })),
+      bookingCode: null,
+      error: null,
+    };
+    const selections = group.legs
+      .map((leg) => leg.sourceSelection)
+      .filter((sel) => sel?.eventId && sel?.marketId && sel?.outcomeId);
+    if (selections.length !== group.legs.length) {
+      row.error = 'A leg in this group has no native selection IDs, so no code was created.';
+    } else if (selections.length > 20) {
+      row.error = 'More than 20 selections; SportyBet share codes are limited to 20.';
+    } else {
+      try {
+        row.bookingCode = await createSportyBetBookingCode(selections);
+      } catch (error) {
+        row.error = String(error?.message || 'SportyBet could not create this code.').slice(0, 200);
+      }
+    }
+    groups.push(row);
+  }
+
+  return json({
+    sourceCode: code,
+    windowMinutes,
+    groups,
+    started: started.map((leg) => leg.event || 'Started event'),
+    note: 'Each group is a separate SportyBet code holding the legs that kick off together. Prices may have moved; check each slip before staking. No bet was placed.',
+  });
+}
+
+function splitAnswer(code, windowMinutes, data) {
+  const span =
+    windowMinutes === 0
+      ? 'identical kickoff times'
+      : windowMinutes % 60 === 0
+        ? `${windowMinutes / 60}-hour kickoff windows`
+        : `${windowMinutes}-minute kickoff windows`;
+  const made = data.groups.filter((group) => group.bookingCode).length;
+  const lines = data.groups.map((group) => {
+    const when = group.from
+      ? `${new Date(group.from).toLocaleTimeString('en-GB', { timeZone: 'Africa/Lagos', hour: '2-digit', minute: '2-digit' })} WAT`
+      : 'unknown kickoff';
+    const odds = Number(group.combined).toFixed(2);
+    return `${when}: ${group.legs.length} leg(s) at ${odds}${group.bookingCode ? ` → ${group.bookingCode.code}` : ''}`;
+  });
+  const startedNote = data.started.length ? ` ${data.started.length} started leg(s) were left out.` : '';
+  return `Split ${code} into ${data.groups.length} slip(s) by ${span}; ${made} new SportyBet code(s) created.${startedNote}\n${lines.join('\n')}\nNo bet was placed.`;
+}
+
 /* --------------------------------------------------------------- helpers */
 
 function fetchWithTimeout(input, init = {}, timeoutMs = 10_000) {
@@ -3915,7 +4290,7 @@ const BUILD_MAX_LEG_PRICE = 4.0;
 const BUILD_MAX_FAIR = 0.9;
 const MAX_BUILD_LEGS = 20;
 // Market-tree lookups per build. Keeps a build (feed pages + trees + the code
-// itself) under Cloudflare's 50-subrequest limit on the free plan.
+// itself) within a bounded number of outbound requests per invocation.
 const BUILD_TREE_BUDGET = 24;
 
 // Youth, women's-qualifier, reserve and lower-tier markets are thin: prices
@@ -4222,6 +4597,7 @@ async function handleBuild(request, env) {
   }
 
   let marketTreeFailures = 0;
+  const fixtureContexts = new Map();
   const eventChoices = await mapLimit(
     // Market trees are one fetch each, so spend them on the fixtures where the
     // book is most decided (strongest de-vigged favourite), not the earliest.
@@ -4242,6 +4618,7 @@ async function handleBuild(request, env) {
             ...event,
             oddsUpdated: memoTimestamp(`sportytree:${nativeEventId}`) || event.oddsUpdated,
           };
+          fixtureContexts.set(nativeEventId, fixtureMarketContext(event, tree));
           const options = buildMarketOptions(marketEvent, tree, marketPreference);
           if (options.length) return options;
         } catch (error) {
@@ -4374,6 +4751,22 @@ async function handleBuild(request, env) {
       bookingCodeMessage = `${String(error?.message || 'SportyBet could not create the booking code.')} ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
     }
   }
+
+  // Every priced option goes to the ledger, picked or not, with its fixture's
+  // wider market. Fixtures priced only from the feed get feed-level context.
+  for (const event of pool) {
+    const nativeId = String(event.id || '').replace(/^sporty:/, '');
+    if (!fixtureContexts.has(nativeId)) fixtureContexts.set(nativeId, fixtureMarketContext(event, null));
+  }
+  await recordToLedger(env, {
+    source: 'build',
+    code: bookingCode,
+    picks: picked,
+    candidates,
+    fixtures: [...fixtureContexts.values()],
+    target,
+    marketPreference,
+  });
 
   return json({
     target,
@@ -5676,8 +6069,8 @@ async function buildReport(env, event) {
   if (!event.market) {
     notes.push('No moneyline prices were published yet, so probabilities are unavailable.');
   }
-  if (!env.OPENAI_API_KEY) {
-    notes.push('AI narrative is off. Add OPENAI_API_KEY to enable it — market numbers are computed either way.');
+  if (!aiConfigured(env)) {
+    notes.push('AI narrative is off. Add ANTHROPIC_API_KEY to enable it — market numbers are computed either way.');
   }
 
   return {
@@ -5971,6 +6364,7 @@ async function route(request, env) {
     }
 
     const usesAiRateLimit = [
+      '/api/split',
       '/api/research',
       '/api/ask',
       '/api/slip',
@@ -6007,8 +6401,8 @@ async function route(request, env) {
     return json({
       ok: true,
       name: 'Sport Analyst',
-      ai: Boolean(env.OPENAI_API_KEY),
-      model: env.OPENAI_API_KEY ? env.AI_MODEL || 'gpt-4o-mini' : null,
+      ai: aiConfigured(env),
+      model: aiConfigured(env) ? aiModel(env) : null,
       rateLimiting: {
         api: Boolean(env.API_RATE_LIMITER),
         ai: Boolean(env.AI_RATE_LIMITER),
@@ -6034,7 +6428,10 @@ async function route(request, env) {
   if (pathname === '/api/combine' && request.method === 'POST') return handleCombine(request);
   if (pathname === '/api/trim' && request.method === 'POST') return handleTrim(request);
   if (pathname === '/api/build' && request.method === 'POST') return handleBuild(request, env);
+  if (pathname === '/api/split' && request.method === 'POST') return handleSplit(request);
   if (pathname === '/api/settle' && request.method === 'POST') return handleSettle(request);
+  if ((pathname === '/api/ledger' || pathname.startsWith('/api/ledger/')) && request.method === 'GET')
+    return handleLedger(request, env, pathname);
   if (pathname === '/api/tipsters' || pathname.startsWith('/api/tipsters/'))
     return handleTipsters(request, env, pathname);
 
@@ -6109,11 +6506,6 @@ async function route(request, env) {
 }
 
 export default {
-  // Cloudflare cron trigger: same sweep as Vercel's /api/tipsters/refresh.
-  async scheduled(_controller, env) {
-    const service = tipsterService(env);
-    if (service) await service.refreshAll();
-  },
   async fetch(request, env) {
     try {
       return withSecurityHeaders(await route(request, env));

@@ -89,9 +89,8 @@ test('Vercel proxy passes paths, query strings, body, secrets, and trusted clien
     environment: {
       UPSTASH_REDIS_REST_URL: 'https://example.upstash.io',
       UPSTASH_REDIS_REST_TOKEN: 'test-token',
-      OPENAI_API_KEY: 'ai-test-key',
-      AI_BASE_URL: 'https://ai.example/v1',
-      AI_MODEL: 'test-model',
+      ANTHROPIC_API_KEY: 'ai-test-key',
+      ANTHROPIC_MODEL: 'test-model',
       ODDS_API_KEY: 'odds-test-key',
       ODDS_REGIONS: 'uk,eu',
     },
@@ -105,9 +104,8 @@ test('Vercel proxy passes paths, query strings, body, secrets, and trusted clien
         apiLimit: await env.API_RATE_LIMITER.limit({ key: 'client:/api/convert' }),
         aiLimit: env.AI_RATE_LIMITER,
         publicLimit: env.PUBLIC_RATE_LIMITER,
-        aiKey: env.OPENAI_API_KEY,
-        aiBaseUrl: env.AI_BASE_URL,
-        aiModel: env.AI_MODEL,
+        aiKey: env.ANTHROPIC_API_KEY,
+        aiModel: env.ANTHROPIC_MODEL,
         oddsKey: env.ODDS_API_KEY,
         oddsRegions: env.ODDS_REGIONS,
         required: env.REQUIRE_RATE_LIMITING,
@@ -137,7 +135,6 @@ test('Vercel proxy passes paths, query strings, body, secrets, and trusted clien
   assert.ok(observed.aiLimit);
   assert.ok(observed.publicLimit);
   assert.equal(observed.aiKey, 'ai-test-key');
-  assert.equal(observed.aiBaseUrl, 'https://ai.example/v1');
   assert.equal(observed.aiModel, 'test-model');
   assert.equal(observed.oddsKey, 'odds-test-key');
   assert.equal(observed.oddsRegions, 'uk,eu');

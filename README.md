@@ -1,7 +1,7 @@
 # Sport Analyst Betting Research
 
-Football odds and match-context research tools. The project includes a Cloudflare
-Worker web app and a separate Python/Reflex research app; they have different
+Football odds and match-context research tools. The project includes a Vercel-hosted
+web app and a separate Python/Reflex research app; they have different
 features, data providers, configuration, and APIs.
 
 > **18+ only.** This software is for research and education, not betting advice.
@@ -20,7 +20,7 @@ can change.
 
 ## Applications and features
 
-### Cloudflare Worker web app (`web/`)
+### Web app on Vercel (`web/`)
 
 This is the football-first web app. It presents a multi-league feed, live
 bookmaker prices, de-vigged market probabilities, match research, booking-code
@@ -59,7 +59,7 @@ or research results.
 
 ## Quick start: Worker app
 
-Requirements: Node.js 20 or later and npm.
+Requirements: Node.js 22 or later and npm.
 
 In PowerShell:
 
@@ -71,8 +71,8 @@ npm run dev
 ```
 
 In macOS/Linux shells, use `cd web`, `npm ci`, `cp .env.example .env`, and
-`npm run dev`. Wrangler serves the app at `http://127.0.0.1:8787` by default.
-No key is needed to browse available feeds. The optional AI and multi-book
+`npm run dev`. A small Node dev server serves the app at `http://127.0.0.1:8787`.
+No key is needed to browse available feeds. The optional Claude (`ANTHROPIC_API_KEY`) and multi-book
 providers require their own credentials. Keep `.env` private; never commit
 secrets.
 
@@ -83,14 +83,13 @@ npm test       # Node's built-in test runner
 npm run check  # JavaScript syntax checks
 npm run lint   # ESLint
 npm run format:check # Prettier formatting check
-npm run deploy # deploy with the configured Wrangler project
+npm run check-ai     # confirm the Claude key and model respond
 ```
 
-To deploy, authenticate Wrangler for the intended Cloudflare account and
-configure production variables/secrets in the Cloudflare environment before
-running `npm run deploy`. Local `.env` values are for local development and are
-not automatically uploaded as deployed secrets. Do not deploy from an
-unreviewed or untrusted branch.
+The web app deploys only through Vercel's Git integration (Root Directory
+`web`): pull requests get preview deployments and `main` goes to production.
+Set production variables in the Vercel project; local `.env` values are not
+uploaded. Do not deploy from an unreviewed or untrusted branch.
 
 ## Quick start: Python app
 
@@ -198,23 +197,23 @@ parsing and research-result/source normalization in
 
 ### Worker (`web/.env.example`)
 
-Copy [`web/.env.example`](web/.env.example) to `web/.env` for local Wrangler
-development. Its values are examples; uncomment only one AI provider preset.
+Copy [`web/.env.example`](web/.env.example) to `web/.env` for local
+development. Its values are examples; set the same names in Vercel for deploys.
 
 | Variable | Required? | Used for |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | No | Optional key for the configured OpenAI-compatible narration provider. |
-| `AI_BASE_URL` | No | OpenAI-compatible API base URL; the example file sets the default provider. |
-| `AI_MODEL` | No | Model name for the configured narration provider. |
+| `ANTHROPIC_API_KEY` | No | Claude API key for research narration and Ask. Without it the computed numbers still work. |
+| `ANTHROPIC_MODEL` | No | Claude model override; defaults to `claude-opus-5-5`. |
+| `CRON_SECRET` | Vercel only | Lets Vercel's daily cron call `/api/tipsters/refresh`. |
 | `ODDS_API_KEY` | No | Optional The Odds API fallback/multi-book prices. |
 | `ODDS_REGIONS` | No | Regions requested from The Odds API; example default is `uk,eu`. |
-| `UPSTASH_REDIS_REST_URL` | Vercel only | HTTPS REST endpoint for the distributed Vercel rate limiter. |
-| `UPSTASH_REDIS_REST_TOKEN` | Vercel only | Upstash bearer token for rate-limit commands; store in Vercel settings, never source control. |
+| `UPSTASH_REDIS_REST_URL` | Vercel (required) | HTTPS REST endpoint for the distributed Vercel rate limiter. |
+| `UPSTASH_REDIS_REST_TOKEN` | Vercel (required) | Upstash bearer token for rate-limit commands; store in Vercel settings, never source control. |
 
 For Vercel, configure the project root as `web/`, create an Upstash Redis
 database, and set both Upstash variables in each Vercel environment. The
 adapter protects the existing API, research/action, and public-conversion
-routes with the same 120/10/20 per-minute limits used by the Worker.
+routes with 120/10/20 per-minute limits.
 Application API and conversion routes fail closed with HTTP 503 when Redis is
 missing or unavailable; `/api/health` reports whether limiters are configured.
 See [`web/README.md`](web/README.md#deploy-the-web-app-to-vercel) for setup and
@@ -248,7 +247,7 @@ web/
   vercel-rate-limit.js   Upstash Redis fixed-window rate limiters
   vercel.json            Static output and Vercel route matching
   migrations/            initial D1 social-feed schema (not wired into routes)
-  wrangler.toml          Worker and asset configuration
+  scripts/dev-server.mjs local Node dev server (no Vercel CLI needed)
   .env.example           local Worker variable template
 
 app/
@@ -295,7 +294,7 @@ and AI-written explanations should not be read as calibrated forecasts.
 | Worker | Optional multi-book odds | The Odds API when `ODDS_API_KEY` is configured; available sports, regions, books and markets depend on the provider response and plan. |
 | Python | Live fixture and bookmaker quotes | Odds-API.io football events, catalogues and quote endpoints, using `ODDS_API_IO_KEY`. Supported books are determined from the live catalogue. |
 | Python | Optional research and sources | OpenAI Responses API with web search; source URLs and research time are represented in the result. The sample mode is fixed and fictional. |
-| Worker | Optional narration | An OpenAI-compatible provider configured by `AI_BASE_URL`, `AI_MODEL` and `OPENAI_API_KEY`. Narration is distinct from the Worker-computed prices and probabilities. |
+| Worker | Optional narration | Anthropic's Claude API, configured by `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`). Narration is distinct from the Worker-computed prices and probabilities. |
 
 Worker event and context responses use in-memory caches with different,
 short-lived durations (the event feed cache is 90 seconds); the Worker labels

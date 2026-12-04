@@ -334,6 +334,11 @@ html { scroll-behavior: smooth; }
 .methodology-card p, .methodology-card li { font-size: 13px; }
 .methodology-card ul { margin: 0; padding-left: 19px; display: grid; gap: 7px; }
 .methodology-card a { color: var(--red-bright); text-decoration: underline; text-underline-offset: 3px; }
+.ledger-panel { display: grid; gap: 12px; margin-bottom: 12px; }
+.ledger-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.ledger-head h3 { font-size: 16px; }
+.ledger-panel .stat-row { margin-bottom: 12px; }
+.ledger-panel table.log { min-width: 360px; }
 .methodology-responsible { margin-top: 14px; color: var(--muted-2); font-size: 12px; }
 
 .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
@@ -404,8 +409,10 @@ html { scroll-behavior: smooth; }
   color-scheme: dark;
 }
 
-.trim-row { display: flex; gap: 8px; margin-top: 10px; }
-.trim-row .input { max-width: 230px; }
+.trim-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.trim-row .input { flex: 1 1 160px; max-width: 230px; }
+.trim-row .select { flex: 0 1 170px; width: auto; }
+.trim-row .btn { white-space: nowrap; }
 
 /* ----------------------------------------------------------------- board */
 
