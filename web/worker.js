@@ -1828,7 +1828,7 @@ async function handleAsk(request, env) {
     const build = await buildResponse.json().catch(() => ({}));
     if (!buildResponse.ok) return json({ error: build.error || 'Could not build a slip' }, buildResponse.status);
     const answer = build.bookingCode
-      ? `I built a verified SportyBet football slip at ${Number(build.combined).toFixed(2)} combined odds${build.reachedTarget ? `, meeting your ${build.target} target` : `; the ${build.target} target was not reached`}. Check every leg and price before loading it.`
+      ? `I built a verified SportyBet football slip at ${Number(build.combined).toFixed(2)} combined odds${build.reachedTarget ? `, meeting your ${build.target} target` : `; the ${build.target} target was not reached`}.${build.riskyFallback ? ` Safer legs could not get there, so it uses riskier prices: ${build.picks.filter((pick) => pick.risky).length} leg(s) are marked risky, and the slip's chance at the book's prices is about ${build.winChance}%.` : ''} Check every leg and price before loading it.`
       : build.bookingCodeMessage || 'I could not create a verified booking code from the available markets.';
     return json({ answer, aiError: null, event: null, build });
   }
@@ -4692,6 +4692,10 @@ const BUILD_MIN_LEG_PRICE = 1.2;
 const BUILD_MAX_LEG_PRICE = 4.0;
 const BUILD_MAX_FAIR = 0.9;
 const MAX_BUILD_LEGS = 10;
+// When the safe legs cannot reach the asked odds, the builder reaches for
+// longer prices instead of giving up: down to a 12% chance and up to 12.00.
+const BUILD_RISKY_MIN_FAIR = 0.12;
+const BUILD_RISKY_MAX_LEG_PRICE = 12;
 // Market-tree lookups per build. Keeps a build (feed pages + trees + the code
 // itself) within a bounded number of outbound requests per invocation.
 const BUILD_TREE_BUDGET = 24;
@@ -4836,13 +4840,18 @@ function doubleChanceProbability(outcome, resultMarket) {
   return covered.reduce((sum, side) => sum + result[side], 0);
 }
 
-function buildMarketOptions(event, tree, preference = 'any') {
+function buildMarketOptions(event, tree, preference = 'any', { risky = false } = {}) {
+  const minFair = risky ? BUILD_RISKY_MIN_FAIR : 0.4;
+  const maxPrice = risky ? BUILD_RISKY_MAX_LEG_PRICE : BUILD_MAX_LEG_PRICE;
   const resultMarket = tree.find((market) => market.id === '1');
   const choices = [];
   for (const market of tree) {
     const kind = buildMarketKind(market);
     if (!kind) continue;
     if (preference === 'draw-no-bet' && kind !== 'draw-no-bet') continue;
+    // A refunded draw leaves a risky slip short of its target, and the DNB
+    // chance counts that draw as safe, so long DNB prices are not risky legs.
+    if (risky && preference === 'any' && kind === 'draw-no-bet') continue;
     if (preference === 'team-to-score' && kind !== 'team-goals') continue;
     if (preference === 'three-in-a-row-no' && kind !== 'three-in-a-row') continue;
     if (kind === 'three-in-a-row' && preference !== 'three-in-a-row-no') continue;
@@ -4866,12 +4875,12 @@ function buildMarketOptions(event, tree, preference = 'any') {
           : market.id === '10'
             ? resultMarket && doubleChanceProbability(outcome, resultMarket)
             : probabilities?.[index];
-      if (!Number.isFinite(fair) || fair < 0.4) continue;
+      if (!Number.isFinite(fair) || fair < minFair) continue;
       // Near-certainties are not legs. This only applies when the builder is
       // choosing freely; an explicit market request is the user's call.
       if (preference === 'any') {
         if (!Number.isFinite(outcome.odds)) continue;
-        if (outcome.odds < BUILD_MIN_LEG_PRICE || outcome.odds > BUILD_MAX_LEG_PRICE) continue;
+        if (outcome.odds < BUILD_MIN_LEG_PRICE || outcome.odds > maxPrice) continue;
         if (fair > BUILD_MAX_FAIR) continue;
       }
 
@@ -4905,7 +4914,11 @@ function buildMarketOptions(event, tree, preference = 'any') {
   const scored = (choice) => choice.fair + (choice.marketRole === 'core' ? 1 : 0);
   const perMarket = new Map();
   for (const choice of choices) {
-    const key = String(choice.sportySelection?.marketId || choice.market);
+    // A risky build wants the longer outcomes of a market too (the away win,
+    // not only the favourite), so it keeps every line and outcome.
+    const key = risky
+      ? `${choice.sportySelection?.marketId}|${choice.sportySelection?.specifier}|${choice.sportySelection?.outcomeId}|${choice.market}|${choice.pick}`
+      : String(choice.sportySelection?.marketId || choice.market);
     const current = perMarket.get(key);
     if (!current || scored(choice) > scored(current)) perMarket.set(key, choice);
   }
@@ -4920,11 +4933,102 @@ function buildMarketOptions(event, tree, preference = 'any') {
     [BUILD_MIN_LEG_PRICE, 1.5],
     [1.5, 2.0],
     [2.0, BUILD_MAX_LEG_PRICE],
+    ...(risky
+      ? [
+          [BUILD_MAX_LEG_PRICE, 7],
+          [7, BUILD_RISKY_MAX_LEG_PRICE + 0.01],
+        ]
+      : []),
   ]) {
+    // Within a band the likeliest option wins (ranked is best-first).
     const row = ranked.find((choice) => choice.price >= low && choice.price < high && !options.includes(choice));
     if (row) options.push(row);
   }
-  return options.slice(0, 4);
+  return risky ? options : options.slice(0, 4);
+}
+
+/**
+ * The last leg is what jumps a slip past its target. Swap it for the smallest
+ * unused leg that still clears the target, so 20 odds does not arrive as 29.
+ */
+function tightenLastLeg(picked, combined, target, candidates) {
+  if (combined > target * 1.1 && picked.length > 1) {
+    const last = picked[picked.length - 1];
+    const base = combined / last.price;
+    const usedEventIds = new Set(
+      picked
+        .slice(0, -1)
+        .map((row) => row.eventId)
+        .filter(Boolean),
+    );
+    let replacement = null;
+    for (const row of candidates) {
+      if (!row.eventId || usedEventIds.has(row.eventId)) continue;
+      if (row.price < BUILD_MIN_LEG_PRICE) continue;
+      const candidate = base * row.price;
+      if (candidate < target || candidate >= combined) continue;
+      if (!replacement || candidate < base * replacement.price) replacement = row;
+    }
+    if (replacement) {
+      picked[picked.length - 1] = replacement;
+      combined = base * replacement.price;
+    }
+  }
+  return { combined };
+}
+
+/** Match-result legs from the feed for fixtures without a SportyBet market tree. */
+function feedRiskyOptions(event) {
+  const sides = event.hasDraw ? ['home', 'draw', 'away'] : ['home', 'away'];
+  const nativeId = event.source === 'sportybet' && /^sporty:sr:match:\d+$/.test(event.id) ? event.id.slice(7) : null;
+  return sides
+    .map((side) => {
+      const fair = event.market?.consensus?.[side];
+      const price = event.market?.best?.[side]?.price;
+      if (!Number.isFinite(fair) || fair < BUILD_RISKY_MIN_FAIR || fair > BUILD_MAX_FAIR) return null;
+      if (!(price >= BUILD_MIN_LEG_PRICE && price <= BUILD_RISKY_MAX_LEG_PRICE)) return null;
+      return {
+        event: event.name,
+        eventId: event.id,
+        oddsUpdated: event.oddsUpdated || null,
+        league: event.leagueLabel,
+        kickoff: event.start,
+        market: 'Match result',
+        pick: side === 'home' ? event.home.name : side === 'draw' ? 'Draw' : event.away.name,
+        side,
+        price,
+        fair: Number((fair * 100).toFixed(1)),
+        source: event.source,
+        sportySelection: nativeId
+          ? { eventId: nativeId, marketId: '1', specifier: null, outcomeId: { home: '1', draw: '2', away: '3' }[side] }
+          : null,
+      };
+    })
+    .filter(Boolean);
+}
+
+/**
+ * Reaches the target from longer prices. Every leg count is tried with each
+ * leg at or above the average price it needs; of the sets that reach the
+ * target, the one most likely to win (product of the legs' chances) is kept.
+ */
+export function pickRiskyForTarget(candidates, target, maxLegs = MAX_BUILD_LEGS) {
+  let best = null;
+  for (let legs = 2; legs <= maxLegs; legs += 1) {
+    const average = target ** (1 / legs);
+    if (average > BUILD_RISKY_MAX_LEG_PRICE) continue;
+    for (const slack of [1, 0.9, 0.8]) {
+      const attempt = pickForTarget(candidates, target, {
+        minPrice: Math.max(average * slack, BUILD_MIN_LEG_PRICE),
+        maxPrice: BUILD_RISKY_MAX_LEG_PRICE,
+        maxLegs: legs,
+      });
+      if (attempt.combined < target) continue;
+      const chance = attempt.picked.reduce((product, row) => product * (row.fair / 100), 1);
+      if (!best || chance > best.chance + 1e-12) best = { ...attempt, chance };
+    }
+  }
+  return best;
 }
 
 async function handleBuild(request, env) {
@@ -4987,6 +5091,8 @@ async function handleBuild(request, env) {
 
   let marketTreeFailures = 0;
   const fixtureContexts = new Map();
+  // What each fixture offered, kept so a risky pass needs no new fetches.
+  const pricedFixtures = [];
   const eventChoices = await mapLimit(
     // Market trees are one fetch each, so spend them on the fixtures where the
     // book is most decided (strongest de-vigged favourite), not the earliest.
@@ -5008,6 +5114,7 @@ async function handleBuild(request, env) {
             oddsUpdated: memoTimestamp(`sportytree:${nativeEventId}`) || event.oddsUpdated,
           };
           fixtureContexts.set(nativeEventId, fixtureMarketContext(event, tree));
+          pricedFixtures.push({ event: marketEvent, tree });
           const options = buildMarketOptions(marketEvent, tree, marketPreference);
           if (options.length) return options;
         } catch (error) {
@@ -5016,6 +5123,7 @@ async function handleBuild(request, env) {
         }
       }
       if (marketPreference !== 'any') return [];
+      pricedFixtures.push({ event, tree: null });
 
       const sides = event.hasDraw ? ['home', 'draw', 'away'] : ['home', 'away'];
       let bestSide = null;
@@ -5095,33 +5203,28 @@ async function handleBuild(request, env) {
       maxLegs: MAX_BUILD_LEGS,
     });
   }
-  const picked = best.picked;
+  let picked = best.picked;
   let combined = best.combined;
+  ({ combined } = tightenLastLeg(picked, combined, target, candidates));
 
-  // The last leg is what jumps a slip past its target. Swap it for the smallest
-  // unused leg that still clears the target, so 20 odds does not arrive as 29.
-  if (combined > target * 1.1 && picked.length > 1) {
-    const last = picked[picked.length - 1];
-    const base = combined / last.price;
-    const usedEventIds = new Set(
-      picked
-        .slice(0, -1)
-        .map((row) => row.eventId)
-        .filter(Boolean),
+  // The safe legs ran out before the asked odds. The punter asked for that
+  // price, so build it from longer prices (still one leg per fixture) and
+  // choose the set with the best chance of landing, flagging the risk.
+  let riskyFallback = false;
+  let riskyCandidates = [];
+  if (combined < target) {
+    riskyCandidates = pricedFixtures.flatMap(({ event, tree }) =>
+      tree ? buildMarketOptions(event, tree, marketPreference, { risky: true }) : feedRiskyOptions(event),
     );
-    let replacement = null;
-    for (const row of candidates) {
-      if (!row.eventId || usedEventIds.has(row.eventId)) continue;
-      if (row.price < BUILD_MIN_LEG_PRICE) continue;
-      const candidate = base * row.price;
-      if (candidate < target || candidate >= combined) continue;
-      if (!replacement || candidate < base * replacement.price) replacement = row;
-    }
-    if (replacement) {
-      picked[picked.length - 1] = replacement;
-      combined = base * replacement.price;
+    const risky = pickRiskyForTarget(riskyCandidates, target);
+    if (risky) {
+      picked = risky.picked;
+      ({ combined } = tightenLastLeg(picked, risky.combined, target, riskyCandidates));
+      riskyFallback = true;
     }
   }
+  for (const row of picked) row.risky = row.fair < 40 || row.price > BUILD_MAX_LEG_PRICE;
+  const winChance = picked.length ? picked.reduce((chance, row) => chance * (row.fair / 100), 1) : 0;
   const reachedTarget = combined >= target;
 
   let bookingCode = null;
@@ -5151,7 +5254,7 @@ async function handleBuild(request, env) {
     source: 'build',
     code: bookingCode,
     picks: picked,
-    candidates,
+    candidates: [...candidates, ...riskyCandidates],
     fixtures: [...fixtureContexts.values()],
     target,
     marketPreference,
@@ -5161,6 +5264,8 @@ async function handleBuild(request, env) {
     target,
     marketPreference,
     reachedTarget,
+    riskyFallback,
+    winChance: Number((winChance * 100).toFixed(2)),
     day: wantedDay,
     combined: Number(combined.toFixed(2)),
     picks: picked,
@@ -5168,7 +5273,7 @@ async function handleBuild(request, env) {
     fixtures: pool.length,
     bookingCode,
     bookingCodeMessage,
-    note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested. Probabilities are bookmaker-derived and are not guarantees.${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}`,
+    note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested. Probabilities are bookmaker-derived and are not guarantees.${riskyFallback ? ` The safer legs could not reach ${target} odds, so this slip uses longer prices to hit your target; legs marked risky have under a 40% chance or are priced above 4.00, and the slip's chance at the book's prices is about ${(winChance * 100).toFixed(winChance < 0.01 ? 2 : 1)}%.` : ''}${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}`,
   });
 }
 

@@ -129,6 +129,15 @@ open picks; records are also refreshed whenever one is opened. Without Redis
 the Tipsters section reports that it needs a database and the rest of the app
 is unaffected.
 
+### Building to a target
+
+The builder first tries to reach the asked odds with safer legs (40%+ chance,
+1.20–4.00). If they cannot get there it does not stop short: it rebuilds from
+longer prices (down to a 12% chance, up to 12.00, still one leg per game, at
+most 10 legs) and keeps the set most likely to land. Those legs are tagged
+**risky**, and the slip shows its chance at the book's prices. Draw No Bet is
+left out of that risky pass because a refunded draw would leave the slip short.
+
 ### Live tracker
 
 The **Live** section follows a booking code in play: score, minute, each pick
