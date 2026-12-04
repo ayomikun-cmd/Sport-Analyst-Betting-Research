@@ -851,7 +851,7 @@ function buildEditorHtml(build, messageIndex) {
       ${picks
         .map(
           (pick, index) => `<li>
-        <div class="be-leg"><b>${escapeHtml(pick.event)}</b><span class="hint">${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick || '')}</span></div>
+        <div class="be-leg"><b>${escapeHtml(pick.event)}</b><span class="hint">${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick || '')}${pick.stale ? ' · no longer priced' : ''}</span></div>
         <span class="leg-price">${price(pick.price)}</span>
         ${
           pick.alternatives?.length
@@ -880,6 +880,56 @@ function buildEditorHtml(build, messageIndex) {
 function buildCombined(picks) {
   const total = picks.reduce((product, pick) => product * Number(pick.price || 0), 1);
   return Number(total.toFixed(2));
+}
+
+/** A saved slip stores what the punter can see (fixture, market, pick), never
+ * SportyBet's selection ids. Opening the editor asks the server to price those
+ * legs again, which restores the ids the booking code needs and refreshes any
+ * price that has moved since the slip was built. */
+async function repriceBuild(build) {
+  build.repricing = true;
+  build.editorStatus = 'Re-pricing every leg with SportyBet…';
+  renderAskThread();
+  try {
+    const data = await api('/api/reprice', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        legs: build.picks.map((pick) => ({
+          eventId: pick.eventId,
+          market: pick.market,
+          pick: pick.pick,
+        })),
+      }),
+    });
+    const rows = Array.isArray(data.legs) ? data.legs : [];
+    build.picks = build.picks.map((pick, index) => {
+      const row = rows[index];
+      if (!row?.found) return { ...pick, sportySelection: null, alternatives: [], stale: true };
+      return {
+        ...pick,
+        market: row.market || pick.market,
+        pick: row.pick || pick.pick,
+        price: Number(row.price) || pick.price,
+        fair: Number.isFinite(row.fair) ? row.fair : pick.fair,
+        oddsUpdated: row.oddsUpdated || pick.oddsUpdated,
+        sportySelection: row.sportySelection || null,
+        alternatives: Array.isArray(row.alternatives) ? row.alternatives : [],
+        stale: false,
+      };
+    });
+    build.combined = buildCombined(build.picks);
+    const missing = build.picks.filter((pick) => pick.stale).length;
+    build.editorStatus = missing
+      ? `Re-priced ${build.picks.length - missing} of ${build.picks.length} legs. ${missing} leg(s) are no longer priced by SportyBet — swap or remove them before creating a code.`
+      : `Re-priced ${build.picks.length} leg(s) at ${price(build.combined)}. Create a new code to match.`;
+  } catch (error) {
+    build.editorStatus = `${error.message} The prices shown are the ones quoted when the slip was built.`;
+  } finally {
+    build.repricing = false;
+    saveAskConversation();
+    renderAskThread();
+  }
 }
 
 function renderAskSuggestions() {
@@ -1576,8 +1626,11 @@ function bind() {
       const build = state.askMessages[Number(edit.dataset.editBuild)]?.build;
       if (!build) return;
       build.editing = !build.editing;
-      saveAskConversation();
-      renderAskThread();
+      if (build.editing) repriceBuild(build);
+      else {
+        saveAskConversation();
+        renderAskThread();
+      }
       return;
     }
 
@@ -1599,6 +1652,7 @@ function bind() {
     const make = event.target.closest('[data-be-code]');
     if (!make) return;
     if (!build.picks.length) return toast('Keep at least one leg');
+    if (build.repricing) return toast('Still re-pricing those legs');
     const selections = build.picks.map((pick) => pick.sportySelection).filter(Boolean);
     if (selections.length !== build.picks.length) {
       build.editorStatus =

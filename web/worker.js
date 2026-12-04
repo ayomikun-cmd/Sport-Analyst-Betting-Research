@@ -5171,6 +5171,102 @@ async function handleRebuild(request) {
   }
 }
 
+/* ------------------------------------------------- editor: re-price a slip */
+
+/**
+ * A saved conversation keeps only what the punter can see: the fixture, the
+ * market's name, the pick's name and the price it was quoted at. Provider
+ * selection ids are never stored, so reopening the editor asks SportyBet what
+ * those legs are worth now and rebuilds the ids the booking code needs.
+ *
+ * A leg whose market or pick has disappeared stays on the slip, marked
+ * unavailable, instead of being quietly re-pointed at a different outcome.
+ */
+async function handleReprice(request) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  const rows = Array.isArray(body.legs) ? body.legs : [];
+  if (!rows.length || rows.length > MAX_BUILD_LEGS) {
+    return json({ error: `Re-price between 1 and ${MAX_BUILD_LEGS} legs` }, 400);
+  }
+  const legs = rows.map((row) => ({
+    eventId: String(row?.eventId || ''),
+    market: String(row?.market || '').slice(0, 80),
+    pick: String(row?.pick || '').slice(0, 80),
+  }));
+  const nativeId = (eventId) => {
+    const id = eventId.startsWith('sporty:') ? eventId.slice('sporty:'.length) : eventId;
+    return /^sr:match:\d{3,}$/.test(id) ? id : null;
+  };
+
+  const trees = new Map();
+  const repriced = [];
+  for (const leg of legs) {
+    const id = nativeId(leg.eventId);
+    if (!id) {
+      repriced.push({ found: false, reason: 'That leg is not a SportyBet fixture any more' });
+      continue;
+    }
+    let tree = trees.get(id);
+    if (!tree) {
+      try {
+        tree = await sportyEventTree(id);
+      } catch {
+        repriced.push({ found: false, reason: 'SportyBet did not return this fixture’s markets' });
+        continue;
+      }
+      trees.set(id, tree);
+    }
+    const matched = ticketMarket(tree, { market: leg.market, selection: leg.pick });
+    if (!matched) {
+      repriced.push({ found: false, reason: 'That market or pick is no longer listed' });
+      continue;
+    }
+    const { market, outcome } = matched;
+    const probabilities = marketFair(market);
+    const selection = (row) => ({
+      eventId: id,
+      marketId: market.id,
+      specifier: market.specifier ?? null,
+      outcomeId: row.id,
+    });
+    const fairOf = (row) => {
+      const index = market.outcomes.indexOf(row);
+      return Number.isFinite(probabilities?.[index]) ? Number((probabilities[index] * 100).toFixed(1)) : null;
+    };
+    repriced.push({
+      found: true,
+      eventId: `sporty:${id}`,
+      market: market.desc || leg.market,
+      pick: outcome.desc,
+      price: outcome.odds,
+      fair: fairOf(outcome),
+      oddsUpdated: memoTimestamp(`sportytree:${id}`) || null,
+      sportySelection: selection(outcome),
+      alternatives: market.outcomes
+        .filter((row) => row !== outcome)
+        .slice(0, 6)
+        .map((row) => ({
+          market: market.desc || leg.market,
+          pick: row.desc,
+          price: row.odds,
+          fair: fairOf(row),
+          sportySelection: selection(row),
+        })),
+    });
+  }
+  return json({
+    legs: repriced,
+    repriced: repriced.filter((leg) => leg.found).length,
+    missing: repriced.filter((leg) => !leg.found).length,
+  });
+}
+
 async function handleBuild(request, env) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   let body;
@@ -7206,6 +7302,7 @@ async function route(request, env) {
       '/api/trim',
       '/api/build',
       '/api/rebuild',
+      '/api/reprice',
     ].includes(pathname);
     if (usesAiRateLimit && env.REQUIRE_RATE_LIMITING && !env.AI_RATE_LIMITER) {
       return rateLimitUnavailable('Research rate limiting is not configured. Please try again later.');
@@ -7263,6 +7360,7 @@ async function route(request, env) {
   if (pathname === '/api/trim' && request.method === 'POST') return handleTrim(request);
   if (pathname === '/api/build' && request.method === 'POST') return handleBuild(request, env);
   if (pathname === '/api/rebuild' && request.method === 'POST') return handleRebuild(request);
+  if (pathname === '/api/reprice' && request.method === 'POST') return handleReprice(request);
   if (pathname === '/api/split' && request.method === 'POST') return handleSplit(request);
   if (pathname === '/api/settle' && request.method === 'POST') return handleSettle(request);
   if ((pathname === '/api/ledger' || pathname.startsWith('/api/ledger/')) && request.method === 'GET')

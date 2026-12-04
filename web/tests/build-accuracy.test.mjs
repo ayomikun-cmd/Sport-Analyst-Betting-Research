@@ -212,6 +212,50 @@ test('a follow-up reshuffles the slip already in the thread', async () => {
   }
 });
 
+test('reopening a saved slip re-prices its legs from the fixture, not stored ids', async () => {
+  const { default: worker } = await import('../worker.js?reprice');
+  const day = lagosDay(Date.now() + 30 * 60 * 60 * 1000);
+  const kickoff = Date.parse(`${day}T18:00:00Z`);
+  const feeds = stubFeeds([rawEvent({ id: 71001, kickoff, category: 'England', tournament: 'Premier League' })]);
+  try {
+    // What a saved conversation actually keeps: fixture, market, pick and price.
+    const saved = { eventId: 'sporty:sr:match:71001', market: 'Total Goals', pick: 'Under 4.5', price: 1.24 };
+    const response = await post(worker, '/api/reprice', { legs: [saved] });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.repriced, 1);
+    assert.equal(data.missing, 0);
+    const [leg] = data.legs;
+    assert.equal(leg.found, true);
+    assert.equal(leg.price, 1.24);
+    assert.ok(leg.fair > 50, String(leg.fair));
+    assert.deepEqual(leg.sportySelection, {
+      eventId: 'sr:match:71001',
+      marketId: '18',
+      specifier: 'total=4.5',
+      outcomeId: '12',
+    });
+    // The swap list carries its own ids so a replacement can be minted too.
+    const swap = leg.alternatives.find((row) => row.pick === 'Over 4.5');
+    assert.ok(swap, JSON.stringify(leg.alternatives));
+    assert.equal(swap.sportySelection.outcomeId, '13');
+
+    const minted = await (await post(worker, '/api/rebuild', { selections: [leg.sportySelection] })).json();
+    assert.equal(minted.bookingCode.code, 'MANUAL1');
+
+    // A pick the book has taken down stays on the slip, flagged.
+    const gone = await (
+      await post(worker, '/api/reprice', {
+        legs: [{ eventId: 'sporty:sr:match:71001', market: 'Total Goals', pick: 'Under 9.5' }],
+      })
+    ).json();
+    assert.equal(gone.missing, 1);
+    assert.equal(gone.legs[0].found, false);
+  } finally {
+    feeds.restore();
+  }
+});
+
 test('a rebuild drops only the legs SportyBet refuses', async () => {
   const { default: worker } = await import('../worker.js?rebuild-retry');
   let share = 0;
