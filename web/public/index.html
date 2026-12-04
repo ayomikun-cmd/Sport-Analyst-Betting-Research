@@ -7,6 +7,10 @@
 <meta name="description" content="Paste a booking code to rebuild a supported slip, or create a researched SportyBet football slip." />
 <meta name="theme-color" content="#08080a" />
 <link rel="icon" href="/img/logo.svg" type="image/svg+xml" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="Sport Analyst" />
 <link rel="stylesheet" href="/style.css" />
 <link rel="stylesheet" href="/design.css" />
 </head>
@@ -21,6 +25,7 @@
     <nav class="nav" id="nav" aria-label="Primary navigation">
       <a href="#ask" class="active">Ask</a>
       <a href="#scan">Convert</a>
+      <a href="#live">Live</a>
       <a href="#build">Build</a>
       <a href="#research">Research</a>
       <a href="#record">Record</a>
@@ -130,6 +135,39 @@
           form, id-matched head-to-head and corners. Other Nigerian books are not supported for code reading or minting.
         </div>
       </details>
+    </div>
+  </section>
+
+  <section id="live" class="section reveal">
+    <div class="section-head">
+      <span class="sec-index live-dot" aria-hidden="true">●</span>
+      <h2>Live tracker</h2>
+      <p class="hint">Open a SportyBet code to follow its games: live score and clock, where each pick stands, the book's and the model's chance, and the full match centre.</p>
+    </div>
+    <form class="ask-form" id="live-form">
+      <input class="input" id="live-code" placeholder="SportyBet code or link" autocomplete="off" spellcheck="false" aria-label="SportyBet code to track" />
+      <button class="btn btn-red" type="submit">Track slip</button>
+    </form>
+    <div class="live-bar" id="live-bar" hidden>
+      <span id="live-summary" role="status"></span>
+      <span class="live-actions">
+        <button class="btn btn-ghost btn-sm" id="live-alerts" type="button" hidden>🔔 Alerts for this slip</button>
+        <button class="btn btn-ghost btn-sm" id="live-refresh" type="button">Refresh</button>
+      </span>
+    </div>
+    <details class="live-prefs" id="live-prefs" hidden>
+      <summary>Alert settings</summary>
+      <div class="live-pref-row">
+        <label><input type="checkbox" data-pref="goals" checked /> Goals</label>
+        <label><input type="checkbox" data-pref="picks" checked /> My picks</label>
+        <label><input type="checkbox" data-pref="cards" checked /> Cards</label>
+        <label><input type="checkbox" data-pref="corners" /> Corners</label>
+        <label><input type="checkbox" data-pref="results" checked /> Kick-off, half and full time</label>
+      </div>
+      <p class="hint" id="live-push-note"></p>
+    </details>
+    <div id="live-out" class="live-games" aria-live="polite">
+      <div class="panel empty-state">Paste a code to start. Scores refresh every 30 seconds while this page is open; tap a game for its match centre.</div>
     </div>
   </section>
 
@@ -380,9 +418,10 @@
   <a href="#build"><span aria-hidden="true">＋</span><small>Build</small></a>
   <a href="#research"><span aria-hidden="true">⌕</span><small>Research</small></a>
   <a href="#record"><span aria-hidden="true">✓</span><small>Record</small></a>
-  <a href="#methodology"><span aria-hidden="true">i</span><small>Method</small></a>
+  <a href="#live"><span aria-hidden="true">●</span><small>Live</small></a>
 </nav>
 <script type="module" src="/app.js"></script>
 <script type="module" src="/tipsters-ui.js"></script>
+<script type="module" src="/live-ui.js"></script>
 </body>
 </html>

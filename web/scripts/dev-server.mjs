@@ -22,6 +22,7 @@ const types = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
   '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
 };
 const dynamic = /^\/(api|convert|go)\//;
 

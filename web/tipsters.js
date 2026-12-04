@@ -59,6 +59,12 @@ export function createRedisStore({ url, token, fetchImpl = globalThis.fetch }) {
     async list(key) {
       return ((await command('LRANGE', key, 0, -1)) || []).map((raw) => JSON.parse(raw));
     },
+    async removeMember(key, member) {
+      await command('SREM', key, member);
+    },
+    async remove(key) {
+      await command('DEL', key);
+    },
   };
 }
 
@@ -87,6 +93,14 @@ export function createMemoryStore() {
     },
     async list(key) {
       return structuredClone(lists.get(key) || []);
+    },
+    async removeMember(key, member) {
+      sets.get(key)?.delete(member);
+    },
+    async remove(key) {
+      values.delete(key);
+      lists.delete(key);
+      sets.delete(key);
     },
   };
 }

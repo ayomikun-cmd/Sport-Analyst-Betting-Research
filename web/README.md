@@ -129,6 +129,29 @@ open picks; records are also refreshed whenever one is opened. Without Redis
 the Tipsters section reports that it needs a database and the rest of the app
 is unaffected.
 
+### Live tracker
+
+The **Live** section follows a booking code in play: score, minute, each pick
+as winning/losing/won/lost, the book's de-vigged chance and a goals model fitted
+to the live markets, and expected final goals. This needs no key (SportyBet).
+
+- `API_FOOTBALL_KEY` (api-sports.io) adds the match centre: statistics,
+  timeline, line-ups with ratings, missing players, last 10 and head-to-head.
+  Response handling follows the published docs and should be checked once a
+  key is set. Without it the match centre falls back to ESPN form where available.
+- Push alerts (goals, cards, half/full time, picks) need `VAPID_PUBLIC_KEY`,
+  `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (`npx web-push generate-vapid-keys`),
+  plus Redis, plus a once-a-minute call to `/api/live/poll` carrying
+  `Authorization: Bearer <CRON_SECRET>`. Vercel Hobby cron runs only daily, so
+  use an Upstash QStash schedule (`* * * * *`, destination
+  `https://<your-app>/api/live/poll`, forward the Authorization header) or a
+  Vercel Pro cron. On iPhone, alerts work only after **Add to Home Screen** (iOS 16.4+).
+- Endpoints: `GET /api/live/slip?code=`, `GET /api/live/match?eventId=&kickoff=`,
+  `POST /api/live/read` (Claude's read of the game), `/api/push/key|subscribe|unsubscribe|following`,
+  `GET|POST /api/live/poll`.
+- Not covered: pressure/momentum charts (licensed data), other sports, card
+  picks, and corner markets other than full-match totals.
+
 API and public-conversion requests fail closed with HTTP 503 when Redis is
 unconfigured or unavailable. `/api/health` remains available to report
 whether rate limiters are configured. Static pages can still load while the

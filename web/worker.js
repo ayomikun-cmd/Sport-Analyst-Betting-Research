@@ -21,6 +21,20 @@ import Anthropic from '@anthropic-ai/sdk';
 
 import { createTipsterService, monthStart, storeFromEnv } from './tipsters.js';
 import { createLedger, ledgerCsv } from './ledger.js';
+import {
+  bookChance,
+  fitGoalRates,
+  liveStateFromSporty,
+  matchApiFixture,
+  modelChance,
+  normaliseApiFixture,
+  normaliseApiResults,
+  normaliseInjuries,
+  normaliseSportyMarkets,
+  pickStatus,
+  slipStatus,
+} from './live.js';
+import { createPushHub } from './push.js';
 
 const ESPN_BASE = 'https://site.api.espn.com/apis/site/v2/sports';
 const ODDS_BASE = 'https://api.the-odds-api.com/v4';
@@ -2136,6 +2150,483 @@ async function handleTipsters(request, env, pathname) {
   return json({ error: 'Not found' }, 404);
 }
 
+/* ------------------------------------------------------------ live games */
+
+const API_FOOTBALL_BASE = 'https://v3.football.api-sports.io';
+const LIVE_STATE_TTL_MS = 15_000;
+
+/** SportyBet's per-match feed: live score, clock and live markets, or the
+ * pre-match card before kickoff. Null when SportyBet no longer lists it. */
+async function sportyMatch(eventId) {
+  const key = `livematch:${eventId}`;
+  const cached = memoGet(key);
+  if (cached !== undefined && cached !== null) return cached;
+  let found = null;
+  for (const productId of ['1', '3']) {
+    const res = await fetchWithTimeout(
+      `${SPORTYBET_BASE}/event?eventId=${encodeURIComponent(eventId)}&productId=${productId}`,
+      { headers: SPORTYBET_HEADERS },
+    );
+    if (!res.ok) continue;
+    const data = (await res.json().catch(() => null))?.data;
+    if (data?.eventId) {
+      found = { raw: data, markets: normaliseSportyMarkets(data.markets), product: productId };
+      if (found.markets.length || productId === '3') break;
+    }
+  }
+  memoSet(key, found, LIVE_STATE_TTL_MS);
+  return found;
+}
+
+/** A finished match from SportyBet's results list for its kickoff day. */
+async function sportyFinished(eventId, kickoff) {
+  const kickoffMs = Date.parse(kickoff);
+  if (!Number.isFinite(kickoffMs) || kickoffMs > Date.now()) return null;
+  const day = lagosDay(kickoffMs);
+  const key = `liveresults:${day}`;
+  let rows = memoGet(key);
+  if (!rows) {
+    const start = Date.parse(`${day}T00:00:00Z`) - LAGOS_OFFSET_MS;
+    rows = await fetchSportyResults(start, start + 86_400_000, new Set([eventId])).catch(() => []);
+    memoSet(key, rows, 60_000);
+  }
+  return rows.find((row) => String(row.eventId) === String(eventId)) || null;
+}
+
+/** Live state plus live markets for one match. */
+async function liveMatch(eventId, kickoff = null) {
+  const match = await sportyMatch(eventId).catch(() => null);
+  let state = match ? liveStateFromSporty(match.raw) : null;
+  const started = kickoff && Date.parse(kickoff) < Date.now();
+  if (!state || (state.status === 'pre' && started)) {
+    const finished = await sportyFinished(eventId, state?.kickoff || kickoff).catch(() => null);
+    if (finished) state = liveStateFromSporty(finished);
+  }
+  return { state, markets: match?.markets || [] };
+}
+
+function apiFootballConfigured(env) {
+  return Boolean(env?.API_FOOTBALL_KEY);
+}
+
+async function apiFootball(env, path, params, ttlMs) {
+  const url = new URL(`${API_FOOTBALL_BASE}${path}`);
+  for (const [name, value] of Object.entries(params)) url.searchParams.set(name, String(value));
+  const key = `apif:${url.pathname}?${url.searchParams}`;
+  const cached = memoGet(key);
+  if (cached) return cached;
+  const res = await fetchWithTimeout(url.toString(), {
+    headers: { 'x-apisports-key': env.API_FOOTBALL_KEY, accept: 'application/json' },
+  });
+  const payload = await res.json().catch(() => null);
+  const errors = payload?.errors;
+  const failed = Array.isArray(errors) ? errors.length : errors && Object.keys(errors).length;
+  if (!res.ok || !payload || failed) {
+    const message = errors && !Array.isArray(errors) ? Object.values(errors).join(' ') : `status ${res.status}`;
+    throw new Error(`API-Football ${path}: ${message}`);
+  }
+  memoSet(key, payload.response || [], ttlMs);
+  return payload.response || [];
+}
+
+const scoreTeamNames = (a, b) => teamMatchScore(teamTokens(a), teamTokens(b));
+
+/** The API-Football fixture id for a SportyBet match, cached. */
+async function apiFixtureId(env, state) {
+  if (!state?.home || !state?.away || !state.kickoff) return null;
+  const key = `apifmap:${state.eventId}`;
+  const cached = memoGet(key);
+  if (cached !== undefined && cached !== null) return cached || null;
+  const day = state.kickoff.slice(0, 10);
+  const fixtures = await apiFootball(env, '/fixtures', { date: day }, 10 * 60 * 1000);
+  const row = matchApiFixture(fixtures, state, scoreTeamNames);
+  const id = row?.fixture?.id || 0;
+  memoSet(key, id, 6 * 60 * 60 * 1000);
+  return id || null;
+}
+
+/** Statistics, events, line-ups and ratings from API-Football. */
+async function apiFixtureDetail(env, fixtureId, live) {
+  const rows = await apiFootball(env, '/fixtures', { id: fixtureId }, live ? 20_000 : 10 * 60 * 1000);
+  return normaliseApiFixture(rows[0]);
+}
+
+/** Batches fixture detail for the poller (up to 20 ids per call). */
+async function apiPrefetchDetails(env, fixtureIds) {
+  const ids = [...new Set(fixtureIds.filter(Boolean))];
+  for (let i = 0; i < ids.length; i += 20) {
+    const chunk = ids.slice(i, i + 20);
+    const rows = await apiFootball(env, '/fixtures', { ids: chunk.join('-') }, 20_000).catch(() => []);
+    for (const row of rows) memoSet(`apif:/fixtures?id=${row.fixture?.id}`, [row], 20_000);
+  }
+}
+
+/** Where each pick stands, with the book's and the model's chance. */
+function trackPicks(picks, state, markets, stats) {
+  const score = state?.regulation || { home: 0, away: 0 };
+  const canPrice = state && ['pre', 'live', 'ht'].includes(state.status) && !state.extraTime;
+  const rates = canPrice ? fitGoalRates(markets, score) : null;
+  return {
+    rates,
+    picks: picks.map((pick) => {
+      const status = pickStatus(pick, state, stats);
+      const open = canPrice && !status.final;
+      return {
+        ...pick,
+        status: status.status,
+        final: Boolean(status.final),
+        early: Boolean(status.early),
+        detail: status.detail || null,
+        bookChance: open ? bookChance(pick.selection, markets) : null,
+        modelChance: open ? (modelChance(pick.selection, score, rates)?.win ?? null) : null,
+      };
+    }),
+  };
+}
+
+function liveExpectedGoals(state, rates) {
+  if (!rates || !state) return null;
+  const score = state.regulation || { home: 0, away: 0 };
+  return {
+    home: Number((score.home + rates.home).toFixed(2)),
+    away: Number((score.away + rates.away).toFixed(2)),
+    total: Number((score.home + score.away + rates.home + rates.away).toFixed(2)),
+  };
+}
+
+const legPick = (leg) => ({
+  key: [
+    leg.sourceSelection.eventId,
+    leg.sourceSelection.marketId,
+    leg.sourceSelection.specifier ?? '',
+    leg.sourceSelection.outcomeId,
+  ].join('|'),
+  label: `${leg.market || 'Market'}: ${leg.selection || 'pick'}`,
+  selection: leg.sourceSelection,
+  market: leg.market,
+  pick: leg.selection,
+  odds: leg.odds,
+});
+
+async function handleLiveSlip(url, env) {
+  const code = extractBookingCode(url.searchParams.get('code') || '').toUpperCase();
+  if (!code || !CODE_SHAPE.test(code)) return json({ error: 'Paste a SportyBet code or share link.' }, 400);
+  let resolved;
+  try {
+    resolved = await resolveSportyCode(code);
+  } catch (error) {
+    logError('Live slip lookup failed:', error);
+    return json({ error: 'SportyBet could not be reached. Try again shortly.' }, 502);
+  }
+  if (!resolved.ok) return json({ error: resolved.message }, 404);
+
+  const games = await mapLimit(resolved.legs, 6, async (leg) => {
+    const eventId = leg.sourceSelection?.eventId;
+    const pick = legPick(leg);
+    if (!eventId)
+      return {
+        eventId: null,
+        home: leg.home,
+        away: leg.away,
+        kickoff: leg.kickoff,
+        state: null,
+        picks: [{ ...pick, status: 'unknown' }],
+      };
+    const { state, markets } = await liveMatch(eventId, leg.kickoff);
+    let stats = null;
+    if (
+      apiFootballConfigured(env) &&
+      state &&
+      ['live', 'ht', 'ended'].includes(state.status) &&
+      /corner/i.test(leg.market || '')
+    ) {
+      try {
+        const fixtureId = await apiFixtureId(env, state);
+        if (fixtureId) stats = (await apiFixtureDetail(env, fixtureId, state.status !== 'ended'))?.stats || null;
+      } catch (error) {
+        logError('API-Football stats failed:', error);
+      }
+    }
+    const tracked = trackPicks([pick], state, markets, stats);
+    return {
+      eventId,
+      home: state?.home || leg.home,
+      away: state?.away || leg.away,
+      league: state?.league || [leg.country, leg.league].filter(Boolean).join(' · ') || null,
+      kickoff: state?.kickoff || leg.kickoff,
+      state,
+      expected: liveExpectedGoals(state, tracked.rates),
+      picks: tracked.picks,
+    };
+  });
+  const statuses = games.flatMap((game) => game.picks);
+  return json({
+    code,
+    status: slipStatus(statuses),
+    combined: resolved.combined,
+    games,
+    refreshedAt: new Date().toISOString(),
+    stats: apiFootballConfigured(env),
+    push: pushConfigured(env),
+    note: 'Picks are tracked on the 90-minute score by each market\'s rules; extra time and penalties do not count. "Book" is SportyBet\'s live price with its margin removed; "model" is a goals model fitted to the live markets. Neither is a guarantee.',
+  });
+}
+
+async function handleLiveMatch(url, env) {
+  const eventId = String(url.searchParams.get('eventId') || '');
+  if (!/^sr:match:\d{1,20}$/.test(eventId)) return json({ error: 'Unknown match.' }, 400);
+  const kickoff = url.searchParams.get('kickoff');
+  const { state, markets } = await liveMatch(eventId, kickoff);
+  if (!state) return json({ error: 'SportyBet no longer lists that match.' }, 404);
+  const live = ['live', 'ht'].includes(state.status);
+  const result = {
+    state,
+    expected: liveExpectedGoals(
+      state,
+      live || state.status === 'pre' ? fitGoalRates(markets, state.regulation || { home: 0, away: 0 }) : null,
+    ),
+    stats: null,
+    events: [],
+    lineups: [],
+    missing: [],
+    form: null,
+    h2h: [],
+    referee: null,
+    sources: { live: 'SportyBet', detail: null },
+    statsAvailable: apiFootballConfigured(env),
+  };
+  if (apiFootballConfigured(env)) {
+    try {
+      const fixtureId = await apiFixtureId(env, state);
+      if (fixtureId) {
+        const detail = await apiFixtureDetail(env, fixtureId, live);
+        if (detail) {
+          const [injuries, homeLast, awayLast, h2h] = await Promise.all([
+            apiFootball(env, '/injuries', { fixture: fixtureId }, 6 * 60 * 60 * 1000).catch(() => []),
+            apiFootball(env, '/fixtures', { team: detail.teams.home.id, last: 10 }, 6 * 60 * 60 * 1000).catch(() => []),
+            apiFootball(env, '/fixtures', { team: detail.teams.away.id, last: 10 }, 6 * 60 * 60 * 1000).catch(() => []),
+            apiFootball(
+              env,
+              '/fixtures/headtohead',
+              { h2h: `${detail.teams.home.id}-${detail.teams.away.id}`, last: 10 },
+              6 * 60 * 60 * 1000,
+            ).catch(() => []),
+          ]);
+          Object.assign(result, {
+            stats: detail.stats,
+            events: detail.events,
+            lineups: detail.lineups,
+            referee: detail.referee,
+            missing: normaliseInjuries(injuries, detail.teams.home.id),
+            form: {
+              home: normaliseApiResults(homeLast, detail.teams.home.id),
+              away: normaliseApiResults(awayLast, detail.teams.away.id),
+            },
+            h2h: normaliseApiResults(h2h),
+            sources: { live: 'SportyBet', detail: 'API-Football' },
+          });
+        }
+      }
+    } catch (error) {
+      logError('API-Football match centre failed:', error);
+    }
+  }
+  if (!result.form) {
+    // Free fallback: ESPN form and head-to-head for the leagues it covers.
+    const context = await fetchMatchContext({
+      home: { name: state.home },
+      away: { name: state.away },
+      leagueLabel: state.league,
+    }).catch(() => null);
+    if (context) {
+      const rows = (results, team) =>
+        results.map((row) => ({
+          date: row.date,
+          home: row.side === 'home' ? team : row.opponent,
+          away: row.side === 'home' ? row.opponent : team,
+          score: row.score,
+          result: row.result,
+        }));
+      result.form = {
+        home: rows(context.form.home.results, context.teams.home),
+        away: rows(context.form.away.results, context.teams.away),
+      };
+      result.h2h = context.h2h.meetings.map((row) => ({ date: row.date, score: row.line, result: null }));
+      result.sources.detail = 'ESPN (form and head-to-head only)';
+    }
+  }
+  return json(result);
+}
+
+const LIVE_READ_SYSTEM = `You are Sport Analyst's live match reader for Nigerian punters.
+You receive a DATA block: the live score and minute, expected final goals from a model fitted to SportyBet's live markets, match statistics when available, and the punter's picks with their status, the book's de-vigged live chance and the model chance.
+Rules:
+- Use only DATA. Never invent a statistic, player, injury, card or chance. If something is missing, say it is not available.
+- Quote chances exactly as given (as percentages). Never recalculate them.
+- Compare expected goals with the live score. If statistics are present, say which side is on top using shots, shots on target, possession and corners.
+- For each pick: one line with its status and its chances, and the one thing in DATA that most affects it.
+- Plain English, short. At most 8 lines. No headings, no markdown tables.
+- Research, not betting advice. Never promise a result.`;
+
+async function handleLiveRead(request, env) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  if (!aiConfigured(env)) return json({ error: 'The AI read needs ANTHROPIC_API_KEY.' }, 503);
+  let body;
+  try {
+    body = await readBody(request);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  const eventId = String(body.eventId || '');
+  if (!/^sr:match:\d{1,20}$/.test(eventId)) return json({ error: 'Unknown match.' }, 400);
+  const { state, markets } = await liveMatch(eventId, body.kickoff || null);
+  if (!state) return json({ error: 'SportyBet no longer lists that match.' }, 404);
+  const picks = (Array.isArray(body.picks) ? body.picks.slice(0, 10) : [])
+    .map((pick) => ({
+      key: String(pick?.key || ''),
+      label: String(pick?.label || '').slice(0, 120),
+      market: String(pick?.market || '').slice(0, 80),
+      pick: String(pick?.pick || '').slice(0, 80),
+      selection: {
+        eventId,
+        marketId: String(pick?.selection?.marketId || ''),
+        specifier: pick?.selection?.specifier ? String(pick.selection.specifier) : null,
+        outcomeId: String(pick?.selection?.outcomeId || ''),
+      },
+    }))
+    .filter((pick) => pick.selection.marketId && pick.selection.outcomeId);
+  let stats = null;
+  if (apiFootballConfigured(env)) {
+    try {
+      const fixtureId = await apiFixtureId(env, state);
+      if (fixtureId) stats = (await apiFixtureDetail(env, fixtureId, state.status !== 'ended'))?.stats || null;
+    } catch (error) {
+      logError('API-Football stats failed:', error);
+    }
+  }
+  const tracked = trackPicks(picks, state, markets, stats);
+  const asPct = (value) => (value === null || value === undefined ? null : `${(value * 100).toFixed(1)}%`);
+  const data = {
+    match: `${state.home} v ${state.away}`,
+    league: state.league,
+    status: state.status,
+    minute: state.minute,
+    score: state.score,
+    ninetyMinuteScore: state.regulation,
+    expectedFinalGoals: liveExpectedGoals(state, tracked.rates),
+    statistics: stats,
+    picks: tracked.picks.map((pick) => ({
+      pick: pick.label,
+      status: pick.status,
+      bookChance: asPct(pick.bookChance),
+      modelChance: asPct(pick.modelChance),
+      note: pick.detail,
+    })),
+  };
+  try {
+    const text = await claudeText(env, {
+      system: LIVE_READ_SYSTEM,
+      messages: [{ role: 'user', content: `DATA:\n${JSON.stringify(data, null, 2)}` }],
+      maxTokens: 900,
+      effort: 'low',
+    });
+    return json({ read: String(text).trim(), data });
+  } catch (error) {
+    logError('Live read failed:', error);
+    return json({ error: 'The AI read is unavailable right now.', data }, 502);
+  }
+}
+
+/* ------------------------------------------------------------ live alerts */
+
+function pushConfigured(env) {
+  return Boolean(env?.VAPID_PUBLIC_KEY && env?.VAPID_PRIVATE_KEY && env?.VAPID_SUBJECT);
+}
+
+function pushHub(env) {
+  const store = storeFromEnv(env);
+  if (!store?.removeMember || !pushConfigured(env)) return null;
+  return createPushHub({
+    store,
+    send: async (subscription, payload) => {
+      const { sendNotification } = await import('web-push');
+      await sendNotification(subscription, payload, {
+        vapidDetails: {
+          subject: env.VAPID_SUBJECT,
+          publicKey: env.VAPID_PUBLIC_KEY,
+          privateKey: env.VAPID_PRIVATE_KEY,
+        },
+        TTL: 600,
+        urgency: 'high',
+      });
+    },
+    snapshot: async (eventId, picks, previous) => {
+      const { state, markets } = await liveMatch(eventId, previous?.state?.kickoff || null);
+      if (!state) return null;
+      let stats = null;
+      let events = [];
+      if (apiFootballConfigured(env) && ['live', 'ht', 'ended'].includes(state.status)) {
+        const fixtureId = await apiFixtureId(env, state).catch(() => null);
+        if (fixtureId) {
+          const detail = await apiFixtureDetail(env, fixtureId, state.status !== 'ended').catch(() => null);
+          stats = detail?.stats || null;
+          events = detail?.events || [];
+        }
+      }
+      const tracked = trackPicks(picks, state, markets, stats);
+      return {
+        state,
+        stats,
+        events,
+        picks: Object.fromEntries(tracked.picks.map((pick) => [pick.key, pick.status])),
+      };
+    },
+    prefetch: apiFootballConfigured(env)
+      ? async (states) => {
+          const ids = [];
+          for (const state of states) ids.push(await apiFixtureId(env, state).catch(() => null));
+          await apiPrefetchDetails(env, ids);
+        }
+      : null,
+  });
+}
+
+const NO_PUSH = 'Live alerts need VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT, plus the Upstash database.';
+
+async function handlePush(request, env, pathname) {
+  if (pathname === '/api/push/key' && request.method === 'GET') {
+    return pushConfigured(env) ? json({ publicKey: env.VAPID_PUBLIC_KEY }) : json({ error: NO_PUSH }, 503);
+  }
+  const hub = pushHub(env);
+  if (!hub) return json({ error: NO_PUSH }, 503);
+  if (request.method !== 'POST') return json({ error: 'Not found' }, 404);
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request, 24 * 1024);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  try {
+    if (pathname === '/api/push/subscribe') return json(await hub.subscribe(body.subscription, body.watches));
+    if (pathname === '/api/push/unsubscribe')
+      return json(await hub.unsubscribe(body.subscription, Array.isArray(body.eventIds) ? body.eventIds : null));
+    if (pathname === '/api/push/following') return json({ following: await hub.following(body.subscription) });
+  } catch (error) {
+    return json({ error: String(error?.message || 'That did not work.') }, 400);
+  }
+  return json({ error: 'Not found' }, 404);
+}
+
+async function handleLivePoll(request, env) {
+  if (!env.CRON_SECRET || request.headers.get('authorization') !== `Bearer ${env.CRON_SECRET}`) {
+    return json({ error: 'Not allowed' }, 401);
+  }
+  const hub = pushHub(env);
+  if (!hub) return json({ error: NO_PUSH }, 503);
+  return json(await hub.poll());
+}
+
 /* ---------------------------------------------------- prediction ledger */
 
 /** SportyBet's results list for a time window, paged until every wanted event
@@ -3990,9 +4481,9 @@ function sameOrigin(request) {
   }
 }
 
-async function readBody(request) {
+async function readBody(request, limit = MAX_RESEARCH_BODY) {
   const contentLength = Number(request.headers.get('content-length'));
-  if (Number.isFinite(contentLength) && contentLength > MAX_RESEARCH_BODY) {
+  if (Number.isFinite(contentLength) && contentLength > limit) {
     throw new Error('Request body too large');
   }
   if (!request.body) return {};
@@ -4005,7 +4496,7 @@ async function readBody(request) {
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > MAX_RESEARCH_BODY) {
+      if (bytes > limit) {
         await reader.cancel().catch(() => {});
         throw new Error('Request body too large');
       }
@@ -6261,6 +6752,7 @@ async function route(request, env) {
 
     const usesAiRateLimit = [
       '/api/split',
+      '/api/live/read',
       '/api/research',
       '/api/ask',
       '/api/slip',
@@ -6304,6 +6796,7 @@ async function route(request, env) {
         ai: Boolean(env.AI_RATE_LIMITER),
         publicConversion: Boolean(env.PUBLIC_RATE_LIMITER),
       },
+      live: { stats: apiFootballConfigured(env), alerts: pushConfigured(env) },
       oddsProvider: 'sportybet',
       extraBooks: env.ODDS_API_KEY ? 'the-odds-api' : null,
       platforms: PLATFORMS,
@@ -6326,6 +6819,12 @@ async function route(request, env) {
   if (pathname === '/api/build' && request.method === 'POST') return handleBuild(request, env);
   if (pathname === '/api/split' && request.method === 'POST') return handleSplit(request);
   if (pathname === '/api/settle' && request.method === 'POST') return handleSettle(request);
+  if (pathname === '/api/live/slip' && request.method === 'GET') return handleLiveSlip(url, env);
+  if (pathname === '/api/live/match' && request.method === 'GET') return handleLiveMatch(url, env);
+  if (pathname === '/api/live/read' && request.method === 'POST') return handleLiveRead(request, env);
+  if (pathname === '/api/live/poll' && (request.method === 'GET' || request.method === 'POST'))
+    return handleLivePoll(request, env);
+  if (pathname.startsWith('/api/push/')) return handlePush(request, env, pathname);
   if ((pathname === '/api/ledger' || pathname.startsWith('/api/ledger/')) && request.method === 'GET')
     return handleLedger(request, env, pathname);
   if (pathname === '/api/tipsters' || pathname.startsWith('/api/tipsters/'))

@@ -658,6 +658,7 @@ function bookingCodeHtml(bookingCode) {
     <div class="row">
       <button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(bookingCode.code)}">Copy code</button>
       <a class="btn btn-red btn-sm" href="${escapeHtml(bookingCode.url)}" target="_blank" rel="noopener noreferrer">Open SportyBet ↗</a>
+      <a class="btn btn-ghost btn-sm" href="#live" data-live-code="${escapeHtml(bookingCode.code)}">Track live</a>
     </div>
   </div>`;
 }
@@ -1626,6 +1627,7 @@ function bind() {
   const sections = [
     ['ask', '#ask'],
     ['scan', '#scan'],
+    ['live', '#live'],
     ['build', '#build'],
     ['feed', '#build'],
     ['research', '#research'],

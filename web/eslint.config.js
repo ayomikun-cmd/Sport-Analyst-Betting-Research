@@ -12,7 +12,7 @@ export default [
     },
   },
   {
-    files: ['worker.js', 'tipsters.js'],
+    files: ['worker.js', 'tipsters.js', 'ledger.js', 'live.js', 'push.js', 'public/sw.js'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',
@@ -21,6 +21,7 @@ export default [
   },
   {
     files: ['public/**/*.js'],
+    ignores: ['public/sw.js'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',
