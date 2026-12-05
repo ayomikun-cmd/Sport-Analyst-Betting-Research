@@ -881,7 +881,7 @@ function renderAskThread() {
             : `combined odds · ${build?.reachedTarget ? 'target met' : 'target not reached'} · ${build?.considered || 0} options checked`;
           const buildHtml = build
             ? `
-      <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span><span class="tag good">${build.picks?.length || 0} picks</span>${build.shared && !build.target ? '<span class="tag">read-only</span>' : `<span class="tag">target ${price(build.target)}</span>`}</div>
+      <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span><span class="tag good">${build.picks?.length || 0} picks</span>${build.profile === 'accuracy' ? '<span class="tag">accuracy</span>' : ''}${build.shared && !build.target ? '<span class="tag">read-only</span>' : `<span class="tag">target ${price(build.target)}</span>`}</div>
       <div class="verdict"><b>${price(build.combined)}</b><span>${verdict}</span></div>
       ${build.picks?.length ? buildLegsHtml(build, messageIndex) : ''}
       ${build.shared && build.picks?.length ? '<div class="build-actions"><span class="hint">Shared slip — a read-only snapshot of the prices when it was shared, not live odds.</span></div>' : ''}

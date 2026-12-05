@@ -43,6 +43,41 @@ test('"accuracy mode" scopes the build instead of naming a fixture', () => {
   assert.match(fixture, /chelsea/);
 });
 
+test('a fresh build sentence does not inherit the previous slip frame', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('{}', { status: 503 });
+  try {
+    const question = 'build a 60 odds football slip for this weekend in accuracy mode';
+    // "accuracy mode" also reads as a follow-up word, so the previous build's
+    // single day used to win over the weekend in the sentence.
+    const response = await worker.fetch(
+      new Request('https://sa.test/api/ask', {
+        method: 'POST',
+        headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          question,
+          sport: 'football',
+          day: '2026-12-05',
+          lastBuild: {
+            target: 60,
+            startDay: '2026-12-05',
+            endDay: '2026-12-05',
+            sport: 'football',
+            profile: 'accuracy',
+          },
+        }),
+      }),
+      {},
+    );
+    const data = await response.json();
+    const parsed = parseAskBuildRequest(question);
+    const when = parsed.startDay === parsed.endDay ? parsed.startDay : `${parsed.startDay} through ${parsed.endDay}`;
+    assert.match(String(data.error || ''), new RegExp(`from ${when}\\.`));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('without an AI key, a message that carries a target still builds', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response('{}', { status: 503 });

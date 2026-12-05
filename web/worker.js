@@ -2123,7 +2123,10 @@ async function handleAsk(request, env) {
           ? 'football'
           : mentionedSports[0] || 'all'
       : sport;
-  const adjustment = !fixtureQuery ? parseAskAdjust(question, body.lastBuild) : null;
+  // A sentence that carries its own build verb, target and date range is a new
+  // build, not a follow-up: "build a 60 odds slip for this weekend in accuracy
+  // mode" must not inherit the previous slip's single day or its frame.
+  const adjustment = !fixtureQuery && !buildRequest ? parseAskAdjust(question, body.lastBuild) : null;
   if (adjustment) {
     const last = body.lastBuild;
     const result = await askBuildShortlist(request, env, {
