@@ -905,7 +905,7 @@ function buildEditorHtml(build, messageIndex) {
       ${picks
         .map(
           (pick, index) => `<li>
-        <div class="be-leg"><b>${escapeHtml(pick.event)}</b><span class="hint">${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick || '')}${pick.stale ? ' · no longer priced' : ''}${pick.movedFrom ? ` · <span class="be-moved">was ${price(pick.movedFrom)}</span>` : ''}</span></div>
+        <div class="be-leg"><b>${escapeHtml(pick.event)}</b><span class="hint">${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick || '')}${pick.stale ? (pick.staleReason === 'unavailable' ? ' · could not re-price' : ' · no longer priced') : ''}${pick.movedFrom ? ` · <span class="be-moved">was ${price(pick.movedFrom)}</span>` : ''}</span></div>
         <span class="leg-price">${price(pick.price)}</span>        ${
           pick.alternatives?.length
             ? `<select class="select be-swap" data-be-swap="${index}" aria-label="Replace ${escapeHtml(pick.pick || 'pick')}"><option value="">Swap pick…</option>${pick.alternatives
@@ -968,7 +968,17 @@ async function repriceBuild(build, { safer = false } = {}) {
     const combinedBefore = Number(build.combined);
     build.picks = build.picks.map((pick, index) => {
       const row = rows[index];
-      if (!row?.found) return { ...pick, sportySelection: null, alternatives: [], stale: true };
+      if (!row?.found) {
+        return {
+          ...pick,
+          sportySelection: null,
+          alternatives: [],
+          stale: true,
+          // "gone" is a market the book no longer lists; "unavailable" is a
+          // fixture SportyBet did not answer for, which is worth retrying.
+          staleReason: row?.retryable ? 'unavailable' : 'gone',
+        };
+      }
       const previous = before[index];
       return {
         ...pick,
@@ -985,6 +995,8 @@ async function repriceBuild(build, { safer = false } = {}) {
     });
     build.combined = buildCombined(build.picks);
     const missing = build.picks.filter((pick) => pick.stale).length;
+    const unavailable = build.picks.filter((pick) => pick.staleReason === 'unavailable').length;
+    const gone = missing - unavailable;
     const moved = build.picks.filter((pick) => pick.movedFrom).length;
     const shift =
       Math.abs(build.combined - combinedBefore) >= 0.005
@@ -996,7 +1008,7 @@ async function repriceBuild(build, { safer = false } = {}) {
         ? 'No safer priced pick was found on these fixtures. Swap or remove a leg instead.'
         : `Safer version: each leg is now the most likely priced pick on its fixture, ${joint}% chance all ${build.picks.length} legs land at ${price(build.combined)} combined.${missing ? ` ${missing} fixture(s) had nothing safer, so they were left alone.` : ''}`
       : missing
-        ? `Re-priced ${build.picks.length - missing} of ${build.picks.length} legs.${shift} ${missing} leg(s) are no longer priced by SportyBet — swap or remove them before creating a code.`
+        ? `Re-priced ${build.picks.length - missing} of ${build.picks.length} legs.${shift}${unavailable ? ` ${unavailable} fixture(s) did not answer — try again in a moment.` : ''}${gone ? ` ${gone} leg(s) are no longer priced by SportyBet — swap or remove them before creating a code.` : ''}`
         : moved
           ? `${moved} leg${moved === 1 ? '' : 's'} moved since this slip was built.${shift} Re-priced at ${price(build.combined)}.`
           : `Re-priced ${build.picks.length} leg(s) at ${price(build.combined)}. Nothing moved. Create a new code to match.`;

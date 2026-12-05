@@ -352,3 +352,64 @@ test('a plain result pick does not land in the half-time/full-time market', asyn
   assert.equal(leg.market, '1X2');
   assert.equal(leg.price, 4.1);
 });
+
+test('a fixture that misses once is retried before the leg is called dead', async () => {
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    if (calls === 1) return new Response('busy', { status: 502 });
+    return treeResponse([
+      {
+        id: '18',
+        desc: '1X2',
+        specifier: '',
+        outcomes: [
+          { id: '1', desc: 'Home', odds: 1.6 },
+          { id: '2', desc: 'Draw', odds: 3.9 },
+          { id: '3', desc: 'Away', odds: 5.2 },
+        ],
+      },
+    ]);
+  };
+  try {
+    const response = await worker.fetch(
+      new Request(`${ORIGIN}/api/reprice`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          legs: [{ eventId: 'sporty:sr:match:74173186', market: '1X2', pick: 'Home' }],
+        }),
+      }),
+      {},
+    );
+    const leg = (await response.json()).legs[0];
+    assert.equal(leg.found, true);
+    assert.equal(leg.price, 1.6);
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('a fixture that never answers is reported as retryable, not gone', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('busy', { status: 502 });
+  try {
+    const response = await worker.fetch(
+      new Request(`${ORIGIN}/api/reprice`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          legs: [{ eventId: 'sporty:sr:match:74173187', market: '1X2', pick: 'Home' }],
+        }),
+      }),
+      {},
+    );
+    const leg = (await response.json()).legs[0];
+    assert.equal(leg.found, false);
+    assert.equal(leg.retryable, true);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

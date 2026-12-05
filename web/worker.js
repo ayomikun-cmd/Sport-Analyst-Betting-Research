@@ -5446,8 +5446,19 @@ async function handleReprice(request) {
       try {
         tree = await sportyEventTree(id);
       } catch {
-        repriced.push({ found: false, reason: 'SportyBet did not return this fixture’s markets' });
-        continue;
+        // The book drops the odd request in a burst; one retry separates a
+        // transient miss from a market that really is gone.
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          tree = await sportyEventTree(id);
+        } catch {
+          repriced.push({
+            found: false,
+            retryable: true,
+            reason: 'SportyBet did not return this fixture’s markets',
+          });
+          continue;
+        }
       }
       trees.set(id, tree);
     }
