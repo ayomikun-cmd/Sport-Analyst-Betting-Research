@@ -811,8 +811,9 @@ const BUILD_LEGS_PREVIEW = 4;
 /* The ledger's per-market record, loaded once per page and used to annotate
  * legs. A market needs at least 20 settled options before its hit rate is
  * shown; below that the number would be noise dressed up as evidence. */
-// Small on purpose: the ledger is young, and the tag names its own sample size.
-const MIN_MARKET_SAMPLE = 5;
+// Small on purpose: the ledger is young, and the tag names its own sample size
+// in its tooltip, so a thin 3-leg record is shown as thin, not hidden.
+const MIN_MARKET_SAMPLE = 3;
 const marketRecordCache = { promise: null, rows: [] };
 
 function loadMarketRecords() {
@@ -841,7 +842,7 @@ function marketRecord(market) {
 function buildLegRow(pick) {
   const record = marketRecord(pick.market);
   const recordTag = record
-    ? `<span class="tag market-record" title="${record.legs} settled ${escapeHtml(record.market)} options logged by this app">${record.won}/${record.legs} hit</span>`
+    ? `<span class="tag market-record" title="${record.legs} settled ${escapeHtml(record.market)} option${record.legs === 1 ? '' : 's'} logged by this app">${record.won}/${record.legs} hit</span>`
     : '';
   return `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="leg-tags"><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}%<span class="tag-label"> market</span></span>${recordTag}</span></div>`;
 }
