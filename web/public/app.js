@@ -807,14 +807,46 @@ function splitGroupsHtml(split) {
 
 const BUILD_LEGS_PREVIEW = 4;
 
+/* The ledger's per-market record, loaded once per page and used to annotate
+ * legs. A market needs at least 20 settled options before its hit rate is
+ * shown; below that the number would be noise dressed up as evidence. */
+const MIN_MARKET_SAMPLE = 20;
+const marketRecordCache = { promise: null, rows: [] };
+
+function loadMarketRecords() {
+  if (marketRecordCache.promise) return marketRecordCache.promise;
+  marketRecordCache.promise = api('/api/ledger')
+    .then((data) => {
+      marketRecordCache.rows = Array.isArray(data?.markets) ? data.markets : [];
+    })
+    .catch(() => {
+      marketRecordCache.rows = [];
+    })
+    .finally(() => {
+      if (marketRecordCache.rows.length) renderAskThread();
+    });
+  return marketRecordCache.promise;
+}
+
+function marketRecord(market) {
+  if (!market || !marketRecordCache.rows.length) return null;
+  const row = marketRecordCache.rows.find((entry) => entry.market === market);
+  return row && row.legs >= MIN_MARKET_SAMPLE ? row : null;
+}
+
 function buildLegRow(pick) {
-  return `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}%<span class="tag-label"> market</span></span></div>`;
+  const record = marketRecord(pick.market);
+  const recordTag = record
+    ? `<span class="tag market-record" title="Settled options this app logged in this market">${record.won}/${record.legs} hit</span>`
+    : '';
+  return `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="leg-tags"><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}%<span class="tag-label"> market</span></span>${recordTag}</span></div>`;
 }
 
 /** The card stays short by default: a handful of legs plus a toggle. The
  * reference keeps the whole slip one tap away rather than scrolling it out. */
 function buildLegsHtml(build, messageIndex) {
   const picks = build.picks || [];
+  loadMarketRecords();
   const open = Boolean(build.legsOpen) || picks.length <= BUILD_LEGS_PREVIEW;
   const shown = open ? picks : picks.slice(0, BUILD_LEGS_PREVIEW);
   const hidden = picks.length - shown.length;
@@ -840,7 +872,7 @@ function renderAskThread() {
       <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span><span class="tag good">${build.picks?.length || 0} picks</span><span class="tag">target ${price(build.target)}</span></div>
       <div class="verdict"><b>${price(build.combined)}</b><span>combined odds · ${build.reachedTarget ? 'target met' : 'target not reached'} · ${build.considered || 0} options checked</span></div>
       ${build.picks?.length ? buildLegsHtml(build, messageIndex) : ''}
-      ${build.picks?.length ? `<div class="build-actions"><button class="btn btn-ghost btn-sm" type="button" data-edit-build="${messageIndex}">${build.editing ? 'Hide editor' : 'Edit manually'}</button><span class="hint">Remove a leg, or swap in another priced pick on the same game.</span></div>` : ''}
+      ${build.picks?.length ? `<div class="build-actions"><button class="btn btn-ghost btn-sm" type="button" data-edit-build="${messageIndex}">${build.editing ? 'Hide editor' : 'Edit manually'}</button><button class="btn btn-ghost btn-sm" type="button" data-share-build="${messageIndex}">Share</button><span class="hint">Remove a leg, or swap in another priced pick on the same game.</span></div>` : ''}
       ${build.editing ? buildEditorHtml(build, messageIndex) : ''}
       ${build.bookingCode ? `<div class="booking-result"><div><span class="booking-label">Verified SportyBet booking code</span><strong class="booking-code">${escapeHtml(build.bookingCode.code)}</strong></div><div class="row"><button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(build.bookingCode.code)}">Copy code</button><a class="btn btn-red btn-sm" href="${escapeHtml(build.bookingCode.url)}" target="_blank" rel="noopener noreferrer">Open on SportyBet ↗</a></div></div>` : ''}
       ${build.bookingCodeMessage ? `<p class="booking-note">${escapeHtml(build.bookingCodeMessage)}</p>` : ''}
@@ -889,7 +921,7 @@ function buildEditorHtml(build, messageIndex) {
         .join('')}
     </ul>
     <div class="build-editor-foot"><span class="hint">Combined <b>${price(build.combined)}</b></span>
-      <button class="btn btn-red btn-sm" type="button" data-be-code>Create new code</button></div>
+      <div class="row"><button class="btn btn-ghost btn-sm" type="button" data-be-safer>Make it safer</button><button class="btn btn-red btn-sm" type="button" data-be-code>Create new code</button></div></div>
     <p class="hint" data-be-status>${escapeHtml(
       build.editorStatus ||
         'Swaps and removals use the prices quoted above. SportyBet mints the code only when you ask for it.',
@@ -910,15 +942,18 @@ function buildCombined(picks) {
  * SportyBet's selection ids. Opening the editor asks the server to price those
  * legs again, which restores the ids the booking code needs and refreshes any
  * price that has moved since the slip was built. */
-async function repriceBuild(build) {
+async function repriceBuild(build, { safer = false } = {}) {
   build.repricing = true;
-  build.editorStatus = 'Re-pricing every leg with SportyBet…';
+  build.editorStatus = safer
+    ? 'Looking for the safest priced pick on every fixture…'
+    : 'Re-pricing every leg with SportyBet…';
   renderAskThread();
   try {
     const data = await api('/api/reprice', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
+        safer,
         legs: build.picks.map((pick) => ({
           eventId: pick.eventId,
           market: pick.market,
@@ -953,11 +988,16 @@ async function repriceBuild(build) {
       Math.abs(build.combined - combinedBefore) >= 0.005
         ? ` Combined ${price(combinedBefore)} → ${price(build.combined)}.`
         : '';
-    build.editorStatus = missing
-      ? `Re-priced ${build.picks.length - missing} of ${build.picks.length} legs.${shift} ${missing} leg(s) are no longer priced by SportyBet — swap or remove them before creating a code.`
-      : moved
-        ? `${moved} leg${moved === 1 ? '' : 's'} moved since this slip was built.${shift} Re-priced at ${price(build.combined)}.`
-        : `Re-priced ${build.picks.length} leg(s) at ${price(build.combined)}. Nothing moved. Create a new code to match.`;
+    const joint = Number.isFinite(data.joint) ? data.joint : null;
+    build.editorStatus = safer
+      ? joint === null
+        ? 'No safer priced pick was found on these fixtures. Swap or remove a leg instead.'
+        : `Safer version: each leg is now the most likely priced pick on its fixture, ${joint}% chance all ${build.picks.length} legs land at ${price(build.combined)} combined.${missing ? ` ${missing} fixture(s) had nothing safer, so they were left alone.` : ''}`
+      : missing
+        ? `Re-priced ${build.picks.length - missing} of ${build.picks.length} legs.${shift} ${missing} leg(s) are no longer priced by SportyBet — swap or remove them before creating a code.`
+        : moved
+          ? `${moved} leg${moved === 1 ? '' : 's'} moved since this slip was built.${shift} Re-priced at ${price(build.combined)}.`
+          : `Re-priced ${build.picks.length} leg(s) at ${price(build.combined)}. Nothing moved. Create a new code to match.`;
   } catch (error) {
     build.editorStatus = `${error.message} The prices shown are the ones quoted when the slip was built.`;
   } finally {
@@ -1657,9 +1697,48 @@ function bind() {
     }
 
     const edit = event.target.closest('[data-edit-build]');
+    const share = event.target.closest('[data-share-build]');
+    if (share) {
+      const target = state.askMessages[Number(share.dataset.shareBuild)]?.build;
+      if (!target?.picks?.length) return;
+      setBusy(share, true, 'Sharing…');
+      try {
+        const data = await api('/api/share', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            combined: target.combined,
+            target: target.target,
+            code: target.bookingCode?.code || null,
+            picks: target.picks.map((pick) => ({
+              event: pick.event,
+              league: pick.league,
+              market: pick.market,
+              pick: pick.pick,
+              price: pick.price,
+              fair: pick.fair,
+              kickoff: pick.kickoff,
+            })),
+          }),
+        });
+        const url = new URL(data.url, location.origin).href;
+        try {
+          await navigator.clipboard.writeText(url);
+          toast('Share link copied — it shows this exact slip for 30 days');
+        } catch {
+          toast(url);
+        }
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        setBusy(share, false);
+      }
+      return;
+    }
+
     if (edit) {
       const build = state.askMessages[Number(edit.dataset.editBuild)]?.build;
-      if (!build) return;
+      if (!build || build.shared) return;
       build.editing = !build.editing;
       if (build.editing) repriceBuild(build);
       else {
@@ -1682,6 +1761,13 @@ function bind() {
     const editor = event.target.closest('.build-editor');
     const build = editor ? state.askMessages[Number(editor.dataset.msg)]?.build : null;
     if (!build) return;
+
+    const saferButton = event.target.closest('[data-be-safer]');
+    if (saferButton) {
+      if (build.repricing) return toast('Still re-pricing those legs');
+      repriceBuild(build, { safer: true });
+      return;
+    }
 
     const remove = event.target.closest('[data-be-remove]');
     if (remove) {
@@ -1853,6 +1939,37 @@ function ledgerHtml(data) {
   return `${stats}${table}<p class="hint">${escapeHtml(data.note)}${pending}${form}</p>`;
 }
 
+/** A shared link opens the exact priced snapshot that was shared, read-only:
+ * no editor, no minting, no re-pricing, so the numbers cannot drift from what
+ * the sharer saw. */
+async function loadSharedSlip() {
+  const id = new URLSearchParams(location.search).get('slip');
+  if (!id) return;
+  try {
+    const data = await api(`/api/share?id=${encodeURIComponent(id)}`);
+    const picks = Array.isArray(data.picks) ? data.picks : [];
+    if (!picks.length) return;
+    state.askMessages.push({
+      role: 'assistant',
+      content: `Shared slip · ${picks.length} legs · ${price(data.combined)} combined${data.code ? ` · code ${data.code}` : ''} · quoted ${new Date(data.createdAt).toLocaleString()}`,
+      build: {
+        picks,
+        combined: data.combined,
+        target: data.target,
+        sportLabel: 'Football',
+        day: 'shared',
+        shared: true,
+        bookingCode: data.code
+          ? { code: data.code, url: `https://www.sportybet.com/ng/orders/share/${data.code}` }
+          : null,
+      },
+    });
+    renderAskThread();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
 function initLedger() {
   const body = $('#ledger-body');
   if (!body) return;
@@ -1879,3 +1996,4 @@ function initLedger() {
 state.day = dateKey(new Date());
 boot();
 initLedger();
+loadSharedSlip();

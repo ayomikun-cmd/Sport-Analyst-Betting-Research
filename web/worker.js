@@ -2469,6 +2469,78 @@ async function handleTipsters(request, env, pathname) {
   return json({ error: 'Not found' }, 404);
 }
 
+/* -------------------------------------------------------------- share */
+
+const SHARE_TTL_SECONDS = 30 * 86_400;
+const SHARE_ID_SHAPE = /^[a-z0-9]{10}$/;
+
+function shareStore(env) {
+  const store = storeFromEnv(env);
+  return store?.setJsonEx && store?.getJson ? store : null;
+}
+
+function shareId() {
+  const bytes = new Uint8Array(10);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((byte) => (byte % 36).toString(36)).join('');
+}
+
+/** A priced snapshot of a slip, so a shared link shows exactly what the app
+ * quoted when the link was made instead of re-pricing it later. */
+async function handleShare(request, env, pathname) {
+  const store = shareStore(env);
+  if (!store) return json({ error: 'Sharing needs the Upstash database (UPSTASH_REDIS_REST_URL and TOKEN).' }, 503);
+  if (request.method === 'GET') {
+    const id = String(new URL(request.url).searchParams.get('id') || pathname.slice('/api/share/'.length));
+    if (!SHARE_ID_SHAPE.test(id)) return json({ error: 'That share link is not valid.' }, 400);
+    let snapshot;
+    try {
+      snapshot = await store.getJson(`sport-analyst:share:${id}`);
+    } catch (error) {
+      logError('Share lookup failed:', error);
+      return json({ error: 'The shared slip could not be read. Try again shortly.' }, 502);
+    }
+    return snapshot ? json(snapshot) : json({ error: 'That slip has expired or was never shared.' }, 404);
+  }
+  if (request.method !== 'POST') return json({ error: 'Not found' }, 404);
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  const picks = (Array.isArray(body.picks) ? body.picks : [])
+    .slice(0, MAX_BUILD_LEGS)
+    .map((pick) => ({
+      event: String(pick?.event || '').slice(0, 120),
+      league: String(pick?.league || '').slice(0, 80),
+      market: String(pick?.market || '').slice(0, 80),
+      pick: String(pick?.pick || '').slice(0, 80),
+      price: Number(pick?.price) || null,
+      fair: Number.isFinite(Number(pick?.fair)) ? Number(pick.fair) : null,
+      kickoff: pick?.kickoff ? String(pick.kickoff).slice(0, 40) : null,
+    }))
+    .filter((pick) => pick.event && pick.pick);
+  if (!picks.length) return json({ error: 'Share a slip with at least one priced leg.' }, 400);
+  const id = shareId();
+  const snapshot = {
+    id,
+    createdAt: new Date().toISOString(),
+    combined: Number(body.combined) || null,
+    target: Number(body.target) || null,
+    code: body.code ? String(body.code).toUpperCase().slice(0, 16) : null,
+    picks,
+  };
+  try {
+    await store.setJsonEx(`sport-analyst:share:${id}`, snapshot, SHARE_TTL_SECONDS);
+  } catch (error) {
+    logError('Share write failed:', error);
+    return json({ error: 'The slip could not be saved for sharing. Try again shortly.' }, 502);
+  }
+  return json({ id, url: `/?slip=${id}`, expiresInDays: 30 });
+}
+
 /* ------------------------------------------------------------- canary */
 
 /** Probes the three upstream shapes the app depends on and reports what
@@ -5305,6 +5377,7 @@ async function handleReprice(request) {
   if (!rows.length || rows.length > MAX_BUILD_LEGS) {
     return json({ error: `Re-price between 1 and ${MAX_BUILD_LEGS} legs` }, 400);
   }
+  const safer = body.safer === true;
   const legs = rows.map((row) => ({
     eventId: String(row?.eventId || ''),
     market: String(row?.market || '').slice(0, 80),
@@ -5313,6 +5386,27 @@ async function handleReprice(request) {
   const nativeId = (eventId) => {
     const id = eventId.startsWith('sporty:') ? eventId.slice('sporty:'.length) : eventId;
     return /^sr:match:\d{3,}$/.test(id) ? id : null;
+  };
+
+  // The safer twin keeps each fixture but swaps in its most likely priced
+  // outcome, within a band that excludes both longshots and near-certainties
+  // the book will not offer a usable price on.
+  const safestPick = (tree) => {
+    let best = null;
+    for (const market of tree || []) {
+      const outcomes = market.outcomes || [];
+      if (outcomes.length < 2) continue;
+      const probabilities = marketFair(market);
+      if (!probabilities) continue;
+      outcomes.forEach((row, index) => {
+        const fair = Number(probabilities[index]);
+        const price = Number(row.odds);
+        if (!Number.isFinite(fair) || !Number.isFinite(price)) return;
+        if (fair < 0.55 || fair > 0.95 || price < 1.05) return;
+        if (!best || fair > best.fair) best = { market, outcome: row, fair };
+      });
+    }
+    return best;
   };
 
   const trees = new Map();
@@ -5333,7 +5427,7 @@ async function handleReprice(request) {
       }
       trees.set(id, tree);
     }
-    const matched = ticketMarket(tree, { market: leg.market, selection: leg.pick });
+    const matched = safer ? safestPick(tree) : ticketMarket(tree, { market: leg.market, selection: leg.pick });
     if (!matched) {
       repriced.push({ found: false, reason: 'That market or pick is no longer listed' });
       continue;
@@ -5352,6 +5446,7 @@ async function handleReprice(request) {
     };
     repriced.push({
       found: true,
+      safer,
       eventId: `sporty:${id}`,
       market: market.desc || leg.market,
       pick: outcome.desc,
@@ -5371,10 +5466,17 @@ async function handleReprice(request) {
         })),
     });
   }
+  const found = repriced.filter((leg) => leg.found);
   return json({
     legs: repriced,
-    repriced: repriced.filter((leg) => leg.found).length,
-    missing: repriced.filter((leg) => !leg.found).length,
+    safer,
+    repriced: found.length,
+    missing: repriced.length - found.length,
+    // The joint chance the whole slip wins, from the fair probabilities of the
+    // picks actually returned — the number that makes "safer" concrete.
+    joint: found.length
+      ? Number((found.reduce((total, leg) => total * (Number(leg.fair) / 100 || 0), 1) * 100).toFixed(1))
+      : null,
   });
 }
 
@@ -7485,6 +7587,7 @@ async function route(request, env) {
   }
 
   if (pathname === '/api/canary' && request.method === 'GET') return handleCanary(request, env);
+  if (pathname === '/api/share' || pathname.startsWith('/api/share/')) return handleShare(request, env, pathname);
   if (pathname === '/api/odds' && request.method === 'GET') return handleOdds(url, env);
   if (pathname === '/api/research' && request.method === 'POST') return handleResearch(request, env);
   if (pathname === '/api/convert' && request.method === 'POST') return handleConvert(request);

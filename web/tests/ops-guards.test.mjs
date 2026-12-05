@@ -58,3 +58,56 @@ test('the canary refuses to run without the cron secret', async () => {
   assert.equal(response.status, 401);
   assert.deepEqual(await response.json(), { error: 'Not allowed' });
 });
+
+test('a shared slip round-trips as the exact snapshot that was posted', async () => {
+  const env = { TIPSTER_STORE: createMemoryStore() };
+  const shared = await worker.fetch(
+    new Request(`${ORIGIN}/api/share`, {
+      method: 'POST',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        combined: 14.42,
+        target: 12,
+        code: 'ABCD1234',
+        picks: [{ event: 'A vs B', league: 'EPL', market: '1X2', pick: 'Home', price: 2.1, fair: 44 }],
+      }),
+    }),
+    env,
+  );
+  const created = await shared.json();
+
+  assert.equal(shared.status, 200);
+  assert.match(created.id, /^[a-z0-9]{10}$/);
+  assert.equal(created.url, `/?slip=${created.id}`);
+
+  const read = await worker.fetch(new Request(`${ORIGIN}/api/share?id=${created.id}`), env);
+  const snapshot = await read.json();
+  assert.equal(read.status, 200);
+  assert.equal(snapshot.combined, 14.42);
+  assert.equal(snapshot.code, 'ABCD1234');
+  assert.deepEqual(snapshot.picks[0], {
+    event: 'A vs B',
+    league: 'EPL',
+    market: '1X2',
+    pick: 'Home',
+    price: 2.1,
+    fair: 44,
+    kickoff: null,
+  });
+});
+
+test('a share link that does not exist, and a share post from another origin, are refused', async () => {
+  const env = { TIPSTER_STORE: createMemoryStore() };
+  const missing = await worker.fetch(new Request(`${ORIGIN}/api/share?id=abcdef1234`), env);
+  assert.equal(missing.status, 404);
+
+  const foreign = await worker.fetch(
+    new Request(`${ORIGIN}/api/share`, {
+      method: 'POST',
+      headers: { origin: 'https://evil.example', 'content-type': 'application/json' },
+      body: JSON.stringify({ picks: [{ event: 'A vs B', pick: 'Home' }] }),
+    }),
+    env,
+  );
+  assert.equal(foreign.status, 403);
+});
