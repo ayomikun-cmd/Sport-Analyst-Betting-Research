@@ -349,6 +349,30 @@ export function ledgerCsv(rows) {
  * fetchForm(fixture) → { home, away, h2h } as of kickoff, or null when the
  *   teams cannot be found
  */
+/** Settled record per market, so a leg on the card can show how that market
+ * has actually behaved instead of only its price. Sorted by settled legs. */
+export function marketRecord(rows, limit = 40) {
+  const byMarket = new Map();
+  for (const row of rows) {
+    if (!STATS.includes(row.result) || !row.market) continue;
+    const current = byMarket.get(row.market) || { market: row.market, legs: 0, won: 0, fair: 0 };
+    current.legs += 1;
+    current.won += row.result === 'won' ? 1 : 0;
+    current.fair += Number(row.fair) || 0;
+    byMarket.set(row.market, current);
+  }
+  return [...byMarket.values()]
+    .map((row) => ({
+      market: row.market,
+      legs: row.legs,
+      won: row.won,
+      hitRate: round(row.won / row.legs),
+      averageFair: round(row.fair / row.legs),
+    }))
+    .sort((a, b) => b.legs - a.legs)
+    .slice(0, limit);
+}
+
 export function createLedger({ store, fetchResults, fetchForm = null, now = () => Date.now() }) {
   async function days() {
     return (await store.members(DAYS_KEY)).sort();
@@ -484,27 +508,7 @@ export function createLedger({ store, fetchResults, fetchForm = null, now = () =
       }
       const all = scoreLegs(rows);
       const picked = scoreLegs(rows.filter((row) => row.picked));
-      // Per-market settled record, so a leg on the card can show how that market
-      // has actually behaved instead of only the price. Sorted by settled legs.
-      const byMarket = new Map();
-      for (const row of rows) {
-        if (!STATS.includes(row.result) || !row.market) continue;
-        const current = byMarket.get(row.market) || { market: row.market, legs: 0, won: 0, fair: 0 };
-        current.legs += 1;
-        current.won += row.result === 'won' ? 1 : 0;
-        current.fair += Number(row.fair) || 0;
-        byMarket.set(row.market, current);
-      }
-      const markets = [...byMarket.values()]
-        .map((row) => ({
-          market: row.market,
-          legs: row.legs,
-          won: row.won,
-          hitRate: round(row.won / row.legs),
-          averageFair: round(row.fair / row.legs),
-        }))
-        .sort((a, b) => b.legs - a.legs)
-        .slice(0, 40);
+      const markets = marketRecord(rows);
       return {
         slips: {
           logged: slipStats.logged,

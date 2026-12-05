@@ -20,7 +20,7 @@ import Anthropic from '@anthropic-ai/sdk';
  */
 
 import { createTipsterService, monthStart, storeFromEnv } from './tipsters.js';
-import { createLedger, ledgerCsv, ledgerDay } from './ledger.js';
+import { createLedger, ledgerCsv, ledgerDay, marketRecord } from './ledger.js';
 
 const ESPN_BASE = 'https://site.api.espn.com/apis/site/v2/sports';
 const ODDS_BASE = 'https://api.the-odds-api.com/v4';
@@ -2777,6 +2777,41 @@ async function recordToLedger(env, input) {
   }
 }
 
+/** The card only needs the settled record per market, and it asks on every
+ * render. Serve that from a cache that never settles anything: one Redis GET
+ * after the first build of the window, one in-process read after that. */
+const MARKETS_CACHE_KEY = 'sport-analyst:cache:markets:v1';
+const MARKETS_MEMO_MS = 60_000;
+const MARKETS_REDIS_SECONDS = 600;
+
+async function ledgerMarkets(env) {
+  const memoHit = memoGet('ledger:markets');
+  if (memoHit) return memoHit;
+  const store = storeFromEnv(env);
+  if (store?.getJson) {
+    const cached = await store.getJson(MARKETS_CACHE_KEY).catch(() => null);
+    if (cached?.markets) {
+      memoSet('ledger:markets', cached, MARKETS_MEMO_MS);
+      return cached;
+    }
+  }
+  const ledger = ledgerService(env);
+  if (!ledger) return null;
+  const rows = await ledger.rows();
+  const payload = {
+    markets: marketRecord(rows),
+    settled: rows.filter((row) => row.result === 'won' || row.result === 'lost').length,
+    generatedAt: new Date().toISOString(),
+  };
+  memoSet('ledger:markets', payload, MARKETS_MEMO_MS);
+  if (store?.setJsonEx) {
+    await store.setJsonEx(MARKETS_CACHE_KEY, payload, MARKETS_REDIS_SECONDS).catch((error) => {
+      logError('Market record cache write failed:', error);
+    });
+  }
+  return payload;
+}
+
 async function handleLedger(request, env, pathname) {
   const ledger = ledgerService(env);
   if (!ledger) {
@@ -2794,6 +2829,10 @@ async function handleLedger(request, env, pathname) {
         'cache-control': 'no-store',
       },
     });
+  }
+  if (rest === 'markets') {
+    const markets = await ledgerMarkets(env);
+    return markets ? json(markets) : json({ error: 'The market record is not available.' }, 503);
   }
   if (!rest) {
     // A small settle on read keeps the numbers current between cron runs.

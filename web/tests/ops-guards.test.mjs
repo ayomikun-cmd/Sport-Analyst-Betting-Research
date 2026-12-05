@@ -111,3 +111,38 @@ test('a share link that does not exist, and a share post from another origin, ar
   );
   assert.equal(foreign.status, 403);
 });
+
+test('the market record comes from cache and never touches the results feed', async () => {
+  const store = createMemoryStore();
+  let memberCalls = 0;
+  const counted = {
+    ...store,
+    members: async (key) => {
+      memberCalls += 1;
+      return store.members(key);
+    },
+  };
+  const realFetch = globalThis.fetch;
+  let fetches = 0;
+  globalThis.fetch = async () => {
+    fetches += 1;
+    throw new Error('this test has no network');
+  };
+  try {
+    const first = await worker.fetch(new Request(`${ORIGIN}/api/ledger/markets`), { TIPSTER_STORE: counted });
+    const body = await first.json();
+    assert.equal(first.status, 200);
+    assert.deepEqual(body.markets, []);
+    assert.equal(body.settled, 0);
+    const afterFirst = memberCalls;
+    assert.ok(afterFirst >= 1);
+
+    const second = await worker.fetch(new Request(`${ORIGIN}/api/ledger/markets`), { TIPSTER_STORE: counted });
+    assert.equal(second.status, 200);
+    // Second read is answered from memory, without a settle or a Redis scan.
+    assert.equal(memberCalls, afterFirst);
+    assert.equal(fetches, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

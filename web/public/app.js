@@ -815,7 +815,8 @@ const marketRecordCache = { promise: null, rows: [] };
 
 function loadMarketRecords() {
   if (marketRecordCache.promise) return marketRecordCache.promise;
-  marketRecordCache.promise = api('/api/ledger')
+  // The cached market endpoint: no settle, no SportyBet call, just the record.
+  marketRecordCache.promise = api('/api/ledger/markets')
     .then((data) => {
       marketRecordCache.rows = Array.isArray(data?.markets) ? data.markets : [];
     })
