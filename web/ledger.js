@@ -22,6 +22,8 @@
  * settler writes.
  */
 
+import { marketKey, marketLabel } from './public/market-name.js';
+
 const KEY_PREFIX = 'sport-analyst:ledger';
 const DAYS_KEY = `${KEY_PREFIX}:days`;
 const SETTLE_AFTER_MS = 2.5 * 60 * 60 * 1000;
@@ -350,20 +352,32 @@ export function ledgerCsv(rows) {
  *   teams cannot be found
  */
 /** Settled record per market, so a leg on the card can show how that market
- * has actually behaved instead of only its price. Sorted by settled legs. */
+ * has actually behaved instead of only its price. Legs are grouped by base
+ * market (see market-name.js), because the book names the same market per
+ * team and a per-team count never reaches a usable sample. Sorted by settled
+ * legs. */
 export function marketRecord(rows, limit = 40) {
   const byMarket = new Map();
   for (const row of rows) {
     if (!STATS.includes(row.result) || !row.market) continue;
-    const current = byMarket.get(row.market) || { market: row.market, legs: 0, won: 0, fair: 0 };
+    const key = marketKey(row.market);
+    if (!key) continue;
+    const current = byMarket.get(key) || {
+      market: marketLabel(row.market),
+      key,
+      legs: 0,
+      won: 0,
+      fair: 0,
+    };
     current.legs += 1;
     current.won += row.result === 'won' ? 1 : 0;
     current.fair += Number(row.fair) || 0;
-    byMarket.set(row.market, current);
+    byMarket.set(key, current);
   }
   return [...byMarket.values()]
     .map((row) => ({
       market: row.market,
+      key: row.key,
       legs: row.legs,
       won: row.won,
       hitRate: round(row.won / row.legs),

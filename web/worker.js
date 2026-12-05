@@ -2780,7 +2780,7 @@ async function recordToLedger(env, input) {
 /** The card only needs the settled record per market, and it asks on every
  * render. Serve that from a cache that never settles anything: one Redis GET
  * after the first build of the window, one in-process read after that. */
-const MARKETS_CACHE_KEY = 'sport-analyst:cache:markets:v1';
+const MARKETS_CACHE_KEY = 'sport-analyst:cache:markets:v2';
 const MARKETS_MEMO_MS = 60_000;
 const MARKETS_REDIS_SECONDS = 600;
 

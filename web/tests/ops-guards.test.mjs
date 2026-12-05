@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import worker, { aiBudget, aiDailyCap, saferPick } from '../worker.js';
+import { marketRecord } from '../ledger.js';
+import { marketKey, marketLabel } from '../public/market-name.js';
 import { createMemoryStore } from '../tipsters.js';
 
 const ORIGIN = 'https://sport-analyst.example';
@@ -351,6 +353,39 @@ test('a plain result pick does not land in the half-time/full-time market', asyn
   assert.equal(leg.found, true);
   assert.equal(leg.market, '1X2');
   assert.equal(leg.price, 4.1);
+});
+
+test('the same market named per team lands in one bucket', () => {
+  assert.equal(marketKey('Paderborn Over/Under'), marketKey('Over/Under'));
+  assert.equal(marketKey('Bayern Munich Over/Under'), marketKey('Over/Under'));
+  assert.equal(marketKey('Over/Under (2.5)'), marketKey('Over/Under'));
+  assert.equal(marketLabel('Shakhtar D Over/Under'), 'Over/Under');
+  assert.equal(marketKey('Asian Handicap -3.5'), marketKey('Asian Handicap'));
+  assert.equal(marketKey('GG/NG'), 'gg/ng');
+});
+
+test('a longer base market is not folded into a shorter one', () => {
+  assert.notEqual(marketKey('1st Half Result or Match Result'), marketKey('Match result'));
+  assert.equal(marketLabel('Home Team to Win to Nil'), 'Home Team to Win to Nil');
+  assert.equal(marketLabel('Team Assists · Juventus 1+'), 'Team Assists');
+});
+
+test('the settled record merges names that only differ by team', () => {
+  const rows = [
+    { market: 'Over/Under', result: 'won', fair: 0.6 },
+    { market: 'Paderborn Over/Under', result: 'lost', fair: 0.5 },
+    { market: 'Bayern Munich Over/Under', result: 'won', fair: 0.7 },
+    { market: 'Asian Handicap -3.5', result: 'won', fair: 0.8 },
+    { market: 'Over/Under', result: 'pending', fair: 0.4 },
+  ];
+  const buckets = marketRecord(rows);
+  assert.equal(buckets.length, 2);
+  assert.equal(buckets[0].market, 'Over/Under');
+  assert.equal(buckets[0].key, 'over/under');
+  assert.equal(buckets[0].legs, 3);
+  assert.equal(buckets[0].won, 2);
+  assert.equal(buckets[1].market, 'Asian Handicap');
+  assert.equal(buckets[1].legs, 1);
 });
 
 test('a fixture that misses once is retried before the leg is called dead', async () => {
