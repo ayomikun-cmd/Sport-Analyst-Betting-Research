@@ -1,9 +1,70 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lagosDay, parseAskAdjust, parseAskBuildLeagues, parseAskBuildRequest } from '../worker.js';
+import worker, {
+  askBuildFixtureQuery,
+  lagosDay,
+  parseAskAdjust,
+  parseAskBuildLeagues,
+  parseAskBuildRequest,
+} from '../worker.js';
 
 const jsonResponse = (value, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+
+test('"this weekend" is the Saturday and Sunday of the current week', () => {
+  const thursday = parseAskBuildRequest('build 50 odds for this weekend', {
+    now: Date.parse('2026-12-03T12:00:00Z'),
+  });
+  assert.deepEqual([thursday.startDay, thursday.endDay], ['2026-12-05', '2026-12-06']);
+
+  const saturday = parseAskBuildRequest('build 50 odds for this weekend', {
+    now: Date.parse('2026-12-05T12:00:00Z'),
+  });
+  assert.deepEqual([saturday.startDay, saturday.endDay], ['2026-12-05', '2026-12-06']);
+
+  // Sunday is the weekend already under way, not six days ahead.
+  const sunday = parseAskBuildRequest('build 50 odds for this weekend', {
+    now: Date.parse('2026-12-06T12:00:00Z'),
+  });
+  assert.deepEqual([sunday.startDay, sunday.endDay], ['2026-12-06', '2026-12-06']);
+});
+
+test('"accuracy mode" scopes the build instead of naming a fixture', () => {
+  assert.equal(askBuildFixtureQuery('build me a 60 odds slip for this weekend in accuracy mode'), '');
+  const parsed = parseAskBuildRequest('build me a 60 odds slip for this weekend in accuracy mode', {
+    now: Date.parse('2026-12-03T12:00:00Z'),
+  });
+  assert.equal(parsed.target, 60);
+  assert.equal(parsed.profile, 'accuracy');
+  assert.deepEqual([parsed.startDay, parsed.endDay], ['2026-12-05', '2026-12-06']);
+
+  const fixture = askBuildFixtureQuery('build Arsenal v Chelsea at 20 odds');
+  assert.match(fixture, /arsenal/);
+  assert.match(fixture, /chelsea/);
+});
+
+test('without an AI key, a message that carries a target still builds', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('{}', { status: 503 });
+  try {
+    const response = await worker.fetch(
+      new Request('https://sa.test/api/ask', {
+        method: 'POST',
+        headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+        body: JSON.stringify({ question: 'i want a 60 odds accumulator for saturday' }),
+      }),
+      {},
+    );
+    const data = await response.json();
+    // The feeds are offline here, so the honest answer is a build that could not
+    // find priced fixtures - never the AI path.
+    assert.ok(!data.aiError, `expected a build, got ${data.aiError}`);
+    assert.match(String(data.error || ''), /priced markets|target/i);
+    assert.equal(response.status, 404);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 const LONGSHOT =
   'build a longshot accumulator between tuesday to thursday containing champions league games europa league championship conference league saudi league looking for a 90-120 odds';

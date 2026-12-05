@@ -1654,6 +1654,7 @@ const ASK_BUILD_VOCAB = new Set([
   'bigger',
   'push',
   'risk',
+  'mode',
   'low',
   'high',
   'big',
@@ -1665,7 +1666,7 @@ const ASK_BUILD_VOCAB = new Set([
   'mixed',
 ]);
 
-function askBuildFixtureQuery(question) {
+export function askBuildFixtureQuery(question) {
   return askTeamQuery(question)
     .split(' ')
     .filter((token) => token && !ASK_BUILD_VOCAB.has(token))
@@ -1716,10 +1717,12 @@ function askBuildDateRange(question, now = Date.now()) {
   if (/\bweekend\b/i.test(text)) {
     const today = lagosDay(now);
     const currentWeekday = new Date(`${today}T00:00:00Z`).getUTCDay();
-    const fridayOffset = (5 - currentWeekday + 7) % 7;
+    // Saturday-Sunday of the week we are in. Sunday is already the weekend
+    // that is under way, so it resolves to today rather than six days ahead.
+    const offset = currentWeekday === 0 ? 0 : 6 - currentWeekday;
     return {
-      startDay: addIsoDays(today, fridayOffset),
-      endDay: addIsoDays(today, fridayOffset + 2),
+      startDay: addIsoDays(today, offset),
+      endDay: addIsoDays(today, offset + (currentWeekday === 0 ? 0 : 1)),
     };
   }
 
@@ -2238,6 +2241,20 @@ async function handleAsk(request, env) {
 
   const fixture = selected ? { id: selected.id, name: selected.name, start: selected.start } : null;
   if (!aiConfigured(env)) {
+    // Nothing to narrate this with, but a target in the message is a build
+    // request: answer it from bookmaker prices instead of an AI error.
+    const fallbackTarget = askOddsTarget(question);
+    if (fallbackTarget >= 1.2) {
+      const result = await askBuildShortlist(request, env, {
+        target: fallbackTarget,
+        profile: 'accuracy',
+        sport: buildSport,
+        leagues: parseAskBuildLeagues(question).length ? parseAskBuildLeagues(question) : undefined,
+        ...askBuildDateRange(question),
+        day: String(body.day || '').slice(0, 10),
+      });
+      return json(result.payload, result.status);
+    }
     return json({ answer: null, aiError: 'ANTHROPIC_API_KEY is not configured', event: fixture });
   }
 
