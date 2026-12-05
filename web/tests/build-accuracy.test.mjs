@@ -78,6 +78,100 @@ test('a fresh build sentence does not inherit the previous slip frame', async ()
   }
 });
 
+test('a verbless build sentence with a follow-up word keeps its own target and range', () => {
+  const now = Date.parse('2026-12-03T12:00:00Z');
+  for (const [question, profile] of [
+    ['safest 60 odds football slip for this weekend', 'accuracy'],
+    ['safer 60 odds football slip for this weekend', undefined],
+    ['different picks, 60 odds football slip for this weekend', undefined],
+  ]) {
+    const parsed = parseAskBuildRequest(question, { now });
+    assert.ok(parsed, question);
+    assert.equal(parsed.target, 60, question);
+    assert.deepEqual([parsed.startDay, parsed.endDay], ['2026-12-05', '2026-12-06'], question);
+    assert.equal(parsed.profile, profile, question);
+    assert.equal(askBuildFixtureQuery(question), '', question);
+  }
+  // No target and no range stays a follow-up: the previous slip is adjusted.
+  assert.equal(parseAskBuildRequest('different picks', { now }), null);
+});
+
+test('"safest", "safer" and "different picks" sentences do not inherit the last slip frame', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('{}', { status: 503 });
+  try {
+    for (const question of [
+      'safest 60 odds football slip for this weekend',
+      'safer 60 odds football slip for this weekend',
+      'different picks, 60 odds football slip for this weekend',
+    ]) {
+      const response = await worker.fetch(
+        new Request('https://sa.test/api/ask', {
+          method: 'POST',
+          headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+          body: JSON.stringify({
+            question,
+            sport: 'football',
+            day: '2026-12-05',
+            lastBuild: {
+              target: 120,
+              startDay: '2026-12-05',
+              endDay: '2026-12-05',
+              sport: 'football',
+              profile: 'accuracy',
+            },
+          }),
+        }),
+        {},
+      );
+      const data = await response.json();
+      const parsed = parseAskBuildRequest(question);
+      const when =
+        parsed.startDay === parsed.endDay ? parsed.startDay : `${parsed.startDay} through ${parsed.endDay}`;
+      assert.match(String(data.error || ''), new RegExp(`from ${when}\\.`), question);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('a follow-up that names its own range is not built on the old dates', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('{}', { status: 503 });
+  try {
+    const question = 'safest picks this weekend';
+    // No target, so this is a follow-up - but the weekend in the sentence is
+    // the frame to use, not the previous slip's single day.
+    assert.equal(parseAskBuildRequest(question), null);
+    const response = await worker.fetch(
+      new Request('https://sa.test/api/ask', {
+        method: 'POST',
+        headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          question,
+          sport: 'football',
+          day: '2026-12-05',
+          lastBuild: {
+            target: 60,
+            startDay: '2026-12-05',
+            endDay: '2026-12-05',
+            sport: 'football',
+            profile: 'accuracy',
+          },
+        }),
+      }),
+      {},
+    );
+    const data = await response.json();
+    const parsed = parseAskBuildRequest('build 60 odds for this weekend');
+    const when =
+      parsed.startDay === parsed.endDay ? parsed.startDay : `${parsed.startDay} through ${parsed.endDay}`;
+    assert.match(String(data.error || ''), new RegExp(`from ${when}\\.`));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('without an AI key, a message that carries a target still builds', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response('{}', { status: 503 });

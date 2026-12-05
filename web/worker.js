@@ -1738,9 +1738,15 @@ function askBuildDateRange(question, now = Date.now()) {
 }
 
 export function parseAskBuildRequest(question, { now = Date.now() } = {}) {
-  if (!/\b(build|make|create|generate|give me)\b/i.test(question)) return null;
-  const target = askOddsTarget(question);
+  const text = String(question || '');
+  const hasVerb = /\b(build|make|create|generate|give me)\b/i.test(text);
+  const target = askOddsTarget(text);
   if (!(target >= 1.2 && target <= 5000)) return null;
+  // "safest 60 odds football slip for this weekend" is a build too: it carries
+  // its own target and range without a verb. Requiring the range keeps
+  // "different picks" (no target, no range) on the follow-up path.
+  const range = askBuildDateRange(text, now);
+  if (!hasVerb && !range) return null;
   const marketPreference = /\b(draw no bet|dnb)\b/i.test(question)
     ? 'draw-no-bet'
     : /\b(team to score|score a goal|to score a goal|1\+ goal)\b/i.test(question)
@@ -1748,8 +1754,8 @@ export function parseAskBuildRequest(question, { now = Date.now() } = {}) {
       : /\b(3|three) goals? in a row\b/i.test(question) && /\bno\b/i.test(question)
         ? 'three-in-a-row-no'
         : 'any';
-  const leagues = parseAskBuildLeagues(question);
-  const profile = /\b(accurate|accuracy|as accurate|safest|safe as possible|low risk|surest|bankers?)\b/i.test(question)
+  const leagues = parseAskBuildLeagues(text);
+  const profile = /\b(accurate|accuracy|as accurate|safest|safe as possible|low risk|surest|bankers?)\b/i.test(text)
     ? 'accuracy'
     : null;
   return {
@@ -1757,7 +1763,7 @@ export function parseAskBuildRequest(question, { now = Date.now() } = {}) {
     marketPreference,
     ...(leagues.length ? { leagues } : {}),
     ...(profile ? { profile } : {}),
-    ...askBuildDateRange(question, now),
+    ...(range || {}),
   };
 }
 
@@ -2129,12 +2135,20 @@ async function handleAsk(request, env) {
   const adjustment = !fixtureQuery && !buildRequest ? parseAskAdjust(question, body.lastBuild) : null;
   if (adjustment) {
     const last = body.lastBuild;
+    // A follow-up that names its own range or league ("safest picks this
+    // weekend") uses that frame, not the stale one from the previous slip.
+    const ownRange = askBuildDateRange(question) || {};
+    const ownLeagues = parseAskBuildLeagues(question);
     const result = await askBuildShortlist(request, env, {
       target: adjustment.target,
-      startDay: String(last.startDay || body.day || '').slice(0, 10),
-      endDay: String(last.endDay || last.startDay || body.day || '').slice(0, 10),
-      sport: String(last.sport || buildSport || 'football'),
-      leagues: Array.isArray(last.leagues) ? last.leagues.slice(0, 8) : undefined,
+      startDay: String(ownRange.startDay || last.startDay || body.day || '').slice(0, 10),
+      endDay: String(ownRange.endDay || last.endDay || last.startDay || body.day || '').slice(0, 10),
+      sport: String(mentionedSports[0] || last.sport || buildSport || 'football'),
+      leagues: ownLeagues.length
+        ? ownLeagues
+        : Array.isArray(last.leagues)
+          ? last.leagues.slice(0, 8)
+          : undefined,
       profile: adjustment.profile,
       excludeEventIds: adjustment.excludeEventIds,
     });
