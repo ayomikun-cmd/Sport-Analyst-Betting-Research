@@ -59,6 +59,16 @@ export function createRedisStore({ url, token, fetchImpl = globalThis.fetch }) {
     async list(key) {
       return ((await command('LRANGE', key, 0, -1)) || []).map((raw) => JSON.parse(raw));
     },
+    async setJsonEx(key, value, seconds) {
+      await command('SET', key, JSON.stringify(value), 'EX', String(Math.max(1, Math.round(seconds))));
+    },
+    /** Counts a call in a fixed window. The expiry is set on the first count so
+     * a daily budget resets by itself. */
+    async incr(key, ttlSeconds = null) {
+      const count = Number(await command('INCR', key));
+      if (count === 1 && ttlSeconds) await command('EXPIRE', key, String(Math.max(1, Math.round(ttlSeconds))));
+      return count;
+    },
   };
 }
 
@@ -87,6 +97,14 @@ export function createMemoryStore() {
     },
     async list(key) {
       return structuredClone(lists.get(key) || []);
+    },
+    async setJsonEx(key, value) {
+      values.set(key, structuredClone(value));
+    },
+    async incr(key) {
+      const next = (values.get(`incr:${key}`) || 0) + 1;
+      values.set(`incr:${key}`, next);
+      return next;
     },
   };
 }

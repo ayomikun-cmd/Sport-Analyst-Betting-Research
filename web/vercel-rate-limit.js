@@ -1,10 +1,15 @@
 import { createHash } from 'node:crypto';
 
 const WINDOW_SECONDS = 60;
+const DAY_SECONDS = 86_400;
+// The mint ceiling is daily: creating a code and re-pricing a slip both read
+// SportyBet's market trees, so one client cannot spend the whole upstream
+// budget in a single session.
 const RATE_LIMITS = {
-  API_RATE_LIMITER: 120,
-  AI_RATE_LIMITER: 10,
-  PUBLIC_RATE_LIMITER: 20,
+  API_RATE_LIMITER: { limit: 120 },
+  AI_RATE_LIMITER: { limit: 10 },
+  PUBLIC_RATE_LIMITER: { limit: 20 },
+  MINT_RATE_LIMITER: { limit: 60, windowSeconds: DAY_SECONDS },
 };
 
 const INCREMENT_SCRIPT =
@@ -74,9 +79,9 @@ export function createVercelRateLimiters(environment = process.env, fetchImpl = 
   if (!url || !token) throw new Error('Both Upstash Redis environment variables are required');
 
   return Object.fromEntries(
-    Object.entries(RATE_LIMITS).map(([namespace, limit]) => [
+    Object.entries(RATE_LIMITS).map(([namespace, { limit, windowSeconds }]) => [
       namespace,
-      createRedisRateLimiter({ url, token, namespace, limit, fetchImpl }),
+      createRedisRateLimiter({ url, token, namespace, limit, windowSeconds, fetchImpl }),
     ]),
   );
 }

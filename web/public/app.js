@@ -867,14 +867,13 @@ function renderAskThread() {
 function buildEditorHtml(build, messageIndex) {
   const picks = build.picks || [];
   return `<div class="build-editor" data-msg="${messageIndex}">
-    <div class="build-editor-head"><b>Your slip</b><span class="hint">${picks.length} legs · ${price(build.combined)} combined</span></div>
+    <div class="build-editor-head"><b>Your slip</b><span class="hint">${picks.length} legs · ${price(build.combined)} combined${movedCount(picks) ? ` · ${movedCount(picks)} price${movedCount(picks) === 1 ? '' : 's'} moved` : ''}</span></div>
     <ul class="build-editor-list">
       ${picks
         .map(
           (pick, index) => `<li>
-        <div class="be-leg"><b>${escapeHtml(pick.event)}</b><span class="hint">${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick || '')}${pick.stale ? ' · no longer priced' : ''}</span></div>
-        <span class="leg-price">${price(pick.price)}</span>
-        ${
+        <div class="be-leg"><b>${escapeHtml(pick.event)}</b><span class="hint">${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick || '')}${pick.stale ? ' · no longer priced' : ''}${pick.movedFrom ? ` · <span class="be-moved">was ${price(pick.movedFrom)}</span>` : ''}</span></div>
+        <span class="leg-price">${price(pick.price)}</span>        ${
           pick.alternatives?.length
             ? `<select class="select be-swap" data-be-swap="${index}" aria-label="Replace ${escapeHtml(pick.pick || 'pick')}"><option value="">Swap pick…</option>${pick.alternatives
                 .map(
@@ -896,6 +895,10 @@ function buildEditorHtml(build, messageIndex) {
         'Swaps and removals use the prices quoted above. SportyBet mints the code only when you ask for it.',
     )}</p>
   </div>`;
+}
+
+function movedCount(picks) {
+  return (picks || []).filter((pick) => pick.movedFrom).length;
 }
 
 function buildCombined(picks) {
@@ -924,14 +927,18 @@ async function repriceBuild(build) {
       }),
     });
     const rows = Array.isArray(data.legs) ? data.legs : [];
+    const before = build.picks.map((pick) => Number(pick.price));
+    const combinedBefore = Number(build.combined);
     build.picks = build.picks.map((pick, index) => {
       const row = rows[index];
       if (!row?.found) return { ...pick, sportySelection: null, alternatives: [], stale: true };
+      const previous = before[index];
       return {
         ...pick,
         market: row.market || pick.market,
         pick: row.pick || pick.pick,
         price: Number(row.price) || pick.price,
+        movedFrom: Number(row.price) && Number(row.price) !== previous ? previous : null,
         fair: Number.isFinite(row.fair) ? row.fair : pick.fair,
         oddsUpdated: row.oddsUpdated || pick.oddsUpdated,
         sportySelection: row.sportySelection || null,
@@ -941,9 +948,16 @@ async function repriceBuild(build) {
     });
     build.combined = buildCombined(build.picks);
     const missing = build.picks.filter((pick) => pick.stale).length;
+    const moved = build.picks.filter((pick) => pick.movedFrom).length;
+    const shift =
+      Math.abs(build.combined - combinedBefore) >= 0.005
+        ? ` Combined ${price(combinedBefore)} → ${price(build.combined)}.`
+        : '';
     build.editorStatus = missing
-      ? `Re-priced ${build.picks.length - missing} of ${build.picks.length} legs. ${missing} leg(s) are no longer priced by SportyBet — swap or remove them before creating a code.`
-      : `Re-priced ${build.picks.length} leg(s) at ${price(build.combined)}. Create a new code to match.`;
+      ? `Re-priced ${build.picks.length - missing} of ${build.picks.length} legs.${shift} ${missing} leg(s) are no longer priced by SportyBet — swap or remove them before creating a code.`
+      : moved
+        ? `${moved} leg${moved === 1 ? '' : 's'} moved since this slip was built.${shift} Re-priced at ${price(build.combined)}.`
+        : `Re-priced ${build.picks.length} leg(s) at ${price(build.combined)}. Nothing moved. Create a new code to match.`;
   } catch (error) {
     build.editorStatus = `${error.message} The prices shown are the ones quoted when the slip was built.`;
   } finally {

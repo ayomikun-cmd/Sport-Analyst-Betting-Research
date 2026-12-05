@@ -104,6 +104,7 @@ test('Vercel proxy passes paths, query strings, body, secrets, and trusted clien
         apiLimit: await env.API_RATE_LIMITER.limit({ key: 'client:/api/convert' }),
         aiLimit: env.AI_RATE_LIMITER,
         publicLimit: env.PUBLIC_RATE_LIMITER,
+        mintLimit: env.MINT_RATE_LIMITER,
         aiKey: env.ANTHROPIC_API_KEY,
         aiModel: env.ANTHROPIC_MODEL,
         oddsKey: env.ODDS_API_KEY,
@@ -134,6 +135,7 @@ test('Vercel proxy passes paths, query strings, body, secrets, and trusted clien
   assert.deepEqual(observed.apiLimit, { success: true });
   assert.ok(observed.aiLimit);
   assert.ok(observed.publicLimit);
+  assert.ok(observed.mintLimit);
   assert.equal(observed.aiKey, 'ai-test-key');
   assert.equal(observed.aiModel, 'test-model');
   assert.equal(observed.oddsKey, 'odds-test-key');
@@ -148,7 +150,7 @@ test('Worker health stays available and API routes fail closed without Vercel Re
   const healthBody = await health.json();
 
   assert.equal(health.status, 200);
-  assert.deepEqual(healthBody.rateLimiting, { api: false, ai: false, publicConversion: false });
+  assert.deepEqual(healthBody.rateLimiting, { api: false, ai: false, publicConversion: false, mint: false });
 
   const api = await worker.fetch(
     new Request(`${ORIGIN}/api/convert`, {

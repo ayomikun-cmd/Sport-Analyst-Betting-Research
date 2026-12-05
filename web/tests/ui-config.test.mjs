@@ -199,10 +199,11 @@ test('health reports which rate-limit bindings are configured', async () => {
     API_RATE_LIMITER: { limit: async () => ({ success: true }) },
     AI_RATE_LIMITER: {},
     PUBLIC_RATE_LIMITER: {},
+    MINT_RATE_LIMITER: {},
   });
   const body = await response.json();
 
-  assert.deepEqual(body.rateLimiting, { api: true, ai: true, publicConversion: true });
+  assert.deepEqual(body.rateLimiting, { api: true, ai: true, publicConversion: true, mint: true });
 });
 
 test('AI routes use the additional AI rate limit', async () => {

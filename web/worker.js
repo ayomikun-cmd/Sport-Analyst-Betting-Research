@@ -20,7 +20,7 @@ import Anthropic from '@anthropic-ai/sdk';
  */
 
 import { createTipsterService, monthStart, storeFromEnv } from './tipsters.js';
-import { createLedger, ledgerCsv } from './ledger.js';
+import { createLedger, ledgerCsv, ledgerDay } from './ledger.js';
 
 const ESPN_BASE = 'https://site.api.espn.com/apis/site/v2/sports';
 const ODDS_BASE = 'https://api.the-odds-api.com/v4';
@@ -1374,6 +1374,29 @@ function aiModel(env) {
   return env?.ANTHROPIC_MODEL || CLAUDE_MODEL;
 }
 
+/** Optional daily ceiling on AI calls (AI_DAILY_CAP). Unset or 0 leaves it off,
+ * so nothing changes until the key is added. The counter lives in the same
+ * Upstash database as the rate limits and resets with the Lagos day. */
+export function aiDailyCap(env) {
+  const cap = Number(env?.AI_DAILY_CAP);
+  return Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 0;
+}
+
+export async function aiBudget(env) {
+  const cap = aiDailyCap(env);
+  if (!cap) return { allowed: true, cap: 0, used: null };
+  const store = storeFromEnv(env);
+  if (!store?.incr) return { allowed: true, cap, used: null };
+  try {
+    const used = await store.incr(`sport-analyst:ai:day:${ledgerDay(Date.now())}`, 2 * 86_400);
+    return { allowed: Number(used) <= cap, cap, used: Number(used) };
+  } catch (error) {
+    // A budget counter outage must not take narration down with it.
+    logError('AI budget counter failed:', error);
+    return { allowed: true, cap, used: null };
+  }
+}
+
 /** One Claude request: `system` is the fixed instruction block, `messages`
  * alternate user/assistant. Returns the reply text or throws. */
 export async function claudeText(env, { system, messages, maxTokens = 4000, effort = 'medium' }) {
@@ -1385,15 +1408,34 @@ export async function claudeText(env, { system, messages, maxTokens = 4000, effo
     // Resolve fetch per call so the serverless runtime (and tests) supply it.
     fetch: (...args) => globalThis.fetch(...args),
   });
-  const response = await client.beta.messages.create({
-    model: aiModel(env),
-    max_tokens: maxTokens,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    output_config: { effort },
-    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
-    messages,
-  });
+  const budget = await aiBudget(env);
+  if (!budget.allowed) {
+    throw new Error(
+      `The daily AI budget (${budget.cap} calls) is used up. Narration resumes after midnight Lagos time.`,
+    );
+  }
+  const ask = (model) =>
+    client.beta.messages.create({
+      model,
+      max_tokens: maxTokens,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      output_config: { effort },
+      system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+      messages,
+    });
+  let response;
+  try {
+    response = await ask(aiModel(env));
+  } catch (error) {
+    // When the primary model is overloaded or rate limited, retry once on the
+    // cheaper model if one is configured (ANTHROPIC_FALLBACK_MODEL).
+    const fallback = env?.ANTHROPIC_FALLBACK_MODEL;
+    const status = Number(error?.status || error?.statusCode || 0);
+    if (!fallback || fallback === aiModel(env) || ![429, 500, 503, 529].includes(status)) throw error;
+    logError('Primary AI model failed, retrying on the fallback:', error);
+    response = await ask(fallback);
+  }
   if (response.stop_reason === 'refusal') throw new Error('The model declined this request');
   const text = (response.content || [])
     .filter((block) => block.type === 'text')
@@ -2425,6 +2467,75 @@ async function handleTipsters(request, env, pathname) {
     return json({ error: String(error?.message || 'That did not work.') }, 400);
   }
   return json({ error: 'Not found' }, 404);
+}
+
+/* ------------------------------------------------------------- canary */
+
+/** Probes the three upstream shapes the app depends on and reports what
+ * degraded. SportyBet's endpoints are undocumented, so a silent change (an
+ * empty feed, a tree with no markets, a results list that stops paging) is the
+ * failure mode that reaches users first. */
+async function handleCanary(request, env) {
+  if (!env.CRON_SECRET || request.headers.get('authorization') !== `Bearer ${env.CRON_SECRET}`) {
+    return json({ error: 'Not allowed' }, 401);
+  }
+  const checks = [];
+  const probe = async (name, run) => {
+    const started = Date.now();
+    try {
+      const detail = await run();
+      checks.push({ name, ok: true, ms: Date.now() - started, detail });
+    } catch (error) {
+      checks.push({ name, ok: false, ms: Date.now() - started, error: String(error?.message || error) });
+    }
+  };
+  let fixture = null;
+  await probe('feed', async () => {
+    const { events } = await loadEvents(env, 'epl');
+    const listed = (events || []).filter((event) => !event.completed);
+    const priced = listed.filter(isPricedEvent);
+    if (listed.length < 3) throw new Error(`EPL feed returned ${listed.length} fixture(s)`);
+    if (!priced.length) throw new Error('EPL feed has no priced fixture');
+    fixture = priced[0];
+    return `${listed.length} listed, ${priced.length} priced`;
+  });
+  await probe('tree', async () => {
+    if (!fixture) throw new Error('No fixture from the feed to probe');
+    const id = String(fixture.id || '').replace(/^sporty:/, '');
+    if (!/^sr:match:\d{3,}$/.test(id)) throw new Error(`Unexpected fixture id ${fixture.id}`);
+    const tree = await sportyEventTree(id);
+    const markets = (tree || []).filter((market) => (market.outcomes || []).length);
+    const outcomes = markets.reduce((total, market) => total + market.outcomes.length, 0);
+    if (markets.length < 5) throw new Error(`Only ${markets.length} priced market(s) on ${fixture.name}`);
+    return `${markets.length} markets, ${outcomes} outcomes on ${fixture.name}`;
+  });
+  await probe('results', async () => {
+    const end = Date.now();
+    const rows = await fetchSportyResults(end - 3 * 86_400_000, end);
+    if (!Array.isArray(rows) || rows.length < 20) {
+      throw new Error(`Results list returned ${Array.isArray(rows) ? rows.length : 0} row(s) in the last 3 days`);
+    }
+    return `${rows.length} result row(s) in the last 3 days`;
+  });
+  const failed = checks.filter((check) => !check.ok);
+  const ok = failed.length === 0;
+  let alerted = null;
+  if (!ok && env.CANARY_WEBHOOK_URL) {
+    try {
+      const res = await fetchWithTimeout(env.CANARY_WEBHOOK_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          text: `Sport Analyst canary failed: ${failed.map((check) => `${check.name} (${check.error})`).join('; ')}`,
+        }),
+      });
+      alerted = res.ok;
+    } catch (error) {
+      logError('Canary webhook failed:', error);
+      alerted = false;
+    }
+  }
+  return json({ ok, checks, alerted, checkedAt: new Date().toISOString() }, ok ? 200 : 503);
 }
 
 /* ---------------------------------------------------- prediction ledger */
@@ -7319,6 +7430,28 @@ async function route(request, env) {
         return rateLimitError('The research service is busy. Please wait a minute before trying again.');
       }
     }
+
+    // Minting is the expensive path: /api/build scans leagues and every
+    // /api/rebuild or /api/reprice call reads SportyBet market trees. A daily
+    // per-client ceiling keeps one busy tab from exhausting that budget.
+    const usesMintLimit = ['/api/build', '/api/rebuild', '/api/reprice'].includes(pathname);
+    if (usesMintLimit && env.REQUIRE_RATE_LIMITING && !env.MINT_RATE_LIMITER) {
+      return rateLimitUnavailable('Mint rate limiting is not configured. Please try again later.');
+    }
+    if (usesMintLimit && env.MINT_RATE_LIMITER) {
+      let success;
+      try {
+        ({ success } = await env.MINT_RATE_LIMITER.limit({ key: `mint:${client}` }));
+      } catch (error) {
+        logError('Mint rate limiter failed:', error);
+        return rateLimitUnavailable('Mint rate limiting is temporarily unavailable. Please try again later.');
+      }
+      if (!success) {
+        return rateLimitError(
+          'Today’s slip-building limit is used up. Building and re-pricing reset at midnight Lagos time.',
+        );
+      }
+    }
   }
 
   if (request.method === 'OPTIONS' && pathname.startsWith('/api/')) {
@@ -7338,6 +7471,7 @@ async function route(request, env) {
         api: Boolean(env.API_RATE_LIMITER),
         ai: Boolean(env.AI_RATE_LIMITER),
         publicConversion: Boolean(env.PUBLIC_RATE_LIMITER),
+        mint: Boolean(env.MINT_RATE_LIMITER),
       },
       oddsProvider: 'sportybet',
       extraBooks: env.ODDS_API_KEY ? 'the-odds-api' : null,
@@ -7350,6 +7484,7 @@ async function route(request, env) {
     });
   }
 
+  if (pathname === '/api/canary' && request.method === 'GET') return handleCanary(request, env);
   if (pathname === '/api/odds' && request.method === 'GET') return handleOdds(url, env);
   if (pathname === '/api/research' && request.method === 'POST') return handleResearch(request, env);
   if (pathname === '/api/convert' && request.method === 'POST') return handleConvert(request);
