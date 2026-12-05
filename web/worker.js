@@ -5391,9 +5391,16 @@ async function handleReprice(request) {
   // The safer twin keeps each fixture but swaps in its most likely priced
   // outcome, within a band that excludes both longshots and near-certainties
   // the book will not offer a usable price on.
+  // Mainstream families only: the book's exotic trees ("a team to score twice
+  // in a row", corners in a half) also contain near-certain outcomes, but a
+  // slip of those is not what "safer" should mean.
+  const SAFE_MARKET =
+    /^(1x2|match result|full time result|double chance|draw no bet|over\/under|asian over\/under|both teams to score|total)/i;
   const safestPick = (tree) => {
     let best = null;
     for (const market of tree || []) {
+      const desc = String(market.desc || '');
+      if (!SAFE_MARKET.test(desc) || desc.length > 48) continue;
       const outcomes = market.outcomes || [];
       if (outcomes.length < 2) continue;
       const probabilities = marketFair(market);
@@ -5402,7 +5409,7 @@ async function handleReprice(request) {
         const fair = Number(probabilities[index]);
         const price = Number(row.odds);
         if (!Number.isFinite(fair) || !Number.isFinite(price)) return;
-        if (fair < 0.55 || fair > 0.95 || price < 1.05) return;
+        if (fair < 0.55 || fair > 0.9 || price < 1.08) return;
         if (!best || fair > best.fair) best = { market, outcome: row, fair };
       });
     }
