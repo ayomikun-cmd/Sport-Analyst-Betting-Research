@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import worker, { aiBudget, aiDailyCap } from '../worker.js';
+import worker, { aiBudget, aiDailyCap, saferPick } from '../worker.js';
 import { createMemoryStore } from '../tipsters.js';
 
 const ORIGIN = 'https://sport-analyst.example';
@@ -145,4 +145,80 @@ test('the market record comes from cache and never touches the results feed', as
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+// Both safer paths resolve through saferPick, so they cannot drift apart.
+function pricedTree() {
+  return [
+    {
+      id: '1',
+      desc: '1X2',
+      outcomes: [
+        { id: '1', desc: 'Home', odds: 2.4 },
+        { id: '2', desc: 'Draw', odds: 3.4 },
+        { id: '3', desc: 'Away', odds: 2.9 },
+      ],
+    },
+    {
+      id: '10',
+      desc: 'Double Chance',
+      outcomes: [
+        { id: '9', desc: 'Home or Draw', odds: 1.42 },
+        { id: '10', desc: 'Home or Away', odds: 1.3 },
+        { id: '11', desc: 'Draw or Away', odds: 1.55 },
+      ],
+    },
+    {
+      id: '18',
+      desc: 'Over/Under',
+      total: 2.5,
+      outcomes: [
+        { id: '12', desc: 'Over 2.5', odds: 1.95 },
+        { id: '13', desc: 'Under 2.5', odds: 1.85 },
+      ],
+    },
+    {
+      id: '18',
+      desc: 'Over/Under',
+      total: 1.5,
+      outcomes: [
+        { id: '14', desc: 'Over 1.5', odds: 1.28 },
+        { id: '15', desc: 'Under 1.5', odds: 3.6 },
+      ],
+    },
+    {
+      id: '999',
+      desc: 'Away Team To Score 2 or More Goals in a Row',
+      outcomes: [
+        { id: '90', desc: 'No', odds: 1.06 },
+        { id: '91', desc: 'Yes', odds: 8 },
+      ],
+    },
+  ];
+}
+
+test('cover mode swaps to a market that contains the pick the book leans against', () => {
+  const tree = pricedTree();
+  const pick = saferPick({ eventId: 'sporty:sr:match:1', market: '1X2', selection: 'Away' }, tree);
+  assert.equal(pick.market.desc, 'Double Chance');
+  assert.equal(pick.outcome.desc, 'Draw or Away');
+  assert.ok(pick.fair > 0 && pick.fair < 1);
+  assert.equal(pick.sourceSelection.outcomeId, '11');
+});
+
+test('cover mode leaves an already-favoured pick alone', () => {
+  const tree = pricedTree();
+  const pick = saferPick({ eventId: 'sporty:sr:match:1', market: '1X2', selection: 'Home' }, tree);
+  assert.equal(pick, null);
+});
+
+test('mostLikely mode steps to a mainstream pick and never to an exotic market', () => {
+  const tree = pricedTree();
+  const pick = saferPick({ eventId: 'sporty:sr:match:1', market: '1X2', pick: 'Home' }, tree, {
+    mode: 'mostLikely',
+  });
+  assert.ok(pick, 'a wider mode still finds a safer priced pick');
+  assert.notEqual(pick.market.desc, 'Away Team To Score 2 or More Goals in a Row');
+  assert.ok(pick.fair >= 0.55 && pick.fair <= 0.9);
+  assert.ok(pick.outcome.odds >= 1.08);
 });

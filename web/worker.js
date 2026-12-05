@@ -5430,31 +5430,6 @@ async function handleReprice(request) {
   // The safer twin keeps each fixture but swaps in its most likely priced
   // outcome, within a band that excludes both longshots and near-certainties
   // the book will not offer a usable price on.
-  // Mainstream families only: the book's exotic trees ("a team to score twice
-  // in a row", corners in a half) also contain near-certain outcomes, but a
-  // slip of those is not what "safer" should mean.
-  const SAFE_MARKET =
-    /^(1x2|match result|full time result|double chance|draw no bet|over\/under|asian over\/under|both teams to score|total)/i;
-  const safestPick = (tree) => {
-    let best = null;
-    for (const market of tree || []) {
-      const desc = String(market.desc || '');
-      if (!SAFE_MARKET.test(desc) || desc.length > 48) continue;
-      const outcomes = market.outcomes || [];
-      if (outcomes.length < 2) continue;
-      const probabilities = marketFair(market);
-      if (!probabilities) continue;
-      outcomes.forEach((row, index) => {
-        const fair = Number(probabilities[index]);
-        const price = Number(row.odds);
-        if (!Number.isFinite(fair) || !Number.isFinite(price)) return;
-        if (fair < 0.55 || fair > 0.9 || price < 1.08) return;
-        if (!best || fair > best.fair) best = { market, outcome: row, fair };
-      });
-    }
-    return best;
-  };
-
   const trees = new Map();
   const repriced = [];
   for (const leg of legs) {
@@ -5473,7 +5448,14 @@ async function handleReprice(request) {
       }
       trees.set(id, tree);
     }
-    const matched = safer ? safestPick(tree) : ticketMarket(tree, { market: leg.market, selection: leg.pick });
+    // Same rule as the accuracy builder, in its wider mode; a leg that is
+    // already the safest pick is simply re-priced.
+    const exact = ticketMarket(tree, { market: leg.market, selection: leg.pick });
+    const matched = safer
+      ? saferPick({ eventId: leg.eventId, market: leg.market, pick: leg.pick }, tree, {
+          mode: 'mostLikely',
+        }) || exact
+      : exact;
     if (!matched) {
       repriced.push({ found: false, reason: 'That market or pick is no longer listed' });
       continue;
@@ -6808,11 +6790,28 @@ export function conversionEnvelope({
 }
 
 /**
+ * The one safer-pick rule, shared by accuracy builds and the editor's
+ * "Make it safer" so the two can never disagree.
+ *
+ * `cover` (builds) only swaps to a market that contains the original pick and
+ * only when the book leans against that pick. `mostLikely` also allows the
+ * editor to step to the fixture's most likely mainstream pick when the current
+ * one is already the favoured side. Both return { market, outcome, fair,
+ * sourceSelection, reason } with fair as a 0..1 probability, or null.
+ */
+export function saferPick(leg, tree, { mode = 'cover' } = {}) {
+  const wanted = { ...leg, selection: leg.selection ?? leg.pick };
+  const cover = coverPick(wanted, tree);
+  if (cover) return cover;
+  return mode === 'mostLikely' ? mostLikelyPick(tree, wanted) : null;
+}
+
+/**
  * The safer version of a pick the book itself leans against. Returns null when
  * the pick is already the favoured side or no strictly safer market is priced.
  * Only markets whose safer option is a genuine superset are offered.
  */
-function saferOption(leg, tree) {
+function coverPick(leg, tree) {
   const found = ticketMarket(tree, leg);
   if (!found) return null;
   const { market, outcome } = found;
@@ -6834,10 +6833,9 @@ function saferOption(leg, tree) {
     const targetFair = marketFair(targetMarket);
     const index = targetMarket.outcomes.indexOf(targetOutcome);
     return {
-      market: targetMarket.desc,
-      selection: targetOutcome.desc,
-      odds: targetOutcome.odds,
-      fair: targetFair ? Number(targetFair[index].toFixed(4)) : null,
+      market: targetMarket,
+      outcome: targetOutcome,
+      fair: targetFair && Number.isFinite(targetFair[index]) ? targetFair[index] : null,
       sourceSelection: {
         eventId: String(leg.eventId || ''),
         marketId: String(targetMarket.id),
@@ -6949,6 +6947,40 @@ function saferOption(leg, tree) {
   return null;
 }
 
+/** The most likely priced pick across the mainstream market families, used when
+ * the current pick is already the favoured side and there is nothing to cover.
+ * Exotic trees also hold near-certain outcomes; a slip of those is not safer. */
+function mostLikelyPick(tree) {
+  const SAFE_MARKET =
+    /^(1x2|match result|full time result|double chance|draw no bet|over\/under|asian over\/under|both teams to score|total)/i;
+  let best = null;
+  for (const market of tree || []) {
+    const desc = String(market.desc || '');
+    if (!SAFE_MARKET.test(desc) || desc.length > 48) continue;
+    const outcomes = market.outcomes || [];
+    if (outcomes.length < 2) continue;
+    const probabilities = marketFair(market);
+    if (!probabilities) continue;
+    outcomes.forEach((row, index) => {
+      const fair = Number(probabilities[index]);
+      const price = Number(row.odds);
+      if (!Number.isFinite(fair) || !Number.isFinite(price)) return;
+      if (fair < 0.55 || fair > 0.9 || price < 1.08) return;
+      if (!best || fair > best.fair) best = { market, outcome: row, fair };
+    });
+  }
+  if (!best) return null;
+  return {
+    ...best,
+    sourceSelection: {
+      marketId: String(best.market.id),
+      specifier: best.market.specifier ?? null,
+      outcomeId: String(best.outcome.id),
+    },
+    reason: `${best.outcome.desc} is the most likely priced pick on this fixture (${(best.fair * 100).toFixed(0)}% on the book's own de-vig).`,
+  };
+}
+
 async function handleTrim(request) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   let body;
@@ -7043,17 +7075,18 @@ async function handleTrim(request) {
       if (!tree) return leg;
       let option;
       try {
-        option = saferOption(leg, tree);
+        option = saferPick(leg, tree);
       } catch {
         option = null;
       }
-      if (!option || !option.odds || option.odds <= 1 || option.odds === leg.odds) return leg;
+      const optionOdds = Number(option?.outcome?.odds);
+      if (!option || !Number.isFinite(optionOdds) || optionOdds <= 1 || optionOdds === leg.odds) return leg;
       return {
         ...leg,
-        market: option.market,
-        selection: option.selection,
-        odds: option.odds,
-        implied: 1 / option.odds,
+        market: option.market.desc,
+        selection: option.outcome.desc,
+        odds: optionOdds,
+        implied: 1 / optionOdds,
         sourceSelection: option.sourceSelection,
         from: {
           market: leg.market,
