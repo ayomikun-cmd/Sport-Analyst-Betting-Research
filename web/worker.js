@@ -6069,13 +6069,76 @@ function matchingOutcome(market, selection) {
   );
 }
 
+// A saved slip stores only the market and pick names, so a re-price has to find
+// them again in a tree the book may have relabelled since. Generic picks (Yes,
+// No, Over 2.5, Home) are too common to search for by name alone; a team name
+// is not.
+const GENERIC_PICKS = new Set([
+  'yes',
+  'no',
+  'home',
+  'away',
+  'draw',
+  '1',
+  'x',
+  '2',
+  'home or draw',
+  'draw or away',
+  'home or away',
+  'over',
+  'under',
+]);
+
+function isDistinctivePick(text) {
+  const key = outcomeKey(text);
+  if (!key || key.length < 4 || GENERIC_PICKS.has(key)) return false;
+  return !/^(over|under)\b/.test(key);
+}
+
 function ticketMarket(tree, leg) {
+  const selection = leg.selection ?? leg.pick;
   const id = leg.marketId ? String(leg.marketId) : null;
-  const pool = id
-    ? tree.filter((market) => market.id === id)
-    : tree.filter((market) => outcomeKey(market.desc) === outcomeKey(leg.market));
-  for (const market of pool) {
-    const outcome = matchingOutcome(market, leg.selection);
+  if (id) {
+    for (const market of tree.filter((node) => node.id === id)) {
+      const outcome = matchingOutcome(market, selection);
+      if (outcome) return { market, outcome };
+    }
+  }
+  const wanted = outcomeKey(leg.market);
+  if (wanted) {
+    // Exact market name first, then a market whose name contains it (the book
+    // labels some trees "Match result - <team>" and keeps the plain name on
+    // others), so the pick is never matched in the wrong family by accident.
+    const exact = tree.filter((market) => outcomeKey(market.desc) === wanted);
+    for (const market of exact) {
+      const outcome = matchingOutcome(market, selection);
+      if (outcome) return { market, outcome };
+    }
+    const near = tree
+      .filter((market) => {
+        const desc = outcomeKey(market.desc);
+        return desc && desc !== wanted && (desc.includes(wanted) || wanted.includes(desc));
+      })
+      .sort((a, b) => outcomeKey(b.desc).length - outcomeKey(a.desc).length);
+    for (const market of near) {
+      const outcome = matchingOutcome(market, selection);
+      if (outcome) return { market, outcome };
+    }
+  }
+  // Last resort for a relabelled market: search by the pick itself, but only
+  // when it names something specific, and prefer markets whose name shares a
+  // word with the stored one.
+  if (!isDistinctivePick(selection)) return null;
+  const words = new Set(wanted.split(/[^a-z0-9]+/).filter(Boolean));
+  const ranked = [...tree].sort((a, b) => {
+    const score = (market) =>
+      outcomeKey(market.desc)
+        .split(/[^a-z0-9]+/)
+        .filter((word) => words.has(word)).length;
+    return score(b) - score(a);
+  });
+  for (const market of ranked) {
+    const outcome = matchingOutcome(market, selection);
     if (outcome) return { market, outcome };
   }
   return null;

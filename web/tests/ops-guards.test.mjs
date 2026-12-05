@@ -222,3 +222,68 @@ test('mostLikely mode steps to a mainstream pick and never to an exotic market',
   assert.ok(pick.fair >= 0.55 && pick.fair <= 0.9);
   assert.ok(pick.outcome.odds >= 1.08);
 });
+
+// A saved slip keeps only names, so a re-price has to find the market again
+// even when the book labels it differently that day.
+function treeResponse(markets) {
+  return new Response(JSON.stringify({ data: { markets } }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+async function repriceLeg(markets, leg) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => treeResponse(markets);
+  try {
+    const response = await worker.fetch(
+      new Request(`${ORIGIN}/api/reprice`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({ legs: [leg] }),
+      }),
+      {},
+    );
+    return (await response.json()).legs[0];
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+test('a team-name pick still matches when the market has been relabelled', async () => {
+  const leg = await repriceLeg(
+    [
+      {
+        id: '101',
+        desc: 'Match result - Juventus',
+        specifier: '',
+        outcomes: [
+          { id: '1', desc: 'Juventus', odds: 1.34 },
+          { id: '2', desc: 'Hapoel Be`er Sheva', odds: 8.5 },
+        ],
+      },
+    ],
+    { eventId: 'sporty:sr:match:74173100', market: 'Match result', pick: 'Juventus' },
+  );
+  assert.equal(leg.found, true);
+  assert.equal(leg.pick, 'Juventus');
+  assert.equal(leg.price, 1.34);
+});
+
+test('a generic pick is not matched across unrelated markets', async () => {
+  const leg = await repriceLeg(
+    [
+      {
+        id: '29',
+        desc: 'GG/NG',
+        specifier: '',
+        outcomes: [
+          { id: '1', desc: 'Yes', odds: 1.8 },
+          { id: '2', desc: 'No', odds: 2.0 },
+        ],
+      },
+    ],
+    { eventId: 'sporty:sr:match:74173199', market: 'Both halves over 0.5', pick: 'Yes' },
+  );
+  assert.equal(leg.found, false);
+});
