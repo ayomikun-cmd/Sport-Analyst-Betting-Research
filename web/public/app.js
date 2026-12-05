@@ -868,12 +868,20 @@ function renderAskThread() {
           const label = role === 'user' ? 'you' : 'Sport Analyst';
           const build = message.build;
           const trim = message.trim;
+          // A shared slip is a snapshot of someone else's quote: it was never
+          // built here, so it has no target verdict or option count to report,
+          // and nothing on it can be edited or re-priced.
+          const targetMet = Number(build?.combined) >= Number(build?.target);
+          const verdict = build?.shared
+            ? `quoted snapshot · ${build.picks?.length || 0} legs${build.target ? ` · target ${price(build.target)} ${targetMet ? 'met' : 'not reached'} at share time` : ''}`
+            : `combined odds · ${build?.reachedTarget ? 'target met' : 'target not reached'} · ${build?.considered || 0} options checked`;
           const buildHtml = build
             ? `
-      <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span><span class="tag good">${build.picks?.length || 0} picks</span><span class="tag">target ${price(build.target)}</span></div>
-      <div class="verdict"><b>${price(build.combined)}</b><span>combined odds · ${build.reachedTarget ? 'target met' : 'target not reached'} · ${build.considered || 0} options checked</span></div>
+      <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span><span class="tag good">${build.picks?.length || 0} picks</span>${build.shared && !build.target ? '<span class="tag">read-only</span>' : `<span class="tag">target ${price(build.target)}</span>`}</div>
+      <div class="verdict"><b>${price(build.combined)}</b><span>${verdict}</span></div>
       ${build.picks?.length ? buildLegsHtml(build, messageIndex) : ''}
-      ${build.picks?.length ? `<div class="build-actions"><button class="btn btn-ghost btn-sm" type="button" data-edit-build="${messageIndex}">${build.editing ? 'Hide editor' : 'Edit manually'}</button><button class="btn btn-ghost btn-sm" type="button" data-share-build="${messageIndex}">Share</button><span class="hint">Remove a leg, or swap in another priced pick on the same game.</span></div>` : ''}
+      ${build.shared && build.picks?.length ? '<div class="build-actions"><span class="hint">Shared slip — a read-only snapshot of the prices when it was shared, not live odds.</span></div>' : ''}
+      ${build.picks?.length && !build.shared ? `<div class="build-actions"><button class="btn btn-ghost btn-sm" type="button" data-edit-build="${messageIndex}">${build.editing ? 'Hide editor' : 'Edit manually'}</button><button class="btn btn-ghost btn-sm" type="button" data-share-build="${messageIndex}">Share</button><span class="hint">Remove a leg, or swap in another priced pick on the same game.</span></div>` : ''}
       ${build.editing ? buildEditorHtml(build, messageIndex) : ''}
       ${build.bookingCode ? `<div class="booking-result"><div><span class="booking-label">Verified SportyBet booking code</span><strong class="booking-code">${escapeHtml(build.bookingCode.code)}</strong></div><div class="row"><button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(build.bookingCode.code)}">Copy code</button><a class="btn btn-red btn-sm" href="${escapeHtml(build.bookingCode.url)}" target="_blank" rel="noopener noreferrer">Open on SportyBet ↗</a></div></div>` : ''}
       ${build.bookingCodeMessage ? `<p class="booking-note">${escapeHtml(build.bookingCodeMessage)}</p>` : ''}
