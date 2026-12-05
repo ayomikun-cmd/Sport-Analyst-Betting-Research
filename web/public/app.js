@@ -957,6 +957,7 @@ async function repriceBuild(build, { safer = false } = {}) {
         safer,
         legs: build.picks.map((pick) => ({
           eventId: pick.eventId,
+          event: pick.event,
           market: pick.market,
           pick: pick.pick,
         })),

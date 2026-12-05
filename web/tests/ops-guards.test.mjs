@@ -287,3 +287,68 @@ test('a generic pick is not matched across unrelated markets', async () => {
   );
   assert.equal(leg.found, false);
 });
+
+const RESULT_TREE = [
+  {
+    id: '18',
+    desc: '1X2',
+    specifier: '',
+    outcomes: [
+      { id: '1', desc: 'Home', odds: 8.25 },
+      { id: '2', desc: 'Draw', odds: 4.1 },
+      { id: '3', desc: 'Away', odds: 1.38 },
+    ],
+  },
+  {
+    id: '101',
+    desc: '1st Half Result or Match Result',
+    specifier: '',
+    outcomes: [
+      { id: '4', desc: 'Home', odds: 3.9 },
+      { id: '5', desc: 'Draw', odds: 2.0 },
+      { id: '6', desc: 'Away', odds: 1.5 },
+    ],
+  },
+  {
+    id: '102',
+    desc: 'Team Assists',
+    specifier: '',
+    outcomes: [
+      { id: '7', desc: 'Juventus 1+', odds: 1.18 },
+      { id: '8', desc: 'Hapoel Be`er Sheva 1+', odds: 1.9 },
+    ],
+  },
+];
+
+test('a team-name result pick resolves to its side of the result market', async () => {
+  const leg = await repriceLeg(RESULT_TREE, {
+    eventId: 'sporty:sr:match:74173177',
+    event: 'Hapoel Be`er Sheva FC vs Juventus',
+    market: 'Match result',
+    pick: 'Juventus',
+  });
+  assert.equal(leg.found, true);
+  assert.equal(leg.market, '1X2');
+  assert.equal(leg.pick, 'Away');
+  assert.equal(leg.price, 1.38);
+});
+
+test('without the fixture, a team-name pick is left unmatched rather than guessed', async () => {
+  const leg = await repriceLeg(RESULT_TREE, {
+    eventId: 'sporty:sr:match:74173178',
+    market: 'Match result',
+    pick: 'Juventus',
+  });
+  assert.equal(leg.found, false);
+});
+
+test('a plain result pick does not land in the half-time/full-time market', async () => {
+  const leg = await repriceLeg(RESULT_TREE, {
+    eventId: 'sporty:sr:match:74173179',
+    market: 'Match result',
+    pick: 'Draw',
+  });
+  assert.equal(leg.found, true);
+  assert.equal(leg.market, '1X2');
+  assert.equal(leg.price, 4.1);
+});

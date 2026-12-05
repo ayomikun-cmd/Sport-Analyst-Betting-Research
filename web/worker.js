@@ -5421,6 +5421,9 @@ async function handleReprice(request) {
     eventId: String(row?.eventId || ''),
     market: String(row?.market || '').slice(0, 80),
     pick: String(row?.pick || '').slice(0, 80),
+    // Kept for the team-name result markets, so a relabelled tree can still be
+    // resolved through the fixture's own sides.
+    event: String(row?.event || '').slice(0, 120),
   }));
   const nativeId = (eventId) => {
     const id = eventId.startsWith('sporty:') ? eventId.slice('sporty:'.length) : eventId;
@@ -5450,9 +5453,9 @@ async function handleReprice(request) {
     }
     // Same rule as the accuracy builder, in its wider mode; a leg that is
     // already the safest pick is simply re-priced.
-    const exact = ticketMarket(tree, { market: leg.market, selection: leg.pick });
+    const exact = ticketMarket(tree, { market: leg.market, selection: leg.pick, event: leg.event });
     const matched = safer
-      ? saferPick({ eventId: leg.eventId, market: leg.market, pick: leg.pick }, tree, {
+      ? saferPick({ eventId: leg.eventId, event: leg.event, market: leg.market, pick: leg.pick }, tree, {
           mode: 'mostLikely',
         }) || exact
       : exact;
@@ -6070,29 +6073,27 @@ function matchingOutcome(market, selection) {
 }
 
 // A saved slip stores only the market and pick names, so a re-price has to find
-// them again in a tree the book may have relabelled since. Generic picks (Yes,
-// No, Over 2.5, Home) are too common to search for by name alone; a team name
-// is not.
-const GENERIC_PICKS = new Set([
-  'yes',
-  'no',
-  'home',
-  'away',
-  'draw',
-  '1',
-  'x',
-  '2',
-  'home or draw',
-  'draw or away',
-  'home or away',
-  'over',
-  'under',
-]);
+// them again in a tree the book may have relabelled since. Matching stays
+// literal: a market is the same market when its name is equal or the stored
+// name is a prefix of it ("Match result" -> "Match result - Juventus").
+function marketNamed(market, wanted) {
+  const desc = outcomeKey(market.desc);
+  if (!desc) return false;
+  return desc === wanted || desc.startsWith(`${wanted} `) || /^[\s:,-]/.test(desc.slice(wanted.length));
+}
 
-function isDistinctivePick(text) {
-  const key = outcomeKey(text);
-  if (!key || key.length < 4 || GENERIC_PICKS.has(key)) return false;
-  return !/^(over|under)\b/.test(key);
+const RESULT_MARKET = /^(1x2|match result|full time result)\b/;
+
+/** The side a team-name pick stands for, from the fixture string the client
+ * keeps with the leg ("Hapoel Be`er Sheva FC vs Juventus"). */
+function sideFromFixture(event, pick) {
+  const teams = String(event || '').split(/\s+(?:vs?\.?|v)\s+/i);
+  if (teams.length !== 2) return null;
+  const key = outcomeKey(pick);
+  if (!key) return null;
+  if (outcomeKey(teams[0]) === key) return 'Home';
+  if (outcomeKey(teams[1]) === key) return 'Away';
+  return null;
 }
 
 function ticketMarket(tree, leg) {
@@ -6115,31 +6116,25 @@ function ticketMarket(tree, leg) {
       if (outcome) return { market, outcome };
     }
     const near = tree
-      .filter((market) => {
-        const desc = outcomeKey(market.desc);
-        return desc && desc !== wanted && (desc.includes(wanted) || wanted.includes(desc));
-      })
-      .sort((a, b) => outcomeKey(b.desc).length - outcomeKey(a.desc).length);
+      .filter((market) => marketNamed(market, wanted))
+      .sort((a, b) => outcomeKey(a.desc).length - outcomeKey(b.desc).length);
     for (const market of near) {
       const outcome = matchingOutcome(market, selection);
       if (outcome) return { market, outcome };
     }
   }
-  // Last resort for a relabelled market: search by the pick itself, but only
-  // when it names something specific, and prefer markets whose name shares a
-  // word with the stored one.
-  if (!isDistinctivePick(selection)) return null;
-  const words = new Set(wanted.split(/[^a-z0-9]+/).filter(Boolean));
-  const ranked = [...tree].sort((a, b) => {
-    const score = (market) =>
-      outcomeKey(market.desc)
-        .split(/[^a-z0-9]+/)
-        .filter((word) => words.has(word)).length;
-    return score(b) - score(a);
-  });
-  for (const market of ranked) {
-    const outcome = matchingOutcome(market, selection);
-    if (outcome) return { market, outcome };
+  // A result market saved with team-name outcomes ("Match result · Juventus")
+  // is the same bet as that team's side of the 1X2 when the book relabels the
+  // tree. Only resolve it through the fixture's own team names.
+  const plain = outcomeKey(selection);
+  const side =
+    sideFromFixture(leg.event, selection) ||
+    (['home', 'draw', 'away'].includes(plain) ? plain[0].toUpperCase() + plain.slice(1) : null);
+  if (side) {
+    for (const market of tree.filter((node) => RESULT_MARKET.test(outcomeKey(node.desc)))) {
+      const outcome = matchingOutcome(market, side);
+      if (outcome) return { market, outcome };
+    }
   }
   return null;
 }
