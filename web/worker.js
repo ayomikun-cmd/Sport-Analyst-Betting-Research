@@ -4964,31 +4964,44 @@ function buildMarketOptions(event, tree, preference = 'any', { risky = false } =
 }
 
 /**
- * The last leg is what jumps a slip past its target. Swap it for the smallest
- * unused leg that still clears the target, so 20 odds does not arrive as 29.
+ * Brings an overshooting slip back toward its target. Each round tries
+ * dropping one leg, then swapping any one leg for an unused option from
+ * another fixture, and keeps the change that lands closest at or above the
+ * target (a dropped leg wins ties: fewer legs, better chance). Stops when the
+ * slip is within 2% or nothing gets closer.
  */
-function tightenLastLeg(picked, combined, target, candidates) {
-  if (combined > target * 1.1 && picked.length > 1) {
-    const last = picked[picked.length - 1];
-    const base = combined / last.price;
-    const usedEventIds = new Set(
-      picked
-        .slice(0, -1)
-        .map((row) => row.eventId)
-        .filter(Boolean),
-    );
-    let replacement = null;
-    for (const row of candidates) {
-      if (!row.eventId || usedEventIds.has(row.eventId)) continue;
-      if (row.price < BUILD_MIN_LEG_PRICE) continue;
-      const candidate = base * row.price;
-      if (candidate < target || candidate >= combined) continue;
-      if (!replacement || candidate < base * replacement.price) replacement = row;
+export function tightenSlip(picked, combined, target, candidates, rounds = 6) {
+  for (let round = 0; round < rounds && combined > target * 1.02; round += 1) {
+    let best = null;
+    const consider = (value, apply, fairGain) => {
+      if (value < target - 1e-9 || value >= combined - 1e-9) return;
+      if (!best || value < best.value - 1e-9 || (Math.abs(value - best.value) < 1e-9 && fairGain > best.fairGain))
+        best = { value, apply, fairGain };
+    };
+    if (picked.length > 2) {
+      picked.forEach((leg, index) =>
+        consider(combined / leg.price, () => picked.splice(index, 1), Number.POSITIVE_INFINITY),
+      );
     }
-    if (replacement) {
-      picked[picked.length - 1] = replacement;
-      combined = base * replacement.price;
-    }
+    const usedEvents = new Set(picked.map((row) => row.eventId).filter(Boolean));
+    picked.forEach((leg, index) => {
+      const base = combined / leg.price;
+      for (const row of candidates) {
+        if (!row.eventId || row === leg) continue;
+        if (row.eventId !== leg.eventId && usedEvents.has(row.eventId)) continue;
+        if (!(row.price >= BUILD_MIN_LEG_PRICE)) continue;
+        consider(
+          base * row.price,
+          () => {
+            picked[index] = row;
+          },
+          row.fair - leg.fair,
+        );
+      }
+    });
+    if (!best) break;
+    best.apply();
+    combined = best.value;
   }
   return { combined };
 }
@@ -5221,7 +5234,7 @@ async function handleBuild(request, env) {
   }
   let picked = best.picked;
   let combined = best.combined;
-  ({ combined } = tightenLastLeg(picked, combined, target, candidates));
+  ({ combined } = tightenSlip(picked, combined, target, candidates));
 
   // The safe legs ran out before the asked odds. The punter asked for that
   // price, so build it from longer prices (still one leg per fixture) and
@@ -5235,7 +5248,7 @@ async function handleBuild(request, env) {
     const risky = pickRiskyForTarget(riskyCandidates, target);
     if (risky) {
       picked = risky.picked;
-      ({ combined } = tightenLastLeg(picked, risky.combined, target, riskyCandidates));
+      ({ combined } = tightenSlip(picked, risky.combined, target, riskyCandidates));
       riskyFallback = true;
     }
   }
