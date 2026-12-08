@@ -31,8 +31,8 @@ export function createProxyHandler({
 
     const proxiedRequest = new Request(request, { headers });
     const workerEnvironment = {
-      ANTHROPIC_API_KEY: environment.ANTHROPIC_API_KEY,
-      ANTHROPIC_MODEL: environment.ANTHROPIC_MODEL,
+      GROQ_API_KEY: environment.GROQ_API_KEY,
+      GROQ_MODEL: environment.GROQ_MODEL,
       ODDS_API_KEY: environment.ODDS_API_KEY,
       ODDS_REGIONS: environment.ODDS_REGIONS,
       // Tipster records share the rate limiter's Upstash database.

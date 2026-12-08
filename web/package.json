@@ -25,7 +25,6 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.17.0",
     "web-push": "^4.0.0"
   }
 }

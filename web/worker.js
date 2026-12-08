@@ -1,4 +1,3 @@
-import Anthropic from '@anthropic-ai/sdk';
 /**
  * Sport Analyst — request router (runs on Vercel via vercel-proxy.js)
  *
@@ -1053,7 +1052,7 @@ Reply with ONE JSON object and nothing else:
 "confidence" is 0-100 and refers to your confidence in the market read, not a win guarantee.`;
 
 async function aiNarrate(env, event, context) {
-  if (!aiConfigured(env)) return { ai: null, aiError: 'ANTHROPIC_API_KEY is not configured' };
+  if (!aiConfigured(env)) return { ai: null, aiError: 'GROQ_API_KEY is not configured' };
 
   const pct = (value) => `${(value * 100).toFixed(1)}%`;
   const money = (value) => `${(value * 100).toFixed(1)}%`;
@@ -1084,7 +1083,7 @@ async function aiNarrate(env, event, context) {
   };
 
   const ask = () =>
-    claudeText(env, {
+    aiText(env, {
       system: AI_SYSTEM,
       messages: [{ role: 'user', content: `DATA:\n${JSON.stringify(data, null, 2)}` }],
     });
@@ -1374,56 +1373,70 @@ Rules:
 Markets you cover:
 ${MARKET_GLOSSARY}`;
 
-/* Research narration runs on Anthropic's Claude API. The model only narrates
- * numbers in the DATA block; it never produces prices or probabilities. */
-const CLAUDE_MODEL = 'claude-opus-5-5';
+/* Research narration runs on Groq (OpenAI-compatible chat completions). The
+ * model only narrates numbers in the DATA block; it never produces prices or
+ * probabilities. */
+const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_MODEL = 'openai/gpt-oss-120b';
 
 export function aiConfigured(env) {
-  return Boolean(env?.ANTHROPIC_API_KEY);
+  return Boolean(env?.GROQ_API_KEY);
 }
 
 function aiModel(env) {
-  return env?.ANTHROPIC_MODEL || CLAUDE_MODEL;
+  return env?.GROQ_MODEL || GROQ_MODEL;
 }
 
-/** One Claude request: `system` is the fixed instruction block, `messages`
+/** One chat request: `system` is the fixed instruction block, `messages`
  * alternate user/assistant. Returns the reply text or throws. */
-export async function claudeText(env, { system, messages, maxTokens = 4000, effort = 'medium' }) {
-  if (!aiConfigured(env)) throw new Error('ANTHROPIC_API_KEY is not configured');
-  const client = new Anthropic({
-    apiKey: env.ANTHROPIC_API_KEY,
-    timeout: 45_000,
-    maxRetries: 1,
-    // Resolve fetch per call so the serverless runtime (and tests) supply it.
-    fetch: (...args) => globalThis.fetch(...args),
-  });
-  const response = await client.beta.messages.create({
-    model: aiModel(env),
-    max_tokens: maxTokens,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    output_config: { effort },
-    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
-    messages,
-  });
-  if (response.stop_reason === 'refusal') throw new Error('The model declined this request');
-  const text = (response.content || [])
-    .filter((block) => block.type === 'text')
-    .map((block) => block.text)
-    .join('')
-    .trim();
-  if (!text) throw new Error('AI returned no content');
-  return text;
+export async function aiText(env, { system, messages, maxTokens = 4000, effort = 'medium' }) {
+  if (!aiConfigured(env)) throw new Error('GROQ_API_KEY is not configured');
+  const model = aiModel(env);
+  const body = {
+    model,
+    messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages],
+    max_completion_tokens: maxTokens,
+    temperature: 0.4,
+  };
+  // gpt-oss models think before answering; low/medium/high sets how much.
+  if (/gpt-oss/.test(model)) body.reasoning_effort = ['low', 'medium', 'high'].includes(effort) ? effort : 'medium';
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const res = await fetchWithTimeout(
+      GROQ_URL,
+      {
+        method: 'POST',
+        headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      45_000,
+    );
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      const text = String(data?.choices?.[0]?.message?.content || '').trim();
+      if (!text) throw new Error('AI returned no content');
+      return text;
+    }
+    const detail = await res.text().catch(() => '');
+    lastError =
+      res.status === 429
+        ? new Error('The AI is at its free-tier limit right now. Try again in a minute.')
+        : new Error(`Groq request failed (${res.status}) ${detail.slice(0, 200)}`);
+    // One retry for rate limits and server errors; client errors will not improve.
+    if (res.status !== 429 && res.status < 500) break;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  throw lastError;
 }
 
 async function aiCall(env, system, user) {
-  return claudeText(env, { system, messages: [{ role: 'user', content: user }] });
+  return aiText(env, { system, messages: [{ role: 'user', content: user }] });
 }
 
 async function aiConversationCall(env, messages) {
   const [first, ...rest] = messages;
-  if (first?.role === 'system') return claudeText(env, { system: first.content, messages: rest });
-  return claudeText(env, { system: '', messages });
+  if (first?.role === 'system') return aiText(env, { system: first.content, messages: rest });
+  return aiText(env, { system: '', messages });
 }
 
 function askContext(event, context, markets) {
@@ -1919,7 +1932,7 @@ async function handleAsk(request, env) {
 
   const fixture = selected ? { id: selected.id, name: selected.name, start: selected.start } : null;
   if (!aiConfigured(env)) {
-    return json({ answer: null, aiError: 'ANTHROPIC_API_KEY is not configured', event: fixture });
+    return json({ answer: null, aiError: 'GROQ_API_KEY is not configured', event: fixture });
   }
 
   try {
@@ -2470,7 +2483,7 @@ Rules:
 
 async function handleLiveRead(request, env) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
-  if (!aiConfigured(env)) return json({ error: 'The AI read needs ANTHROPIC_API_KEY.' }, 503);
+  if (!aiConfigured(env)) return json({ error: 'The AI read needs GROQ_API_KEY.' }, 503);
   let body;
   try {
     body = await readBody(request);
@@ -2524,7 +2537,7 @@ async function handleLiveRead(request, env) {
     })),
   };
   try {
-    const text = await claudeText(env, {
+    const text = await aiText(env, {
       system: LIVE_READ_SYSTEM,
       messages: [{ role: 'user', content: `DATA:\n${JSON.stringify(data, null, 2)}` }],
       maxTokens: 900,
@@ -6593,7 +6606,7 @@ async function buildReport(env, event) {
     notes.push('No moneyline prices were published yet, so probabilities are unavailable.');
   }
   if (!aiConfigured(env)) {
-    notes.push('AI narrative is off. Add ANTHROPIC_API_KEY to enable it — market numbers are computed either way.');
+    notes.push('AI narrative is off. Add GROQ_API_KEY to enable it — market numbers are computed either way.');
   }
 
   return {
