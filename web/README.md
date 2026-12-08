@@ -138,6 +138,12 @@ most 10 legs) and keeps the set most likely to land. Those legs are tagged
 **risky**, and the slip shows its chance at the book's prices. Draw No Bet is
 left out of that risky pass because a refunded draw would leave the slip short.
 
+Every leg the builder offers can be settled from the 90-minute score, so the
+track record and live tracker can follow all of them. Corners, bookings and
+other statistics markets are never picked: SportyBet's results carry only
+scores. The one exception is "three in a row", used only when asked for by
+name; it shows as unknown in the tracker.
+
 ### Live tracker
 
 The **Live** section follows a booking code in play: score, minute, each pick

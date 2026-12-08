@@ -20,7 +20,7 @@ import Anthropic from '@anthropic-ai/sdk';
  */
 
 import { createTipsterService, monthStart, storeFromEnv } from './tipsters.js';
-import { createLedger, ledgerCsv } from './ledger.js';
+import { createLedger, ledgerCsv, settleFromScore } from './ledger.js';
 import {
   bookChance,
   fitGoalRates,
@@ -4777,7 +4777,11 @@ function buildMarketKind(market) {
   const label = outcomeKey(market.desc);
   // Period markets need half-time probabilities, which the feed does not carry.
   // Pricing a 1st-half market from full-match numbers would fake confidence.
-  if (/\b(1st|first|2nd|second)\s*half\b|\bhalf time\b|\bht\b/.test(label)) return null;
+  if (/\b(1st|first|2nd|second)\s*half\b|\bhalf[\s-]?time\b|\bht\b/.test(label)) return null;
+  // Corners, bookings and other match statistics are not goals. "Home Team
+  // Total Bookings" reads like a team total but must never be priced as one,
+  // and nothing free reports these counts once the game is over.
+  if (/corner|booking|card|offside|foul|shot|throw|goal ?kick|save|penalt|substitut/.test(label)) return null;
   if (/draw no bet|\bdnb\b/.test(label)) return 'draw-no-bet';
   if (
     /(any team|team).*score.*(3|three).*?(in a row|consecutively|consecutive)/.test(label) ||
@@ -4785,6 +4789,8 @@ function buildMarketKind(market) {
   )
     return 'three-in-a-row';
   if (/(team total|team goals|total goals.*(home|away)|(home|away).*total goals)/.test(label)) return 'team-goals';
+  // SportyBet's team totals ("Betis Over/Under") are ids 19 and 20.
+  if (['19', '20'].includes(String(market.id))) return 'team-goals';
   if (BUILD_MARKET_IDS.has(market.id)) return 'standard';
   return null;
 }
@@ -4857,13 +4863,18 @@ function buildMarketOptions(event, tree, preference = 'any', { risky = false } =
     if (kind === 'three-in-a-row' && preference !== 'three-in-a-row-no') continue;
     // Totals only on usable half-step lines. A 5.5 line is a near-certainty
     // that pads a slip without adding any risk the punter meant to take.
-    if (['18', '20'].includes(market.id) && Number.isFinite(market.total)) {
+    if (['18', '19', '20'].includes(market.id) && Number.isFinite(market.total)) {
       if (Number.isInteger(market.total)) continue;
       if (market.total < 0.5 || market.total > 3.5) continue;
     }
     if (market.id === '16' && (!Number.isFinite(market.hcp) || Math.abs((Math.abs(market.hcp) % 1) - 0.5) > 1e-9))
       continue;
-    if (kind === 'team-goals' && (!Number.isFinite(market.total) || market.total !== 0.5)) continue;
+    // "Team to score" means the 0.5 line; a free build may use any usable team line.
+    if (
+      kind === 'team-goals' &&
+      (!Number.isFinite(market.total) || (preference === 'team-to-score' && market.total !== 0.5))
+    )
+      continue;
 
     const probabilities = market.id === '10' ? null : marketFair(market);
     for (const [index, outcome] of market.outcomes.entries()) {
@@ -4884,6 +4895,16 @@ function buildMarketOptions(event, tree, preference = 'any', { risky = false } =
         if (fair > BUILD_MAX_FAIR) continue;
       }
 
+      // Only legs the track record and live tracker can settle from the score.
+      // "Three in a row" is the one exception, and only when asked for by name.
+      const selection = {
+        eventId: event.id.slice('sporty:'.length),
+        marketId: market.id,
+        specifier: market.specifier,
+        outcomeId: outcome.id,
+      };
+      if (kind !== 'three-in-a-row' && settleFromScore(selection, { home: 0, away: 0 }) === null) continue;
+
       choices.push({
         event: event.name,
         eventId: event.id,
@@ -4900,12 +4921,7 @@ function buildMarketOptions(event, tree, preference = 'any', { risky = false } =
         marketFamily: classifyMarket(market)?.key || 'other',
         marketNote: classifyMarket(market)?.when || null,
         source: event.source,
-        sportySelection: {
-          eventId: event.id.slice('sporty:'.length),
-          marketId: market.id,
-          specifier: market.specifier,
-          outcomeId: outcome.id,
-        },
+        sportySelection: selection,
       });
     }
   }
@@ -5224,6 +5240,8 @@ async function handleBuild(request, env) {
     }
   }
   for (const row of picked) row.risky = row.fair < 40 || row.price > BUILD_MAX_LEG_PRICE;
+  // Only call it a risky slip when a leg actually is one.
+  riskyFallback = riskyFallback && picked.some((row) => row.risky);
   const winChance = picked.length ? picked.reduce((chance, row) => chance * (row.fair / 100), 1) : 0;
   const reachedTarget = combined >= target;
 

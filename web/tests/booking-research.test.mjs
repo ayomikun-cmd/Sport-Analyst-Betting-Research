@@ -345,26 +345,36 @@ test('build chooses the highest-probability priced market, mints it, and refuses
               id: '10',
               desc: 'Double Chance',
               outcomes: [
-                { id: '1X', desc: 'Home or Draw', odds: '1.25' },
-                { id: '12', desc: 'Home or Away', odds: '1.55' },
-                { id: 'X2', desc: 'Draw or Away', odds: '2.70' },
+                { id: '9', desc: 'Home or Draw', odds: '1.25' },
+                { id: '10', desc: 'Home or Away', odds: '1.55' },
+                { id: '11', desc: 'Draw or Away', odds: '2.70' },
               ],
             },
             {
-              id: '2',
+              id: '11',
               desc: 'Draw No Bet',
               outcomes: [
-                { id: 'home', desc: 'Home', odds: '1.30' },
-                { id: 'away', desc: 'Away', odds: '3.50' },
+                { id: '4', desc: 'Home', odds: '1.30' },
+                { id: '5', desc: 'Away', odds: '3.50' },
               ],
             },
             {
-              id: '881',
-              desc: 'Total Goals - Home',
+              id: '19',
+              desc: 'Alpha United Over/Under',
               specifier: 'total=0.5',
               outcomes: [
-                { id: 'over', desc: 'Over 0.5', odds: '1.15' },
-                { id: 'under', desc: 'Under 0.5', odds: '5.00' },
+                { id: '12', desc: 'Over 0.5', odds: '1.15' },
+                { id: '13', desc: 'Under 0.5', odds: '5.00' },
+              ],
+            },
+            {
+              // Reads like a team total but is cards: never a leg.
+              id: '900304',
+              desc: 'Home Team Total Bookings',
+              specifier: 'total=0.5',
+              outcomes: [
+                { id: '12', desc: 'Over 0.5', odds: '1.01' },
+                { id: '13', desc: 'Under 0.5', odds: '15.00' },
               ],
             },
             {
@@ -418,7 +428,7 @@ test('build chooses the highest-probability priced market, mints it, and refuses
         eventId: 'sr:match:98765432',
         marketId: '10',
         specifier: null,
-        outcomeId: '1X',
+        outcomeId: '9',
       },
     ]);
     assert.match(result.bookingCodeMessage, /Bet9ja, BetKing, GokaBet, 1xBet/);
@@ -442,13 +452,13 @@ test('build chooses the highest-probability priced market, mints it, and refuses
     assert.equal(dnb.picks[0].market, 'Draw No Bet');
     assert.equal(dnb.picks[0].pick, 'Home');
     assert.equal(dnb.picks[0].probabilityType, 'chance of avoiding a loss, including a draw refund');
-    assert.equal(submittedSelections[0].marketId, '2');
+    assert.equal(submittedSelections[0].marketId, '11');
 
     marketPreference = 'team-to-score';
     const teamToScore = await build();
-    assert.equal(teamToScore.picks[0].market, 'Total Goals - Home');
+    assert.equal(teamToScore.picks[0].market, 'Alpha United Over/Under');
     assert.equal(teamToScore.picks[0].pick, 'Over 0.5');
-    assert.equal(submittedSelections[0].marketId, '881');
+    assert.equal(submittedSelections[0].marketId, '19');
 
     marketPreference = 'three-in-a-row-no';
     const streak = await build();
