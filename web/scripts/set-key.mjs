@@ -48,17 +48,17 @@ const lines = existsSync(file) ? readFileSync(file, 'utf8').split(/\r?\n/) : [];
 let replaced = false;
 
 const updated = lines.map((line) => {
-  if (/^\s*(?:export\s+)?ANTHROPIC_API_KEY\s*=/.test(line)) {
+  if (/^\s*(?:export\s+)?GROQ_API_KEY\s*=/.test(line)) {
     replaced = true;
-    return `ANTHROPIC_API_KEY=${key}`;
+    return `GROQ_API_KEY=${key}`;
   }
   return line;
 });
 
-if (!replaced) updated.push(`ANTHROPIC_API_KEY=${key}`);
+if (!replaced) updated.push(`GROQ_API_KEY=${key}`);
 
 const defaults = [
-  ['ANTHROPIC_MODEL', 'claude-opus-5-5'],
+  ['GROQ_MODEL', 'openai/gpt-oss-120b'],
   ['ODDS_REGIONS', 'uk,eu'],
 ];
 for (const [name, value] of defaults) {
@@ -68,5 +68,5 @@ for (const [name, value] of defaults) {
 writeFileSync(file, `${updated.join('\n').replace(/\n+$/, '')}\n`, 'utf8');
 console.log(`Saved key (${key.length} chars) to ${file}.`);
 console.log(
-  'Restart `npm run dev` so it reloads .env. On Vercel, set ANTHROPIC_API_KEY under Project Settings > Environment Variables.',
+  'Restart `npm run dev` so it reloads .env. On Vercel, set GROQ_API_KEY under Project Settings > Environment Variables.',
 );

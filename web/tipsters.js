@@ -69,6 +69,12 @@ export function createRedisStore({ url, token, fetchImpl = globalThis.fetch }) {
       if (count === 1 && ttlSeconds) await command('EXPIRE', key, String(Math.max(1, Math.round(ttlSeconds))));
       return count;
     },
+    async removeMember(key, member) {
+      await command('SREM', key, member);
+    },
+    async remove(key) {
+      await command('DEL', key);
+    },
   };
 }
 
@@ -105,6 +111,14 @@ export function createMemoryStore() {
       const next = (values.get(`incr:${key}`) || 0) + 1;
       values.set(`incr:${key}`, next);
       return next;
+    },
+    async removeMember(key, member) {
+      sets.get(key)?.delete(member);
+    },
+    async remove(key) {
+      values.delete(key);
+      lists.delete(key);
+      sets.delete(key);
     },
   };
 }

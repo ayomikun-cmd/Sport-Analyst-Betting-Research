@@ -76,7 +76,7 @@ npm run dev
 
 In macOS/Linux shells, use `cd web`, `npm ci`, `cp .env.example .env`, and
 `npm run dev`. A small Node dev server serves the app at `http://127.0.0.1:8787`.
-No key is needed to browse available feeds. The optional Claude (`ANTHROPIC_API_KEY`) and multi-book
+No key is needed to browse available feeds. The optional Groq (`GROQ_API_KEY`) and multi-book
 providers require their own credentials. Keep `.env` private; never commit
 secrets.
 
@@ -87,7 +87,7 @@ npm test       # Node's built-in test runner
 npm run check  # JavaScript syntax checks
 npm run lint   # ESLint
 npm run format:check # Prettier formatting check
-npm run check-ai     # confirm the Claude key and model respond
+npm run check-ai     # confirm the Groq key and model respond
 ```
 
 The web app deploys only through Vercel's Git integration (Root Directory
@@ -206,8 +206,8 @@ development. Its values are examples; set the same names in Vercel for deploys.
 
 | Variable | Required? | Used for |
 | --- | --- | --- |
-| `ANTHROPIC_API_KEY` | No | Claude API key for research narration and Ask. Without it the computed numbers still work. |
-| `ANTHROPIC_MODEL` | No | Claude model override; defaults to `claude-opus-5-5`. |
+| `GROQ_API_KEY` | No | Groq API key (console.groq.com, free tier) for research narration and Ask. Without it the computed numbers still work. |
+| `GROQ_MODEL` | No | Groq model override; defaults to `openai/gpt-oss-120b`. |
 | `CRON_SECRET` | Vercel only | Lets Vercel's daily cron call `/api/tipsters/refresh`. |
 | `ODDS_API_KEY` | No | Optional The Odds API fallback/multi-book prices. |
 | `ODDS_REGIONS` | No | Regions requested from The Odds API; example default is `uk,eu`. |
@@ -298,7 +298,7 @@ and AI-written explanations should not be read as calibrated forecasts.
 | Worker | Optional multi-book odds | The Odds API when `ODDS_API_KEY` is configured; available sports, regions, books and markets depend on the provider response and plan. |
 | Python | Live fixture and bookmaker quotes | Odds-API.io football events, catalogues and quote endpoints, using `ODDS_API_IO_KEY`. Supported books are determined from the live catalogue. |
 | Python | Optional research and sources | OpenAI Responses API with web search; source URLs and research time are represented in the result. The sample mode is fixed and fictional. |
-| Worker | Optional narration | Anthropic's Claude API, configured by `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`). Narration is distinct from the Worker-computed prices and probabilities. |
+| Worker | Optional narration | Groq's chat completions API, configured by `GROQ_API_KEY` (and optionally `GROQ_MODEL`). Narration is distinct from the Worker-computed prices and probabilities. |
 
 Worker event and context responses use in-memory caches with different,
 short-lived durations (the event feed cache is 90 seconds); the Worker labels

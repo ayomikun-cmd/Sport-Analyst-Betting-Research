@@ -51,7 +51,7 @@ so instead of filling the space with confident-sounding text.
 - **Booking codes:** SportyBet's own slip endpoint (`/orders/share/<code>`).
 - **SportyBet code generation:** SportyBet's share endpoint (`POST /orders/share`); creates a loadable slip code only, never places a bet.
 - **Form, head-to-head, corners:** ESPN team feeds and match summaries.
-- **Narration:** Anthropic's Claude API (`@anthropic-ai/sdk`), configured with `ANTHROPIC_API_KEY` and optionally `ANTHROPIC_MODEL` (default `claude-opus-5-5`).
+- **Narration:** Groq's chat completions API, configured with `GROQ_API_KEY` and optionally `GROQ_MODEL` (default `openai/gpt-oss-120b`). The free tier is rate-limited; when it is busy the AI panels say so and the numbers still work.
 
 The model receives a DATA block and is instructed to quote it exactly. It has no
 permission to invent a referee, an injury, a line-up or a price.
@@ -69,7 +69,7 @@ permission to invent a referee, an injury, a line-up or a price.
   sport, and market probabilities are not predictions or guarantees.
 - **Saved Ask chats.** Conversation history is stored in browser local storage,
   not synchronized to an account or another device. Clearing site data removes
-  it. A configured `ANTHROPIC_API_KEY` is still required for free-form AI
+  it. A configured `GROQ_API_KEY` is still required for free-form AI
   follow-up discussion; deterministic slip building does not require that key.
 - **SportyBet is the only supported code reader and minter.** Code conversion
   currently means re-issuing a SportyBet slip to SportyBet. Bet9ja, BetKing,
@@ -102,13 +102,13 @@ permission to invent a referee, an injury, a line-up or a price.
 
 ```bash
 npm install
-cp .env.example .env      # add ANTHROPIC_API_KEY if you want narration
+cp .env.example .env      # add GROQ_API_KEY if you want narration
 npm run dev               # Node dev server on http://127.0.0.1:8787 (Node 22+)
-npm run check-ai          # optional: confirm the Claude key and model work
+npm run check-ai          # optional: confirm the Groq key and model work
 ```
 
 No key is required to browse prices or build a deterministic market-based slip.
-Without `ANTHROPIC_API_KEY`, Ask still builds slips from bookmaker data and
+Without `GROQ_API_KEY`, Ask still builds slips from bookmaker data and
 reports actual prices, but conversational analysis and narrated fixture
 research are unavailable; the page displays this configuration status.
 
@@ -127,8 +127,8 @@ deployment target; there is no Cloudflare/Wrangler path.
 
 Create an Upstash Redis database and set `UPSTASH_REDIS_REST_URL` and
 `UPSTASH_REDIS_REST_TOKEN` in the Vercel project settings for every environment
-you intend to use. Also configure `ANTHROPIC_API_KEY` (optional Claude
-narration), `ANTHROPIC_MODEL` (optional override), and `ODDS_API_KEY`
+you intend to use. Also configure `GROQ_API_KEY` (optional Groq
+narration), `GROQ_MODEL` (optional override), and `ODDS_API_KEY`
 (optional extra odds) as needed.
 Never put production credentials in `.env.example` or commit them. The adapter
 uses atomic Redis counters with 60-second expiry and preserves the existing
@@ -142,6 +142,44 @@ random string so Vercel's daily cron (`vercel.json`) can call
 open picks; records are also refreshed whenever one is opened. Without Redis
 the Tipsters section reports that it needs a database and the rest of the app
 is unaffected.
+
+### Building to a target
+
+The builder first tries to reach the asked odds with safer legs (40%+ chance,
+1.20–4.00). If they cannot get there it does not stop short: it rebuilds from
+longer prices (down to a 12% chance, up to 12.00, still one leg per game, at
+most 10 legs) and keeps the set most likely to land. Those legs are tagged
+**risky**, and the slip shows its chance at the book's prices. Draw No Bet is
+left out of that risky pass because a refunded draw would leave the slip short.
+
+Every leg the builder offers can be settled from the 90-minute score, so the
+track record and live tracker can follow all of them. Corners, bookings and
+other statistics markets are never picked: SportyBet's results carry only
+scores. The one exception is "three in a row", used only when asked for by
+name; it shows as unknown in the tracker.
+
+### Live tracker
+
+The **Live** section follows a booking code in play: score, minute, each pick
+as winning/losing/won/lost, the book's de-vigged chance and a goals model fitted
+to the live markets, and expected final goals. This needs no key (SportyBet).
+
+- `API_FOOTBALL_KEY` (api-sports.io) adds the match centre: statistics,
+  timeline, line-ups with ratings, missing players, last 10 and head-to-head.
+  Response handling follows the published docs and should be checked once a
+  key is set. Without it the match centre falls back to ESPN form where available.
+- Push alerts (goals, cards, half/full time, picks) need `VAPID_PUBLIC_KEY`,
+  `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (`npx web-push generate-vapid-keys`),
+  plus Redis, plus a once-a-minute call to `/api/live/poll` carrying
+  `Authorization: Bearer <CRON_SECRET>`. Vercel Hobby cron runs only daily, so
+  use an Upstash QStash schedule (`* * * * *`, destination
+  `https://<your-app>/api/live/poll`, forward the Authorization header) or a
+  Vercel Pro cron. On iPhone, alerts work only after **Add to Home Screen** (iOS 16.4+).
+- Endpoints: `GET /api/live/slip?code=`, `GET /api/live/match?eventId=&kickoff=`,
+  `POST /api/live/read` (the AI read of the game), `/api/push/key|subscribe|unsubscribe|following`,
+  `GET|POST /api/live/poll`.
+- Not covered: pressure/momentum charts (licensed data), other sports, card
+  picks, and corner markets other than full-match totals.
 
 API and public-conversion requests fail closed with HTTP 503 when Redis is
 unconfigured or unavailable. `/api/health` remains available to report
@@ -167,7 +205,7 @@ preview deployment and `main` deploys to production.
 
 GitHub Actions (`.github/workflows/web.yml`) runs `npm run check`, `npm run
 lint`, `npm run format:check` and `npm test` on relevant pushes and pull
-requests. It does not deploy. Keep the Claude, odds, Redis and cron secrets in
+requests. It does not deploy. Keep the Groq, odds, Redis and cron secrets in
 Vercel's environment variables, not in GitHub.
 
 ---
@@ -181,7 +219,7 @@ public/style.css       red/black theme, motion, layout
 public/app.js          client logic: feed, days, research, slip, build
 public/img/logo.svg    the shield mark
 migrations/            SQL schema for the planned manual tipster feed
-scripts/               Node dev server, Claude key checks and setup helpers
+scripts/               Node dev server, Groq key checks and setup helpers
 vercel-proxy.js        Vercel routing adapter for the API routes
 vercel-rate-limit.js   Upstash Redis rate limiters
 web/                   the Worker build published from this repo

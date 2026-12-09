@@ -126,8 +126,7 @@ test('"safest", "safer" and "different picks" sentences do not inherit the last 
       );
       const data = await response.json();
       const parsed = parseAskBuildRequest(question);
-      const when =
-        parsed.startDay === parsed.endDay ? parsed.startDay : `${parsed.startDay} through ${parsed.endDay}`;
+      const when = parsed.startDay === parsed.endDay ? parsed.startDay : `${parsed.startDay} through ${parsed.endDay}`;
       assert.match(String(data.error || ''), new RegExp(`from ${when}\\.`), question);
     }
   } finally {
@@ -164,8 +163,7 @@ test('a follow-up that names its own range is not built on the old dates', async
     );
     const data = await response.json();
     const parsed = parseAskBuildRequest('build 60 odds for this weekend');
-    const when =
-      parsed.startDay === parsed.endDay ? parsed.startDay : `${parsed.startDay} through ${parsed.endDay}`;
+    const when = parsed.startDay === parsed.endDay ? parsed.startDay : `${parsed.startDay} through ${parsed.endDay}`;
     assert.match(String(data.error || ''), new RegExp(`from ${when}\\.`));
   } finally {
     globalThis.fetch = originalFetch;

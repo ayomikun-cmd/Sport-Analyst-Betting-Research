@@ -3,7 +3,7 @@ import { createVercelRateLimiters } from './vercel-rate-limit.js';
 
 const SECURITY_HEADERS = {
   'content-security-policy':
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://a.espncdn.com https://site.api.espn.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://a.espncdn.com https://site.api.espn.com https://media.api-sports.io; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
   'cross-origin-opener-policy': 'same-origin',
   'referrer-policy': 'strict-origin-when-cross-origin',
   'strict-transport-security': 'max-age=31536000',
@@ -31,9 +31,9 @@ export function createProxyHandler({
 
     const proxiedRequest = new Request(request, { headers });
     const workerEnvironment = {
-      ANTHROPIC_API_KEY: environment.ANTHROPIC_API_KEY,
-      ANTHROPIC_MODEL: environment.ANTHROPIC_MODEL,
-      ANTHROPIC_FALLBACK_MODEL: environment.ANTHROPIC_FALLBACK_MODEL,
+      GROQ_API_KEY: environment.GROQ_API_KEY,
+      GROQ_MODEL: environment.GROQ_MODEL,
+      GROQ_FALLBACK_MODEL: environment.GROQ_FALLBACK_MODEL,
       AI_DAILY_CAP: environment.AI_DAILY_CAP,
       CANARY_WEBHOOK_URL: environment.CANARY_WEBHOOK_URL,
       ODDS_API_KEY: environment.ODDS_API_KEY,
@@ -42,6 +42,11 @@ export function createProxyHandler({
       UPSTASH_REDIS_REST_URL: environment.UPSTASH_REDIS_REST_URL,
       UPSTASH_REDIS_REST_TOKEN: environment.UPSTASH_REDIS_REST_TOKEN,
       CRON_SECRET: environment.CRON_SECRET,
+      // Live match centre and alerts (all optional).
+      API_FOOTBALL_KEY: environment.API_FOOTBALL_KEY,
+      VAPID_PUBLIC_KEY: environment.VAPID_PUBLIC_KEY,
+      VAPID_PRIVATE_KEY: environment.VAPID_PRIVATE_KEY,
+      VAPID_SUBJECT: environment.VAPID_SUBJECT,
       ...rateLimiters,
       REQUIRE_RATE_LIMITING: true,
     };

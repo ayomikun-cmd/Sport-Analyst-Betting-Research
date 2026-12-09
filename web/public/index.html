@@ -1,362 +1,642 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Sport Analyst — Ask, build slips and research fixtures</title>
-<meta name="description" content="Ask about football fixtures, build a SportyBet slip, and discuss your selections using live prices." />
-<meta name="theme-color" content="#08080a" />
-<link rel="icon" href="/img/logo.svg" type="image/svg+xml" />
-<link rel="stylesheet" href="/style.css" />
-<link rel="stylesheet" href="/design.css" />
-</head>
-<body>
-<a class="skip-link" href="#main-content">Skip to main content</a>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sport Analyst — Ask, build slips and research fixtures</title>
+    <meta
+      name="description"
+      content="Ask about football fixtures, build a SportyBet slip, and discuss your selections using live prices."
+    />
+    <meta name="theme-color" content="#08080a" />
+    <link rel="icon" href="/img/logo.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/img/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Sport Analyst" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/design.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
 
-<div class="progress" id="progress"></div>
+    <div class="progress" id="progress"></div>
 
-<header class="topbar">
-  <div class="wrap topbar-inner">
-    <a class="brand" href="#scan"><img class="brand-logo" src="/img/logo.svg" alt="Sport Analyst" />SPORT<span>ANALYST</span></a>
-    <nav class="nav" id="nav" aria-label="Primary navigation">
-      <a href="#ask" class="active">Ask</a>
-      <a href="#scan">Convert</a>
-      <a href="#feed">Fixtures</a>
-      <a href="#record">Record</a>
-      <a href="#tipsters">Tipsters</a>
-      <a href="#methodology">Methodology</a>
-    </nav>
-    <div class="status" id="status"><span class="dot"></span><span id="status-text">connecting</span></div>
-  </div>
-</header>
-
-<main class="wrap" id="main-content">
-
-  <section id="ask" class="section reveal">
-    <div class="section-head">
-      <span class="sec-index" aria-hidden="true">01</span>
-      <h2>Ask Sport Analyst</h2>
-      <p class="hint">Build a slip for a date range and target odds, ask follow-up questions about it, or research a fixture. Prices and analysis use available data and name what is missing.</p>
-    </div>
-    <div class="ask">
-      <div class="ask-toolbar">
-        <label class="ask-field ask-scope" for="ask-sport">
-          <span class="label">Search scope</span>
-          <select class="select" id="ask-sport">
-            <option value="all">All available sports</option>
-            <option value="football">Football</option>
-            <option value="nba">Basketball · NBA</option>
-            <option value="nfl">American football · NFL</option>
-            <option value="mlb">Baseball · MLB</option>
-            <option value="nhl">Hockey · NHL</option>
-          </select>
-        </label>
-        <div class="ask-field ask-conversations">
-          <label for="ask-conversation" class="label">Saved conversations</label>
-          <div class="ask-conversation-controls">
-            <select class="select" id="ask-conversation" aria-label="Saved Ask conversations"></select>
-            <button class="btn btn-ghost btn-sm" type="button" id="ask-new-conversation">New chat</button>
-          </div>
-        </div>
-        <p class="hint ask-storage-status" id="ask-storage-status" role="status">Conversations are saved in this browser only.</p>
+    <header class="topbar">
+      <div class="wrap topbar-inner">
+        <a class="brand" href="#scan"
+          ><img class="brand-logo" src="/img/logo.svg" alt="Sport Analyst" />SPORT<span>ANALYST</span></a
+        >
+        <nav class="nav" id="nav" aria-label="Primary navigation">
+          <a href="#ask" class="active">Ask</a>
+          <a href="#scan">Convert</a>
+          <a href="#feed">Fixtures</a>
+          <a href="#live">Live</a>
+          <a href="#record">Record</a>
+          <a href="#tipsters">Tipsters</a>
+          <a href="#methodology">Methodology</a>
+        </nav>
+        <div class="status" id="status"><span class="dot"></span><span id="status-text">connecting</span></div>
       </div>
-      <div class="ask-thread" id="ask-thread" aria-live="polite">
-        <div class="ask-message assistant"><span class="who">Sport Analyst</span>Tell me what you’re looking for. I can compare supported fixtures and available markets; I won’t invent odds or promise outcomes.</div>
-      </div>
-      <p class="hint ask-ai-status" id="ask-ai-status" role="status" hidden></p>
-      <form class="ask-form" id="ask-form">
-        <div class="ask-composer">
-          <textarea class="textarea" id="ask-input" rows="1" placeholder="e.g. Build a game from Friday to Sunday with about 200 odds. Then ask me anything about the slip." autocomplete="off" aria-label="Ask Sport Analyst"></textarea>
-          <button class="btn btn-red ask-send" type="submit" aria-label="Send question">Ask</button>
-        </div>
-      </form>
-      <div class="ask-suggest" id="ask-suggest">
-        <span class="ask-suggest-label">Try asking</span>
-        <div class="ask-suggest-list">
-          <button class="chip" data-q="Build a game from Friday to Sunday with about 200 odds">Weekend · 200 odds</button>
-          <button class="chip" data-q="Which upcoming football games have recent corner data?">Corner research</button>
-          <button class="chip" data-q="Which upcoming football games look most draw-prone from the prices?">Draw candidates</button>
-          <button class="chip" data-q="What alternatives to match winner are available for today’s football games?">Other markets</button>
-        </div>
-      </div>
-    </div>
-  </section>
+    </header>
 
-  <section id="scan" class="section reveal">
-    <div class="section-head">
-      <span class="sec-index" aria-hidden="true">02</span>
-      <h2>Convert a booking code</h2>
-      <p class="hint">Paste a code or slip link, then rebuild it on a supported book.</p>
-    </div>
-    <div class="scan">
-      <div class="convert-card">
-        <form class="convert-form" id="code-convert-form">
-          <label class="field"><span class="label">Booking code or slip link</span>
-            <div class="paste-field">
-              <input class="input" id="conversion-code" placeholder="Paste code or link" autocomplete="off" spellcheck="false" aria-label="Booking code or slip link" />
-              <button class="btn btn-ghost" id="paste-code" type="button">Paste</button>
+    <main class="wrap" id="main-content">
+      <section id="ask" class="section reveal">
+        <div class="section-head">
+          <span class="sec-index" aria-hidden="true">01</span>
+          <h2>Ask Sport Analyst</h2>
+          <p class="hint">
+            Build a slip for a date range and target odds, ask follow-up questions about it, or research a fixture.
+            Prices and analysis use available data and name what is missing.
+          </p>
+        </div>
+        <div class="ask">
+          <div class="ask-toolbar">
+            <label class="ask-field ask-scope" for="ask-sport">
+              <span class="label">Search scope</span>
+              <select class="select" id="ask-sport">
+                <option value="all">All available sports</option>
+                <option value="football">Football</option>
+                <option value="nba">Basketball · NBA</option>
+                <option value="nfl">American football · NFL</option>
+                <option value="mlb">Baseball · MLB</option>
+                <option value="nhl">Hockey · NHL</option>
+              </select>
+            </label>
+            <div class="ask-field ask-conversations">
+              <label for="ask-conversation" class="label">Saved conversations</label>
+              <div class="ask-conversation-controls">
+                <select class="select" id="ask-conversation" aria-label="Saved Ask conversations"></select>
+                <button class="btn btn-ghost btn-sm" type="button" id="ask-new-conversation">New chat</button>
+              </div>
             </div>
-          </label>
-          <label class="field"><span class="label">Convert to</span>
-            <select class="select" id="conversion-target">
-              <option value="sportybet">SportyBet · available</option>
-              <option value="bet9ja" disabled>Bet9ja · not yet</option>
-              <option value="betking" disabled>BetKing · not yet</option>
-              <option value="gokabet" disabled>GokaBet · not yet</option>
-              <option value="onexbet" disabled>1xBet · not yet</option>
-            </select>
-          </label>
-          <button class="btn btn-red" id="convert-code-run" type="submit">Read and rebuild</button>
-        </form>
-        <p class="hint conversion-limit">SportyBet is currently the only supported source and destination.</p>
-        <details class="combine-panel">
-          <summary>Combine SportyBet codes</summary>
-          <p class="hint">Paste 2–8 codes or share links, one per line. Duplicates and started matches are excluded and reported.</p>
-          <textarea class="textarea" id="combine-codes" rows="4" placeholder="Code or link 1&#10;Code or link 2" aria-label="SportyBet codes to combine"></textarea>
-          <button class="btn btn-ghost" id="combine-run" type="button">Review combined slip</button>
-        </details>
-        <div class="conversion-out panel empty-state" id="conversion-out" aria-live="polite">
-          Paste a SportyBet code to see its selections and create a fresh code.
-        </div>
-      </div>
-      <details class="reader-panel">
-        <summary>Research or trim a SportyBet code</summary>
-        <form class="ask-form" id="slip-form">
-          <input class="input" id="slip-input" placeholder="SportyBet code or link" autocomplete="off" spellcheck="false" aria-label="SportyBet booking code" />
-          <button class="btn btn-ghost" type="submit">Read slip</button>
-        </form>
-        <div class="trim-row">
-          <select class="select" id="trim-mode" aria-label="Trim mode" style="flex:0 0 auto">
-            <option value="floor">At least</option>
-            <option value="cap">At most</option>
-          </select>
-          <input class="input" id="trim-target" type="number" min="1.2" step="1" placeholder="Trim to odds · e.g. 100" />
-          <button class="btn btn-ghost" id="trim-run" type="button">Trim slip</button>
-          <select class="select" id="split-window" aria-label="Kickoff window for splitting">
-            <option value="0">Same kickoff</option>
-            <option value="60" selected>Within 1 hour</option>
-            <option value="120">Within 2 hours</option>
-            <option value="180">Within 3 hours</option>
-            <option value="720">Within 12 hours</option>
-          </select>
-          <button class="btn btn-ghost" id="split-run" type="button">Split into codes</button>
-        </div>
-        <div id="trim-out" class="panel empty-state">Set a price and trim. "At least" keeps the safest legs until the target is met; "At most" keeps the safest legs that fit under it. The legs not worth playing are listed.</div>
-        <div id="slip-out" class="panel empty-state" style="margin-top:14px" aria-live="polite">
-          SportyBet codes are read from the book's own slip endpoint. Each pick is checked against live price,
-          form, id-matched head-to-head and corners. Other Nigerian books are not supported for code reading or minting.
-        </div>
-      </details>
-    </div>
-  </section>
-
-  <section id="feed" class="section reveal">
-    <div class="section-head">
-      <span class="sec-index" aria-hidden="true">03</span>
-      <h2>Upcoming fixtures</h2>
-      <p class="hint">Choose a price to add it to your slip, or open a match for research.</p>
-      <div class="chips" id="league-chips"></div>
-      <div class="day-tabs" id="day-tabs">
-        <button class="day-tab active" data-day="today">Today</button>
-        <button class="day-tab" data-day="tomorrow">Tomorrow</button>
-        <input type="date" id="day-date" class="day-date" aria-label="Pick a date" />
-      </div>
-    </div>
-    <p class="feed-meta" id="feed-meta" aria-live="polite" aria-busy="true">
-      <span id="feed-count">loading fixtures…</span> ·
-      <time class="odds-snapshot" id="feed-snapshot" data-odds-snapshot="">Odds snapshot time unavailable</time>
-    </p>
-    <div class="board" id="board">
-      <div class="skeleton" style="height:200px"></div>
-      <div class="skeleton" style="height:200px"></div>
-    </div>
-    <p class="feed-disclaimer">Prices are bookmaker snapshots; displayed percentages are market-derived, not independent forecasts. Confirm the current price before making any decision.</p>
-  </section>
-
-  <section id="lab" class="section reveal">
-    <div class="section-head">
-      <span class="sec-index" aria-hidden="true">04</span>
-      <h2>Slip lab</h2>
-      <p class="hint">Audit a slip, calculate typed odds, and price a stake.</p>
-    </div>
-    <div class="tabs" id="lab-tabs">
-      <button class="tab active" data-tab="audit">Audit</button>
-      <button class="tab" data-tab="convert">Odds</button>
-      <button class="tab" data-tab="stake">Stake</button>
-    </div>
-    <div class="two-col">
-      <div>
-        <div class="pane" id="pane-audit">
-          <p class="hint" style="margin-bottom:8px">One leg per line, decimal price last.</p>
-          <textarea id="audit-input" class="textarea" rows="7" placeholder="Nottingham Forest to win 2.55&#10;Over 2.5 goals 1.92&#10;Both teams to score 1.74"></textarea>
-          <div class="row">
-            <button class="btn btn-red" id="audit-run" type="button">Audit slip</button>
-            <button class="btn btn-ghost" id="audit-clear" type="button">Clear</button>
+            <p class="hint ask-storage-status" id="ask-storage-status" role="status">
+              Conversations are saved in this browser only.
+            </p>
+          </div>
+          <div class="ask-thread" id="ask-thread" aria-live="polite">
+            <div class="ask-message assistant">
+              <span class="who">Sport Analyst</span>Tell me what you’re looking for. I can compare supported fixtures
+              and available markets; I won’t invent odds or promise outcomes.
+            </div>
+          </div>
+          <p class="hint ask-ai-status" id="ask-ai-status" role="status" hidden></p>
+          <form class="ask-form" id="ask-form">
+            <div class="ask-composer">
+              <textarea
+                class="textarea"
+                id="ask-input"
+                rows="1"
+                placeholder="e.g. Build a game from Friday to Sunday with about 200 odds. Then ask me anything about the slip."
+                autocomplete="off"
+                aria-label="Ask Sport Analyst"
+              ></textarea>
+              <button class="btn btn-red ask-send" type="submit" aria-label="Send question">Ask</button>
+            </div>
+          </form>
+          <div class="ask-suggest" id="ask-suggest">
+            <span class="ask-suggest-label">Try asking</span>
+            <div class="ask-suggest-list">
+              <button class="chip" data-q="Build a game from Friday to Sunday with about 200 odds">
+                Weekend · 200 odds
+              </button>
+              <button class="chip" data-q="Which upcoming football games have recent corner data?">
+                Corner research
+              </button>
+              <button class="chip" data-q="Which upcoming football games look most draw-prone from the prices?">
+                Draw candidates
+              </button>
+              <button class="chip" data-q="What alternatives to match winner are available for today’s football games?">
+                Other markets
+              </button>
+            </div>
           </div>
         </div>
+      </section>
 
-        <div class="pane" id="pane-convert" hidden>
-          <p class="hint" style="margin-bottom:8px">Calculate the combined price from typed legs. This is not a bookmaker conversion and does not create a code.</p>
-          <textarea id="convert-input" class="textarea" rows="6" placeholder="Arsenal to win 1.85&#10;Draw 3.40"></textarea>
-          <div class="row"><button class="btn btn-red" id="convert-run" type="button">Calculate combined odds</button></div>
+      <section id="scan" class="section reveal">
+        <div class="section-head">
+          <span class="sec-index" aria-hidden="true">02</span>
+          <h2>Convert a booking code</h2>
+          <p class="hint">Paste a code or slip link, then rebuild it on a supported book.</p>
         </div>
-
-        <div class="pane" id="pane-stake" hidden>
-          <label class="field"><span class="label">Your probability (%)</span>
-            <input class="input" id="stake-prob" type="number" min="1" max="99" step="0.5" value="52" /></label>
-          <label class="field"><span class="label">Price offered</span>
-            <input class="input" id="stake-odds" type="number" min="1.01" step="0.01" value="2.1" /></label>
-          <label class="field"><span class="label">Bankroll (₦)</span>
-            <input class="input" id="stake-bank" type="number" min="0" step="100" value="50000" /></label>
-          <label class="field"><span class="label">Kelly fraction</span>
-            <select class="select" id="stake-fraction">
-              <option value="1">Full Kelly</option>
-              <option value="0.5" selected>Half Kelly</option>
-              <option value="0.25">Quarter Kelly</option>
-            </select></label>
-          <div class="row"><button class="btn btn-red" id="stake-run" type="button">Price the stake</button></div>
+        <div class="scan">
+          <div class="convert-card">
+            <form class="convert-form" id="code-convert-form">
+              <label class="field"
+                ><span class="label">Booking code or slip link</span>
+                <div class="paste-field">
+                  <input
+                    class="input"
+                    id="conversion-code"
+                    placeholder="Paste code or link"
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-label="Booking code or slip link"
+                  />
+                  <button class="btn btn-ghost" id="paste-code" type="button">Paste</button>
+                </div>
+              </label>
+              <label class="field"
+                ><span class="label">Convert to</span>
+                <select class="select" id="conversion-target">
+                  <option value="sportybet">SportyBet · available</option>
+                  <option value="bet9ja" disabled>Bet9ja · not yet</option>
+                  <option value="betking" disabled>BetKing · not yet</option>
+                  <option value="gokabet" disabled>GokaBet · not yet</option>
+                  <option value="onexbet" disabled>1xBet · not yet</option>
+                </select>
+              </label>
+              <button class="btn btn-red" id="convert-code-run" type="submit">Read and rebuild</button>
+            </form>
+            <p class="hint conversion-limit">SportyBet is currently the only supported source and destination.</p>
+            <details class="combine-panel">
+              <summary>Combine SportyBet codes</summary>
+              <p class="hint">
+                Paste 2–8 codes or share links, one per line. Duplicates and started matches are excluded and reported.
+              </p>
+              <textarea
+                class="textarea"
+                id="combine-codes"
+                rows="4"
+                placeholder="Code or link 1&#10;Code or link 2"
+                aria-label="SportyBet codes to combine"
+              ></textarea>
+              <button class="btn btn-ghost" id="combine-run" type="button">Review combined slip</button>
+            </details>
+            <div class="conversion-out panel empty-state" id="conversion-out" aria-live="polite">
+              Paste a SportyBet code to see its selections and create a fresh code.
+            </div>
+          </div>
+          <details class="reader-panel">
+            <summary>Research or trim a SportyBet code</summary>
+            <form class="ask-form" id="slip-form">
+              <input
+                class="input"
+                id="slip-input"
+                placeholder="SportyBet code or link"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="SportyBet booking code"
+              />
+              <button class="btn btn-ghost" type="submit">Read slip</button>
+            </form>
+            <div class="trim-row">
+              <select class="select" id="trim-mode" aria-label="Trim mode" style="flex: 0 0 auto">
+                <option value="floor">At least</option>
+                <option value="cap">At most</option>
+              </select>
+              <input
+                class="input"
+                id="trim-target"
+                type="number"
+                min="1.2"
+                step="1"
+                placeholder="Trim to odds · e.g. 100"
+              />
+              <button class="btn btn-ghost" id="trim-run" type="button">Trim slip</button>
+              <select class="select" id="split-window" aria-label="Kickoff window for splitting">
+                <option value="0">Same kickoff</option>
+                <option value="60" selected>Within 1 hour</option>
+                <option value="120">Within 2 hours</option>
+                <option value="180">Within 3 hours</option>
+                <option value="720">Within 12 hours</option>
+              </select>
+              <button class="btn btn-ghost" id="split-run" type="button">Split into codes</button>
+            </div>
+            <div id="trim-out" class="panel empty-state">
+              Set a price and trim. "At least" keeps the safest legs until the target is met; "At most" keeps the safest
+              legs that fit under it. The legs not worth playing are listed.
+            </div>
+            <div id="slip-out" class="panel empty-state" style="margin-top: 14px" aria-live="polite">
+              SportyBet codes are read from the book's own slip endpoint. Each pick is checked against live price, form,
+              id-matched head-to-head and corners. Other Nigerian books are not supported for code reading or minting.
+            </div>
+          </details>
         </div>
-      </div>
+      </section>
 
-      <div id="lab-out" class="panel empty-state" aria-live="polite">Paste a slip to see combined odds, implied probability and which leg carries the risk.</div>
-    </div>
-  </section>
-
-  <section id="record" class="section reveal">
-    <div class="section-head">
-      <span class="sec-index" aria-hidden="true">05</span>
-      <h2>My record</h2>
-      <p class="hint">Kept in this browser. Settle bets to keep the ROI honest.</p>
-    </div>
-    <div class="stat-row" id="record-stats">
-      <div><b>₦0</b><span>staked</span></div>
-      <div><b>0%</b><span>roi</span></div>
-      <div><b>0 / 0</b><span>won / settled</span></div>
-    </div>
-    <p id="record-notice" class="warn-line" role="status" hidden></p>
-    <div class="panel" style="margin-top:14px">
-      <div class="row record-actions" id="record-actions" style="margin-top:0">
-        <button class="btn btn-ghost" id="record-export" type="button">Export backup</button>
-        <button class="btn btn-ghost" id="record-import-button" type="button">Import backup</button>
-        <button class="btn btn-ghost" id="record-check" type="button" title="Settle open bets that have a SportyBet code">Check open bets</button>
-        <input id="record-import" type="file" accept="application/json,.json" hidden />
-      </div>
-      <form class="row record-form" id="log-form">
-        <input class="input" id="log-slip" placeholder="Slip (Forest win + over 2.5)" aria-label="Slip description" maxlength="500" required />
-        <input class="input" id="log-code" placeholder="SportyBet code (optional)" aria-label="SportyBet booking code" maxlength="200" autocomplete="off" spellcheck="false" />
-        <input class="input" id="log-odds" type="number" min="1.01" max="1000000" step="0.01" placeholder="Odds" aria-label="Decimal odds" required />
-        <input class="input" id="log-stake" type="number" min="0.01" max="1000000000000" step="any" placeholder="Stake ₦" aria-label="Stake in Nigerian naira" required />
-        <select class="select" id="log-status" aria-label="Bet status">
-          <option value="open">Open</option>
-          <option value="won">Won</option>
-          <option value="lost">Lost</option>
-          <option value="push">Void</option>
-        </select>
-        <button class="btn btn-red" type="submit">Log bet</button>
-      </form>
-      <div id="log-body" style="margin-top:16px"></div>
-    </div>
-  </section>
-
-  <section id="tipsters" class="section reveal">
-    <div class="section-head">
-      <span class="sec-index" aria-hidden="true">06</span>
-      <h2>Tipsters</h2>
-      <p class="hint">Records kept honestly: a code counts only if it was posted before its first match kicked off, and it is settled from SportyBet's own results at one unit a slip.</p>
-    </div>
-    <div class="panel">
-      <div id="tipster-list" aria-live="polite"><p class="empty-state">Loading tipsters…</p></div>
-    </div>
-    <div class="tipster-add">
-      <form class="panel tipster-form" id="tipster-follow">
-        <b>Follow a Telegram channel</b>
-        <span class="hint">Public channels only. New posts are read from the channel's own timestamps.</span>
-        <div class="row"><input class="input" id="tipster-channel" placeholder="t.me/channel or @channel" autocomplete="off" spellcheck="false" aria-label="Telegram channel" /><button class="btn btn-ghost" type="submit">Follow</button></div>
-      </form>
-      <form class="panel tipster-form" id="tipster-x">
-        <b>Add an X post</b>
-        <span class="hint">Paste the post link. Its time comes from the post itself, so it cannot be backdated.</span>
-        <div class="row"><input class="input" id="tipster-x-url" placeholder="https://x.com/name/status/…" autocomplete="off" spellcheck="false" aria-label="X post link" /><button class="btn btn-ghost" type="submit">Add</button></div>
-      </form>
-      <form class="panel tipster-form" id="tipster-post">
-        <b>Post your own slip</b>
-        <span class="hint">Build a public record under a handle. Your first post gives you a key, kept in this browser.</span>
-        <div class="row"><input class="input" id="tipster-handle" placeholder="Handle" autocomplete="off" spellcheck="false" maxlength="32" aria-label="Your handle" /><input class="input" id="tipster-code" placeholder="SportyBet code" autocomplete="off" spellcheck="false" aria-label="SportyBet code" /><button class="btn btn-red" type="submit">Post</button></div>
-      </form>
-    </div>
-    <div id="tipster-detail" class="panel empty-state" style="margin-top:14px">Pick a tipster to see every counted pick, its kickoff and how it settled.</div>
-  </section>
-
-  <section id="methodology" class="section reveal">
-    <div class="section-head">
-      <span class="sec-index" aria-hidden="true">07</span>
-      <h2>Methodology and evidence</h2>
-      <p class="hint">What the numbers mean, how a future model evaluation will be checked, and what we cannot yet claim.</p>
-    </div>
-    <div class="methodology-status" role="note">
-      <strong>No validated backtest results are published.</strong>
-      <span>There is no licensed historical odds archive. The builder's own slips are now logged and settled below, but until a few hundred legs have settled they are not evidence of predictive performance.</span>
-    </div>
-    <article class="panel ledger-panel" id="ledger" aria-live="polite">
-      <div class="ledger-head">
-        <div>
-          <h3>Builder track record</h3>
-          <p class="hint">Every option the builder prices is logged before kickoff, picked or not, and settled from SportyBet's 90-minute scores. Form and head-to-head are added from matches played before kickoff. This is the dataset a better model will be trained and tested on.</p>
+      <section id="live" class="section reveal">
+        <div class="section-head">
+          <span class="sec-index live-dot" aria-hidden="true">●</span>
+          <h2>Live tracker</h2>
+          <p class="hint">
+            Open a SportyBet code to follow its games: live score and clock, where each pick stands, the book's and the
+            model's chance, and the full match centre.
+          </p>
         </div>
-        <a class="btn btn-ghost" href="/api/ledger/export.csv" download>Download CSV</a>
-      </div>
-      <div id="ledger-body"><p class="hint">Loading the track record…</p></div>
-    </article>
-    <div class="methodology-grid">
-      <article class="panel methodology-card">
-        <h3>Prices and market probabilities</h3>
-        <p>Prices come from the named bookmaker feed and are shown with their capture time when available. They are snapshots, not guaranteed executable offers.</p>
-        <p>For each complete bookmaker market, implied probabilities are de-vigged as <code>pᵢ = (1 / oddsᵢ) / Σ(1 / odds)</code>. The displayed consensus averages those per-book probabilities; best available prices are shown separately.</p>
-        <p>These are market-derived estimates, not an independent Sport Analyst forecast. A single-book price cannot establish a cross-book edge.</p>
-      </article>
-      <article class="panel methodology-card">
-        <h3>Research and AI narration</h3>
-        <p>Fixture, price, form, head-to-head and corner context is limited to the sources returned for that event. Missing or unavailable evidence should be identified, not filled in.</p>
-        <p>AI text summarizes supplied data. Its narrative-confidence label is not a win probability, a calibrated model score, or proof that a selection is likely to win.</p>
-        <p>Always verify the source, market definition, settlement rules and latest price. Coverage is uneven and provider data can be incomplete or wrong.</p>
-      </article>
-      <article class="panel methodology-card">
-        <h3>Backtest rules</h3>
-        <ul>
-          <li>Evaluate one model version and one market/outcome at a time, with one pre-kickoff prediction per event.</li>
-          <li>Keep prediction, odds-capture, kickoff and settlement timestamps plus odds and result source attribution.</li>
-          <li>Split chronologically by prediction time: 60% train, 20% validation and 20% held-out test.</li>
-          <li>Purge train and validation labels unless settlement was available before the next split begins.</li>
-          <li>Compare Brier score and log loss against the de-vigged market baseline on every split; report equal-width calibration bins with 95% Wilson intervals.</li>
-        </ul>
-      </article>
-      <article class="panel methodology-card">
-        <h3>Results and limitations</h3>
-        <p>No performance result is reported until there is a representative, permitted historical dataset with verified outcomes. Do not treat live examples, synthetic tests or a small sample as a backtest.</p>
-        <p>Even a future held-out comparison is historical evidence, not a guarantee of future returns. Calibration intervals describe sample uncertainty and can be wide, especially for small bins.</p>
-        <p>Read the full <a href="https://github.com/ayomikun-cmd/Sport-Analyst-Betting-Research#reproducible-model-evaluation" target="_blank" rel="noopener noreferrer">evaluation protocol and data requirements</a>.</p>
-      </article>
+        <form class="ask-form" id="live-form">
+          <input
+            class="input"
+            id="live-code"
+            placeholder="SportyBet code or link"
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="SportyBet code to track"
+          />
+          <button class="btn btn-red" type="submit">Track slip</button>
+        </form>
+        <div class="live-bar" id="live-bar" hidden>
+          <span id="live-summary" role="status"></span>
+          <span class="live-actions">
+            <button class="btn btn-ghost btn-sm" id="live-alerts" type="button" hidden>🔔 Alerts for this slip</button>
+            <button class="btn btn-ghost btn-sm" id="live-refresh" type="button">Refresh</button>
+          </span>
+        </div>
+        <details class="live-prefs" id="live-prefs" hidden>
+          <summary>Alert settings</summary>
+          <div class="live-pref-row">
+            <label><input type="checkbox" data-pref="goals" checked /> Goals</label>
+            <label><input type="checkbox" data-pref="picks" checked /> My picks</label>
+            <label><input type="checkbox" data-pref="cards" checked /> Cards</label>
+            <label><input type="checkbox" data-pref="corners" /> Corners</label>
+            <label><input type="checkbox" data-pref="results" checked /> Kick-off, half and full time</label>
+          </div>
+          <p class="hint" id="live-push-note"></p>
+        </details>
+        <div id="live-out" class="live-games" aria-live="polite">
+          <div class="panel empty-state">
+            Paste a code to start. Scores refresh every 30 seconds while this page is open; tap a game for its match
+            centre.
+          </div>
+        </div>
+      </section>
+
+      <section id="feed" class="section reveal">
+        <div class="section-head">
+          <span class="sec-index" aria-hidden="true">03</span>
+          <h2>Upcoming fixtures</h2>
+          <p class="hint">Choose a price to add it to your slip, or open a match for research.</p>
+          <div class="chips" id="league-chips"></div>
+          <div class="day-tabs" id="day-tabs">
+            <button class="day-tab active" data-day="today">Today</button>
+            <button class="day-tab" data-day="tomorrow">Tomorrow</button>
+            <input type="date" id="day-date" class="day-date" aria-label="Pick a date" />
+          </div>
+        </div>
+        <p class="feed-meta" id="feed-meta" aria-live="polite" aria-busy="true">
+          <span id="feed-count">loading fixtures…</span> ·
+          <time class="odds-snapshot" id="feed-snapshot" data-odds-snapshot="">Odds snapshot time unavailable</time>
+        </p>
+        <div class="board" id="board">
+          <div class="skeleton" style="height: 200px"></div>
+          <div class="skeleton" style="height: 200px"></div>
+        </div>
+        <p class="feed-disclaimer">
+          Prices are bookmaker snapshots; displayed percentages are market-derived, not independent forecasts. Confirm
+          the current price before making any decision.
+        </p>
+      </section>
+
+      <section id="lab" class="section reveal">
+        <div class="section-head">
+          <span class="sec-index" aria-hidden="true">04</span>
+          <h2>Slip lab</h2>
+          <p class="hint">Audit a slip, calculate typed odds, and price a stake.</p>
+        </div>
+        <div class="tabs" id="lab-tabs">
+          <button class="tab active" data-tab="audit">Audit</button>
+          <button class="tab" data-tab="convert">Odds</button>
+          <button class="tab" data-tab="stake">Stake</button>
+        </div>
+        <div class="two-col">
+          <div>
+            <div class="pane" id="pane-audit">
+              <p class="hint" style="margin-bottom: 8px">One leg per line, decimal price last.</p>
+              <textarea
+                id="audit-input"
+                class="textarea"
+                rows="7"
+                placeholder="Nottingham Forest to win 2.55&#10;Over 2.5 goals 1.92&#10;Both teams to score 1.74"
+              ></textarea>
+              <div class="row">
+                <button class="btn btn-red" id="audit-run" type="button">Audit slip</button>
+                <button class="btn btn-ghost" id="audit-clear" type="button">Clear</button>
+              </div>
+            </div>
+
+            <div class="pane" id="pane-convert" hidden>
+              <p class="hint" style="margin-bottom: 8px">
+                Calculate the combined price from typed legs. This is not a bookmaker conversion and does not create a
+                code.
+              </p>
+              <textarea
+                id="convert-input"
+                class="textarea"
+                rows="6"
+                placeholder="Arsenal to win 1.85&#10;Draw 3.40"
+              ></textarea>
+              <div class="row">
+                <button class="btn btn-red" id="convert-run" type="button">Calculate combined odds</button>
+              </div>
+            </div>
+
+            <div class="pane" id="pane-stake" hidden>
+              <label class="field"
+                ><span class="label">Your probability (%)</span>
+                <input class="input" id="stake-prob" type="number" min="1" max="99" step="0.5" value="52"
+              /></label>
+              <label class="field"
+                ><span class="label">Price offered</span>
+                <input class="input" id="stake-odds" type="number" min="1.01" step="0.01" value="2.1"
+              /></label>
+              <label class="field"
+                ><span class="label">Bankroll (₦)</span>
+                <input class="input" id="stake-bank" type="number" min="0" step="100" value="50000"
+              /></label>
+              <label class="field"
+                ><span class="label">Kelly fraction</span>
+                <select class="select" id="stake-fraction">
+                  <option value="1">Full Kelly</option>
+                  <option value="0.5" selected>Half Kelly</option>
+                  <option value="0.25">Quarter Kelly</option>
+                </select></label
+              >
+              <div class="row"><button class="btn btn-red" id="stake-run" type="button">Price the stake</button></div>
+            </div>
+          </div>
+
+          <div id="lab-out" class="panel empty-state" aria-live="polite">
+            Paste a slip to see combined odds, implied probability and which leg carries the risk.
+          </div>
+        </div>
+      </section>
+
+      <section id="record" class="section reveal">
+        <div class="section-head">
+          <span class="sec-index" aria-hidden="true">05</span>
+          <h2>My record</h2>
+          <p class="hint">Kept in this browser. Settle bets to keep the ROI honest.</p>
+        </div>
+        <div class="stat-row" id="record-stats">
+          <div><b>₦0</b><span>staked</span></div>
+          <div><b>0%</b><span>roi</span></div>
+          <div><b>0 / 0</b><span>won / settled</span></div>
+        </div>
+        <p id="record-notice" class="warn-line" role="status" hidden></p>
+        <div class="panel" style="margin-top: 14px">
+          <div class="row record-actions" id="record-actions" style="margin-top: 0">
+            <button class="btn btn-ghost" id="record-export" type="button">Export backup</button>
+            <button class="btn btn-ghost" id="record-import-button" type="button">Import backup</button>
+            <button
+              class="btn btn-ghost"
+              id="record-check"
+              type="button"
+              title="Settle open bets that have a SportyBet code"
+            >
+              Check open bets
+            </button>
+            <input id="record-import" type="file" accept="application/json,.json" hidden />
+          </div>
+          <form class="row record-form" id="log-form">
+            <input
+              class="input"
+              id="log-slip"
+              placeholder="Slip (Forest win + over 2.5)"
+              aria-label="Slip description"
+              maxlength="500"
+              required
+            />
+            <input
+              class="input"
+              id="log-code"
+              placeholder="SportyBet code (optional)"
+              aria-label="SportyBet booking code"
+              maxlength="200"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <input
+              class="input"
+              id="log-odds"
+              type="number"
+              min="1.01"
+              max="1000000"
+              step="0.01"
+              placeholder="Odds"
+              aria-label="Decimal odds"
+              required
+            />
+            <input
+              class="input"
+              id="log-stake"
+              type="number"
+              min="0.01"
+              max="1000000000000"
+              step="any"
+              placeholder="Stake ₦"
+              aria-label="Stake in Nigerian naira"
+              required
+            />
+            <select class="select" id="log-status" aria-label="Bet status">
+              <option value="open">Open</option>
+              <option value="won">Won</option>
+              <option value="lost">Lost</option>
+              <option value="push">Void</option>
+            </select>
+            <button class="btn btn-red" type="submit">Log bet</button>
+          </form>
+          <div id="log-body" style="margin-top: 16px"></div>
+        </div>
+      </section>
+
+      <section id="tipsters" class="section reveal">
+        <div class="section-head">
+          <span class="sec-index" aria-hidden="true">06</span>
+          <h2>Tipsters</h2>
+          <p class="hint">
+            Records kept honestly: a code counts only if it was posted before its first match kicked off, and it is
+            settled from SportyBet's own results at one unit a slip.
+          </p>
+        </div>
+        <div class="panel">
+          <div id="tipster-list" aria-live="polite"><p class="empty-state">Loading tipsters…</p></div>
+        </div>
+        <div class="tipster-add">
+          <form class="panel tipster-form" id="tipster-follow">
+            <b>Follow a Telegram channel</b>
+            <span class="hint">Public channels only. New posts are read from the channel's own timestamps.</span>
+            <div class="row">
+              <input
+                class="input"
+                id="tipster-channel"
+                placeholder="t.me/channel or @channel"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="Telegram channel"
+              /><button class="btn btn-ghost" type="submit">Follow</button>
+            </div>
+          </form>
+          <form class="panel tipster-form" id="tipster-x">
+            <b>Add an X post</b>
+            <span class="hint"
+              >Paste the post link. Its time comes from the post itself, so it cannot be backdated.</span
+            >
+            <div class="row">
+              <input
+                class="input"
+                id="tipster-x-url"
+                placeholder="https://x.com/name/status/…"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="X post link"
+              /><button class="btn btn-ghost" type="submit">Add</button>
+            </div>
+          </form>
+          <form class="panel tipster-form" id="tipster-post">
+            <b>Post your own slip</b>
+            <span class="hint"
+              >Build a public record under a handle. Your first post gives you a key, kept in this browser.</span
+            >
+            <div class="row">
+              <input
+                class="input"
+                id="tipster-handle"
+                placeholder="Handle"
+                autocomplete="off"
+                spellcheck="false"
+                maxlength="32"
+                aria-label="Your handle"
+              /><input
+                class="input"
+                id="tipster-code"
+                placeholder="SportyBet code"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="SportyBet code"
+              /><button class="btn btn-red" type="submit">Post</button>
+            </div>
+          </form>
+        </div>
+        <div id="tipster-detail" class="panel empty-state" style="margin-top: 14px">
+          Pick a tipster to see every counted pick, its kickoff and how it settled.
+        </div>
+      </section>
+
+      <section id="methodology" class="section reveal">
+        <div class="section-head">
+          <span class="sec-index" aria-hidden="true">07</span>
+          <h2>Methodology and evidence</h2>
+          <p class="hint">
+            What the numbers mean, how a future model evaluation will be checked, and what we cannot yet claim.
+          </p>
+        </div>
+        <div class="methodology-status" role="note">
+          <strong>No validated backtest results are published.</strong>
+          <span
+            >There is no licensed historical odds archive. The builder's own slips are now logged and settled below, but
+            until a few hundred legs have settled they are not evidence of predictive performance.</span
+          >
+        </div>
+        <article class="panel ledger-panel" id="ledger" aria-live="polite">
+          <div class="ledger-head">
+            <div>
+              <h3>Builder track record</h3>
+              <p class="hint">
+                Every option the builder prices is logged before kickoff, picked or not, and settled from SportyBet's
+                90-minute scores. Form and head-to-head are added from matches played before kickoff. This is the
+                dataset a better model will be trained and tested on.
+              </p>
+            </div>
+            <a class="btn btn-ghost" href="/api/ledger/export.csv" download>Download CSV</a>
+          </div>
+          <div id="ledger-body"><p class="hint">Loading the track record…</p></div>
+        </article>
+        <div class="methodology-grid">
+          <article class="panel methodology-card">
+            <h3>Prices and market probabilities</h3>
+            <p>
+              Prices come from the named bookmaker feed and are shown with their capture time when available. They are
+              snapshots, not guaranteed executable offers.
+            </p>
+            <p>
+              For each complete bookmaker market, implied probabilities are de-vigged as
+              <code>pᵢ = (1 / oddsᵢ) / Σ(1 / odds)</code>. The displayed consensus averages those per-book
+              probabilities; best available prices are shown separately.
+            </p>
+            <p>
+              These are market-derived estimates, not an independent Sport Analyst forecast. A single-book price cannot
+              establish a cross-book edge.
+            </p>
+          </article>
+          <article class="panel methodology-card">
+            <h3>Research and AI narration</h3>
+            <p>
+              Fixture, price, form, head-to-head and corner context is limited to the sources returned for that event.
+              Missing or unavailable evidence should be identified, not filled in.
+            </p>
+            <p>
+              AI text summarizes supplied data. Its narrative-confidence label is not a win probability, a calibrated
+              model score, or proof that a selection is likely to win.
+            </p>
+            <p>
+              Always verify the source, market definition, settlement rules and latest price. Coverage is uneven and
+              provider data can be incomplete or wrong.
+            </p>
+          </article>
+          <article class="panel methodology-card">
+            <h3>Backtest rules</h3>
+            <ul>
+              <li>
+                Evaluate one model version and one market/outcome at a time, with one pre-kickoff prediction per event.
+              </li>
+              <li>
+                Keep prediction, odds-capture, kickoff and settlement timestamps plus odds and result source
+                attribution.
+              </li>
+              <li>Split chronologically by prediction time: 60% train, 20% validation and 20% held-out test.</li>
+              <li>Purge train and validation labels unless settlement was available before the next split begins.</li>
+              <li>
+                Compare Brier score and log loss against the de-vigged market baseline on every split; report
+                equal-width calibration bins with 95% Wilson intervals.
+              </li>
+            </ul>
+          </article>
+          <article class="panel methodology-card">
+            <h3>Results and limitations</h3>
+            <p>
+              No performance result is reported until there is a representative, permitted historical dataset with
+              verified outcomes. Do not treat live examples, synthetic tests or a small sample as a backtest.
+            </p>
+            <p>
+              Even a future held-out comparison is historical evidence, not a guarantee of future returns. Calibration
+              intervals describe sample uncertainty and can be wide, especially for small bins.
+            </p>
+            <p>
+              Read the full
+              <a
+                href="https://github.com/ayomikun-cmd/Sport-Analyst-Betting-Research#reproducible-model-evaluation"
+                target="_blank"
+                rel="noopener noreferrer"
+                >evaluation protocol and data requirements</a
+              >.
+            </p>
+          </article>
+        </div>
+        <p class="methodology-responsible">
+          18+ · Research is not betting advice. Betting carries a risk of loss; never stake money you cannot afford to
+          lose or chase losses.
+        </p>
+      </section>
+    </main>
+
+    <div class="footer wrap">
+      <strong>Sport Analyst</strong>
+      <span>Prices: SportyBet Nigeria · Context: ESPN team feeds · Posts: X via public mirror</span>
+      <a href="#methodology">Methodology and evaluation status</a>
+      <span>Research, not betting advice. 18+. Never stake what you cannot lose.</span>
     </div>
-    <p class="methodology-responsible">18+ · Research is not betting advice. Betting carries a risk of loss; never stake money you cannot afford to lose or chase losses.</p>
-  </section>
-</main>
 
-<div class="footer wrap">
-  <strong>Sport Analyst</strong>
-  <span>Prices: SportyBet Nigeria · Context: ESPN team feeds · Posts: X via public mirror</span>
-  <a href="#methodology">Methodology and evaluation status</a>
-  <span>Research, not betting advice. 18+. Never stake what you cannot lose.</span>
-</div>
-
-<div class="toast" id="toast"></div>
-<nav class="mobile-nav" id="mobile-nav" aria-label="Mobile navigation">
-  <a href="#ask" class="active"><span aria-hidden="true">✦</span><small>Ask</small></a>
-  <a href="#scan"><span aria-hidden="true">↗</span><small>Convert</small></a>
-  <a href="#feed"><span aria-hidden="true">⚽</span><small>Fixtures</small></a>
-  <a href="#record"><span aria-hidden="true">✓</span><small>Record</small></a>
-  <a href="#methodology"><span aria-hidden="true">i</span><small>Method</small></a>
-</nav>
-<script type="module" src="/app.js"></script>
-<script type="module" src="/tipsters-ui.js"></script>
-</body>
+    <div class="toast" id="toast"></div>
+    <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile navigation">
+      <a href="#ask" class="active"><span aria-hidden="true">✦</span><small>Ask</small></a>
+      <a href="#scan"><span aria-hidden="true">↗</span><small>Convert</small></a>
+      <a href="#feed"><span aria-hidden="true">⚽</span><small>Fixtures</small></a>
+      <a href="#record"><span aria-hidden="true">✓</span><small>Record</small></a>
+      <a href="#live"><span aria-hidden="true">●</span><small>Live</small></a>
+    </nav>
+    <script type="module" src="/app.js"></script>
+    <script type="module" src="/tipsters-ui.js"></script>
+    <script type="module" src="/live-ui.js"></script>
+  </body>
 </html>
