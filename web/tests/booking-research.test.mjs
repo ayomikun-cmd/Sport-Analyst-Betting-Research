@@ -345,26 +345,36 @@ test('build chooses the highest-probability priced market, mints it, and refuses
               id: '10',
               desc: 'Double Chance',
               outcomes: [
-                { id: '1X', desc: 'Home or Draw', odds: '1.25' },
-                { id: '12', desc: 'Home or Away', odds: '1.55' },
-                { id: 'X2', desc: 'Draw or Away', odds: '2.70' },
+                { id: '9', desc: 'Home or Draw', odds: '1.25' },
+                { id: '10', desc: 'Home or Away', odds: '1.55' },
+                { id: '11', desc: 'Draw or Away', odds: '2.70' },
               ],
             },
             {
-              id: '2',
+              id: '11',
               desc: 'Draw No Bet',
               outcomes: [
-                { id: 'home', desc: 'Home', odds: '1.30' },
-                { id: 'away', desc: 'Away', odds: '3.50' },
+                { id: '4', desc: 'Home', odds: '1.30' },
+                { id: '5', desc: 'Away', odds: '3.50' },
               ],
             },
             {
-              id: '881',
-              desc: 'Total Goals - Home',
+              id: '19',
+              desc: 'Alpha United Over/Under',
               specifier: 'total=0.5',
               outcomes: [
-                { id: 'over', desc: 'Over 0.5', odds: '1.15' },
-                { id: 'under', desc: 'Under 0.5', odds: '5.00' },
+                { id: '12', desc: 'Over 0.5', odds: '1.15' },
+                { id: '13', desc: 'Under 0.5', odds: '5.00' },
+              ],
+            },
+            {
+              // Reads like a team total but is cards: never a leg.
+              id: '900304',
+              desc: 'Home Team Total Bookings',
+              specifier: 'total=0.5',
+              outcomes: [
+                { id: '12', desc: 'Over 0.5', odds: '1.01' },
+                { id: '13', desc: 'Under 0.5', odds: '15.00' },
               ],
             },
             {
@@ -418,7 +428,7 @@ test('build chooses the highest-probability priced market, mints it, and refuses
         eventId: 'sr:match:98765432',
         marketId: '10',
         specifier: null,
-        outcomeId: '1X',
+        outcomeId: '9',
       },
     ]);
     assert.match(result.bookingCodeMessage, /Bet9ja, BetKing, GokaBet, 1xBet/);
@@ -442,13 +452,13 @@ test('build chooses the highest-probability priced market, mints it, and refuses
     assert.equal(dnb.picks[0].market, 'Draw No Bet');
     assert.equal(dnb.picks[0].pick, 'Home');
     assert.equal(dnb.picks[0].probabilityType, 'chance of avoiding a loss, including a draw refund');
-    assert.equal(submittedSelections[0].marketId, '2');
+    assert.equal(submittedSelections[0].marketId, '11');
 
     marketPreference = 'team-to-score';
     const teamToScore = await build();
-    assert.equal(teamToScore.picks[0].market, 'Total Goals - Home');
+    assert.equal(teamToScore.picks[0].market, 'Alpha United Over/Under');
     assert.equal(teamToScore.picks[0].pick, 'Over 0.5');
-    assert.equal(submittedSelections[0].marketId, '881');
+    assert.equal(submittedSelections[0].marketId, '19');
 
     marketPreference = 'three-in-a-row-no';
     const streak = await build();
@@ -493,17 +503,21 @@ test('Ask answers broad sports questions with conversation history and no select
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url);
     if (url.pathname.endsWith('/scoreboard')) return jsonResponse({ events: [] });
-    if (url.host === 'api.anthropic.com' && url.pathname === '/v1/messages') {
+    if (url.host === 'api.groq.com' && url.pathname === '/openai/v1/chat/completions') {
+      assert.equal(init.headers.authorization, 'Bearer test-key');
       submitted = JSON.parse(init.body || '{}');
       submittedMessages = submitted.messages;
       return jsonResponse({
-        id: 'msg_test',
-        type: 'message',
-        role: 'assistant',
+        id: 'chatcmpl_test',
+        object: 'chat.completion',
         model: submitted.model,
-        content: [{ type: 'text', text: 'No upcoming NBA fixtures were returned by the feed.' }],
-        stop_reason: 'end_turn',
-        usage: { input_tokens: 10, output_tokens: 10 },
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: 'No upcoming NBA fixtures were returned by the feed.' },
+            finish_reason: 'stop',
+          },
+        ],
       });
     }
     return jsonResponse({});
@@ -523,17 +537,20 @@ test('Ask answers broad sports questions with conversation history and no select
           ],
         }),
       }),
-      { ANTHROPIC_API_KEY: 'test-key' },
+      { GROQ_API_KEY: 'test-key' },
     );
     assert.equal(response.status, 200);
     const data = await response.json();
     assert.match(data.answer, /No upcoming NBA fixtures/);
     assert.ok(Array.isArray(submittedMessages));
-    assert.equal(submitted.model, 'claude-opus-5-5');
-    assert.match(submitted.system[0].text, /Sport Analyst/);
-    assert.equal(submittedMessages[0].role, 'user');
-    assert.equal(submittedMessages[1].role, 'assistant');
-    assert.match(submittedMessages[2].content, /currentFixtures/);
+    assert.equal(submitted.model, 'openai/gpt-oss-120b');
+    assert.equal(submitted.reasoning_effort, 'medium');
+    assert.ok(submitted.max_completion_tokens > 0);
+    assert.equal(submittedMessages[0].role, 'system');
+    assert.match(submittedMessages[0].content, /Sport Analyst/);
+    assert.equal(submittedMessages[1].role, 'user');
+    assert.equal(submittedMessages[2].role, 'assistant');
+    assert.match(submittedMessages[3].content, /currentFixtures/);
   } finally {
     globalThis.fetch = originalFetch;
   }

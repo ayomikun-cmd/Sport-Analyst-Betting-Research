@@ -261,7 +261,7 @@ async function boot() {
       askStatus.hidden = Boolean(health.ai);
       askStatus.textContent = health.ai
         ? ''
-        : 'AI chat is offline: ANTHROPIC_API_KEY is not configured on the server. Slip building still uses bookmaker data; AI discussion and research need that key.';
+        : 'AI chat is offline: GROQ_API_KEY is not configured on the server. Slip building still uses bookmaker data; AI discussion and research need that key.';
     }
     renderChips();
   } catch {
@@ -586,6 +586,7 @@ function bookingCodeHtml(bookingCode) {
     <div class="row">
       <button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(bookingCode.code)}">Copy code</button>
       <a class="btn btn-red btn-sm" href="${escapeHtml(bookingCode.url)}" target="_blank" rel="noopener noreferrer">Open SportyBet ↗</a>
+      <a class="btn btn-ghost btn-sm" href="#live" data-live-code="${escapeHtml(bookingCode.code)}">Track live</a>
     </div>
   </div>`;
 }
@@ -844,7 +845,7 @@ function buildLegRow(pick) {
   const recordTag = record
     ? `<span class="tag market-record" title="${record.legs} settled ${escapeHtml(record.market)} option${record.legs === 1 ? '' : 's'} logged by this app">${record.won}/${record.legs} hit</span>`
     : '';
-  return `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="leg-tags"><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}%<span class="tag-label"> market</span></span>${recordTag}</span></div>`;
+  return `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="leg-tags"><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}%<span class="tag-label"> market</span></span>${recordTag}${pick.risky ? '<span class="tag bad" title="Under a 40% chance at the book’s prices, or priced above 4.00">risky</span>' : ''}</span></div>`;
 }
 
 /** The card stays short by default: a handful of legs plus a toggle. The
@@ -878,7 +879,7 @@ function renderAskThread() {
           const targetMet = Number(build?.combined) >= Number(build?.target);
           const verdict = build?.shared
             ? `quoted snapshot · ${build.picks?.length || 0} legs${build.target ? ` · target ${price(build.target)} ${targetMet ? 'met' : 'not reached'} at share time` : ''}`
-            : `combined odds · ${build?.reachedTarget ? 'target met' : 'target not reached'} · ${build?.considered || 0} options checked`;
+            : `combined odds · ${build?.reachedTarget ? 'target met' : 'target not reached'}${build?.riskyFallback ? ` · riskier legs used · about ${build.winChance}% to land` : ''} · ${build?.considered || 0} options checked`;
           const buildHtml = build
             ? `
       <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span><span class="tag good">${build.picks?.length || 0} picks</span>${build.profile === 'accuracy' ? '<span class="tag">accuracy</span>' : ''}${build.shared && !build.target ? '<span class="tag">read-only</span>' : `<span class="tag">target ${price(build.target)}</span>`}</div>
@@ -1918,6 +1919,7 @@ function bind() {
     ['ask', '#ask'],
     ['scan', '#scan'],
     ['feed', '#feed'],
+    ['live', '#live'],
     ['record', '#record'],
   ].map(([id, navTarget]) => ({ element: document.getElementById(id), navTarget }));
   const observer = new IntersectionObserver(

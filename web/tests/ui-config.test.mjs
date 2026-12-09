@@ -10,16 +10,16 @@ import {
   recordMetrics,
 } from '../public/record-store.js';
 
-test('Claude model defaults are consistent', async () => {
+test('Groq model defaults are consistent', async () => {
   const [envExample, setKey, worker, proxy] = await Promise.all([
     readFile('.env.example', 'utf8'),
     readFile('scripts/set-key.mjs', 'utf8'),
     readFile('worker.js', 'utf8'),
     readFile('vercel-proxy.js', 'utf8'),
   ]);
-  for (const text of [envExample, setKey, worker]) assert.match(text, /claude-opus-5-5/);
-  for (const text of [envExample, setKey, proxy]) assert.match(text, /ANTHROPIC_API_KEY/);
-  for (const text of [worker, proxy]) assert.doesNotMatch(text, /OPENAI_API_KEY|chat\/completions/);
+  for (const text of [envExample, setKey, worker]) assert.match(text, /openai\/gpt-oss-120b/);
+  for (const text of [envExample, setKey, proxy]) assert.match(text, /GROQ_API_KEY/);
+  for (const text of [worker, proxy]) assert.doesNotMatch(text, /OPENAI_API_KEY|ANTHROPIC_API_KEY|@anthropic-ai/);
 });
 
 test('no Cloudflare deploy path remains', async () => {
@@ -45,7 +45,7 @@ test('mobile and accessible navigation are present', async () => {
   assert.match(app, /data-ask-event=/);
   assert.match(app, /\/api\/ask/);
   assert.doesNotMatch(app, /\/api\/research|build-run|research-form/);
-  assert.match(app, /ANTHROPIC_API_KEY is not configured/);
+  assert.match(app, /GROQ_API_KEY is not configured/);
   assert.doesNotMatch(app, /OPENAI_API_KEY/);
 });
 
