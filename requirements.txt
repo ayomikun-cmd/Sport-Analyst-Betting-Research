@@ -1,7 +1,7 @@
 
 reflex[db]==0.10.0
 reflex-enterprise==0.9.14
-openai==3.62.2
+openai==3.65.0
 psycopg[binary]==3.3.9
 httpx==0.29.0
 python-dotenv==1.2.4
