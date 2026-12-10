@@ -1371,6 +1371,7 @@ Rules:
 - A bookmaker price is not an independent AI prediction. Never call a pick safe, guaranteed, a banker or a sure thing.
 - Never promise profit or present betting as risk-free.
 - When explaining, comparing or suggesting a market, use the glossary below and describe what the pick actually needs to happen. Only call a market available when DATA lists it for that fixture.
+- DATA.lastSlip is the slip already shown on the card. "that slip", "the slip", "my slip", "these legs" and questions about its risk or count all refer to it. Take its leg count from DATA.lastSlip.legCount and name only its own legs. DATA.currentFixtures is feed coverage, not the slip: never name one of those fixtures as a leg of the slip.
 
 Markets you cover:
 ${MARKET_GLOSSARY}`;
@@ -1844,6 +1845,42 @@ export function parseAskAdjust(question, lastBuild) {
   };
 }
 
+const clip = (value, max) =>
+  String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+
+// The slip the punter is looking at, in the shape the model may quote. Without
+// it the model answered follow-ups from the live feed and miscounted the legs.
+export function askLastSlip(lastBuild) {
+  if (!lastBuild || typeof lastBuild !== 'object') return null;
+  const source = Array.isArray(lastBuild.picks) ? lastBuild.picks : [];
+  const legs = source
+    .slice(0, 15)
+    .map((pick) => ({
+      event: clip(pick?.event, 120),
+      market: clip(pick?.market, 80),
+      pick: clip(pick?.pick, 60),
+      price: Number.isFinite(Number(pick?.price)) ? Number(pick.price) : null,
+    }))
+    .filter((leg) => leg.event);
+  const legCount = Math.max(Number(lastBuild.legCount) || 0, source.length, legs.length);
+  if (!legCount) return null;
+  const combined = Number(lastBuild.combined);
+  const target = Number(lastBuild.target);
+  return {
+    legCount,
+    legs,
+    legsListed: legs.length,
+    combinedOdds: Number.isFinite(combined) && combined > 1 ? combined : null,
+    target: Number.isFinite(target) && target > 1 ? target : null,
+    startDay: clip(lastBuild.startDay, 10) || null,
+    endDay: clip(lastBuild.endDay || lastBuild.startDay, 10) || null,
+    sport: clip(lastBuild.sport, 20) || null,
+  };
+}
+
 // "50 odds", "50-odds", "50odds", the common "50-0dds" typo, "1k odds", "20x odds".
 const ODDS_TARGET = /(?:^|[^\w.])(\d+(?:\.\d+)?)\s*(k)?[\s-]*(?:x\s*)?(?:combined\s*)?[o0]dds?\b/i;
 
@@ -2311,6 +2348,7 @@ async function handleAsk(request, env) {
     const data = {
       selectedSport: sport,
       feedSports: [...new Set(leagueKeys.map((key) => LEAGUES[key].sport))],
+      lastSlip: askLastSlip(body.lastBuild),
       currentFixtures: fixtureRows,
       selectedFixture: selected ? askContext(selected, selectedContext, availableMarkets) : null,
       coverageNote:

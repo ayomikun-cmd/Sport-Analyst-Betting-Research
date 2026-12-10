@@ -1115,6 +1115,16 @@ function askRequestBody(question) {
             .map((pick) => pick.eventId)
             .filter(Boolean)
             .slice(0, 20),
+          // The legs themselves, so the answer can count and name them instead
+          // of guessing from the live feed.
+          legCount: (lastBuild.picks || []).length,
+          combined: lastBuild.combined,
+          picks: (lastBuild.picks || []).slice(0, 15).map((pick) => ({
+            event: pick.event,
+            market: pick.market,
+            pick: pick.pick,
+            price: pick.price,
+          })),
         }
       : null,
     history,
