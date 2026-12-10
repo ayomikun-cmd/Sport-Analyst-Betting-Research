@@ -181,6 +181,45 @@ const escapeHtml = (s) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 
+// AI answers come back as light Markdown. Escape the text first, then add only
+// the inline tags we want, so the model's own text can never inject HTML.
+const inlineMarkdown = (escaped) =>
+  escaped.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
+
+function answerHtml(text) {
+  const blocks = [];
+  let list = '';
+  let paragraph = [];
+  const closeList = () => {
+    if (list) blocks.push(`<ul>${list}</ul>`);
+    list = '';
+  };
+  const closeParagraph = () => {
+    if (paragraph.length) blocks.push(`<p>${paragraph.join('<br />')}</p>`);
+    paragraph = [];
+  };
+
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = inlineMarkdown(escapeHtml(raw.trim()));
+    const item = line.match(/^(?:[-*\u2022]|\d+[.)])\s+(.+)$/);
+    if (item) {
+      closeParagraph();
+      list += `<li>${item[1]}</li>`;
+      continue;
+    }
+    closeList();
+    if (!line) {
+      closeParagraph();
+      continue;
+    }
+    paragraph.push(line.replace(/^#{1,6}\s+/, ''));
+  }
+  closeList();
+  closeParagraph();
+
+  return `<div class="answer-text">${blocks.join('')}</div>`;
+}
+
 function initials(name) {
   const words = String(name || '')
     .replace(/[^A-Za-z\s]/g, ' ')
@@ -901,7 +940,8 @@ function renderAskThread() {
       ${trim.note ? `<p class="hint">${escapeHtml(trim.note)}</p>` : ''}`
             : '';
           const splitHtml = splitGroupsHtml(message.split);
-          return `<article class="ask-message ${role}"><span class="who">${label}</span>${escapeHtml(message.content)}${buildHtml}${trimHtml}${splitHtml}</article>`;
+          const body = role === 'user' ? escapeHtml(message.content) : answerHtml(message.content);
+          return `<article class="ask-message ${role}"><span class="who">${label}</span>${body}${buildHtml}${trimHtml}${splitHtml}</article>`;
         })
         .join('')
     : '<div class="ask-message assistant"><span class="who">Sport Analyst</span>Tell me what you’re looking for. I can compare supported fixtures and available markets; I won’t invent odds or promise outcomes.</div>';
