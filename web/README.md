@@ -51,7 +51,7 @@ so instead of filling the space with confident-sounding text.
 - **Booking codes:** SportyBet's own slip endpoint (`/orders/share/<code>`).
 - **SportyBet code generation:** SportyBet's share endpoint (`POST /orders/share`); creates a loadable slip code only, never places a bet.
 - **Form, head-to-head, corners:** ESPN team feeds and match summaries.
-- **Narration:** Groq's chat completions API, configured with `GROQ_API_KEY` and optionally `GROQ_MODEL` (default `openai/gpt-oss-120b`). The free tier is rate-limited; when it is busy the AI panels say so and the numbers still work.
+- **Narration:** free OpenAI-compatible chat APIs tried strongest first: Gemini (`GEMINI_API_KEY`, default `gemini-flash-latest`), Groq (`GROQ_API_KEY`, default `openai/gpt-oss-120b`), Groq's lighter `GROQ_FALLBACK_MODEL`, then OpenRouter (`OPENROUTER_API_KEY`, default `openrouter/free`). Only providers with a key join the chain; when one hits its free-tier limit or fails, the next takes over. `AI_PROVIDERS` (e.g. `groq,gemini,openrouter`) changes the order. If every provider is busy the AI panels say so and the numbers still work.
 
 The model receives a DATA block and is instructed to quote it exactly. It has no
 permission to invent a referee, an injury, a line-up or a price.
