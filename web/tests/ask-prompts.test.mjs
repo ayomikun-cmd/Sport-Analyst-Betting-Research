@@ -356,6 +356,62 @@ test('all-sports build uses the one priced sport and says so', async () => {
   }
 });
 
+test('a build says what share of the slips built here carried each leg', async () => {
+  const { createMemoryStore } = await import('../tipsters.js');
+  const { default: isolatedWorker } = await import('../worker.js?slip-share');
+  const originalFetch = globalThis.fetch;
+  const store = createMemoryStore();
+  // Nine slips already went through the builder; this one makes ten.
+  for (let index = 0; index < 9; index += 1) await store.incr('sport-analyst:slipshare:total');
+  const day = lagosDay(Date.now() + 36 * 60 * 60 * 1000);
+  const rawEvents = Array.from({ length: 3 }, (_, index) => ({
+    eventId: `sr:match:slip-share-${index}`,
+    homeTeamName: `Share Home ${index}`,
+    awayTeamName: `Share Away ${index}`,
+    estimateStartTime: Date.parse(`${day}T14:00:00Z`) + index * 60 * 60 * 1000,
+    sport: { category: { name: 'England', tournament: { name: 'Premier League' } } },
+    markets: [
+      {
+        id: '1',
+        outcomes: [
+          { desc: 'Home', odds: '1.50' },
+          { desc: 'Draw', odds: '5.00' },
+          { desc: 'Away', odds: '9.00' },
+        ],
+      },
+    ],
+  }));
+  globalThis.fetch = async (input) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.pathname.endsWith('/pcUpcomingEvents')) {
+      const events = url.searchParams.get('tournamentId') === 'sr:tournament:17' ? rawEvents : [];
+      return new Response(JSON.stringify({ data: { tournaments: [{ events }] } }));
+    }
+    if (url.pathname.endsWith('/scoreboard')) return new Response(JSON.stringify({ events: [] }));
+    return new Response('{}', { status: 503 });
+  };
+  try {
+    const response = await isolatedWorker.fetch(
+      new Request('https://sa.test/api/build', {
+        method: 'POST',
+        headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+        body: JSON.stringify({ target: 3, day, sport: 'football' }),
+      }),
+      { TIPSTER_STORE: store },
+    );
+    const data = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(data));
+    assert.equal(data.picks.length, 3);
+    for (const pick of data.picks) {
+      assert.equal(pick.slipSample, 10, JSON.stringify(pick));
+      assert.equal(pick.slipShare, 10, JSON.stringify(pick));
+    }
+    assert.equal(await store.incr('sport-analyst:slipshare:total'), 11);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('build rejects invalid and overlong date windows before fetching fixtures', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => {

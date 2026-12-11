@@ -3366,6 +3366,56 @@ async function recordToLedger(env, input) {
   }
 }
 
+/* --------------------------------------------------- share of built slips */
+
+// No bookmaker publishes how many people backed an outcome, so a worldwide
+// popularity figure cannot be bought or scraped. What this app can count for
+// real is its own visitors: each build bumps a counter per selection and one
+// total counter, and a leg then shows the percentage of slips built here that
+// carried it. Below a small sample nothing is shown, so one slip can never
+// look like a crowd.
+const SLIP_SHARE_KEY = 'sport-analyst:slipshare';
+const SLIP_SHARE_MIN_SAMPLE = 5;
+const SLIP_SHARE_TTL = 90 * 86_400;
+
+/** Stable short key for one selection, so the counters stay bounded. */
+function slipShareKey(row) {
+  const signature = [
+    row.eventId,
+    row.sportySelection?.marketId || row.market,
+    row.sportySelection?.outcomeId || row.pick,
+  ]
+    .map((value) => String(value ?? '').toLowerCase())
+    .join('|');
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < signature.length; index += 1) {
+    hash ^= signature.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${SLIP_SHARE_KEY}:pick:${(hash >>> 0).toString(16)}`;
+}
+
+/** Counts this slip's legs, then reads back the share each one holds. Never
+ * fails the build it rides on, and stays quiet until the sample is big enough. */
+async function recordSlipShare(env, picks) {
+  const store = storeFromEnv(env);
+  if (!store?.incr || !picks.length) return null;
+  try {
+    const total = Number(await store.incr(`${SLIP_SHARE_KEY}:total`, SLIP_SHARE_TTL));
+    const counts = (
+      await Promise.all(picks.map((row) => store.incr(slipShareKey(row), SLIP_SHARE_TTL).catch(() => 0)))
+    ).map(Number);
+    if (!(total >= SLIP_SHARE_MIN_SAMPLE)) return null;
+    return {
+      total,
+      percents: counts.map((count) => (count > 0 ? Math.round((count / total) * 100) : 0)),
+    };
+  } catch (error) {
+    logError('Slip-share counter failed:', error);
+    return null;
+  }
+}
+
 /** The card only needs the settled record per market, and it asks on every
  * render. Serve that from a cache that never settles anything: one Redis GET
  * after the first build of the window, one in-process read after that. */
@@ -6620,7 +6670,16 @@ async function buildFootballSlip({
         sportySelection: candidate.sportySelection || null,
       }));
   };
-  const picks = picked.map((row) => ({ ...row, sport: row.sport || 'football', alternatives: alternativeFor(row) }));
+  const shares = await recordSlipShare(env, picked);
+  const picks = picked.map((row, index) => ({
+    ...row,
+    sport: row.sport || 'football',
+    alternatives: alternativeFor(row),
+    // How many slips built on this site carried this leg; null until the
+    // sample is big enough to say anything.
+    slipShare: shares ? shares.percents[index] : null,
+    slipSample: shares ? shares.total : null,
+  }));
 
   let bookingCode = null;
   let bookingCodeMessage;

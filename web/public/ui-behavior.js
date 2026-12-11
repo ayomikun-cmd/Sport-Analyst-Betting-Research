@@ -29,6 +29,8 @@ function storedBuild(value) {
         fair: Number.isFinite(Number(pick.fair)) ? Number(pick.fair) : null,
         probabilityType: limitedText(pick.probabilityType, 100),
         oddsUpdated: limitedText(pick.oddsUpdated, 40),
+        slipShare: Number.isFinite(Number(pick.slipShare)) ? Number(pick.slipShare) : null,
+        slipSample: Number.isFinite(Number(pick.slipSample)) ? Number(pick.slipSample) : null,
       }))
     : [];
   return {
