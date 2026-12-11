@@ -5959,7 +5959,18 @@ async function collectMultiSportCandidates(
   return { pool, candidates: eventChoices.flat(), treeLookups: treeEligible.size };
 }
 
-async function buildAcrossSports({ env, target, startDay, endDay, bookable, marketPreference, requestedSport }) {
+async function buildAcrossSports({
+  env,
+  target,
+  startDay,
+  endDay,
+  bookable,
+  marketPreference,
+  profile = 'standard',
+  leagueTokens = [],
+  excludedEventIds = new Set(),
+  requestedSport,
+}) {
   const allSports = requestedSport === 'all';
   const primaryKeys = allSports
     ? MULTISPORT_PRIMARY_LEAGUES
@@ -6008,6 +6019,32 @@ async function buildAcrossSports({ env, target, startDay, endDay, bookable, mark
   const picked = best.picked;
   const sports = [...new Set(picked.map((row) => row.sport).filter(Boolean))];
   const singleSport = allSports && sports.length < 2;
+
+  // An all-sports ask can land on football only. Build that slip through the
+  // normal football path so it carries the same alternatives, trimming, ledger
+  // record and booking code as any football build, instead of the thinner
+  // cross-sport result.
+  if (allSports && singleSport && sports[0] === 'soccer') {
+    const football = await buildFootballSlip({
+      env,
+      target,
+      startDay,
+      endDay,
+      bookable,
+      marketPreference,
+      profile,
+      leagueTokens,
+      excludedEventIds,
+    });
+    if (football.status === 200 && football.body.picks.length) {
+      return json({
+        ...football.body,
+        sport: 'football',
+        sportLabel: 'Football',
+        note: `Only one sport had priced events in this window (Football), so every leg is Football. ${football.body.note}`,
+      });
+    }
+  }
 
   const combined = best.combined;
   const reachedTarget = combined >= target;
@@ -6327,10 +6364,41 @@ async function handleBuild(request, env) {
       endDay,
       bookable,
       marketPreference,
+      profile,
+      leagueTokens,
+      excludedEventIds,
       requestedSport: buildSport,
     });
   }
 
+  const football = await buildFootballSlip({
+    env,
+    target,
+    startDay,
+    endDay,
+    bookable,
+    marketPreference,
+    profile,
+    leagueTokens,
+    excludedEventIds,
+  });
+
+  return json(football.body, football.status);
+}
+
+// The football builder: the wide SportyBet feed and the tracked leagues, the
+// market trees, the quality floor, trimming, alternatives and the ledger.
+async function buildFootballSlip({
+  env,
+  target,
+  startDay,
+  endDay,
+  bookable,
+  marketPreference,
+  profile,
+  leagueTokens,
+  excludedEventIds,
+}) {
   // The wide SportyBet feed covers the complete date window in one bounded scan.
   let wide = [];
   try {
@@ -6374,7 +6442,10 @@ async function handleBuild(request, env) {
   if (!pool.length) {
     const when = startDay === endDay ? startDay : `${startDay} through ${endDay}`;
     const scope = leagueTokens.length ? ` in ${leagueTokens.join(', ')}` : '';
-    return json({ error: `No football fixtures left to book${scope} from ${when}. Try a later date.` }, 404);
+    return {
+      status: 404,
+      body: { error: `No football fixtures left to book${scope} from ${when}. Try a later date.` },
+    };
   }
 
   let marketTreeFailures = 0;
@@ -6549,7 +6620,7 @@ async function handleBuild(request, env) {
         sportySelection: candidate.sportySelection || null,
       }));
   };
-  const picks = picked.map((row) => ({ ...row, alternatives: alternativeFor(row) }));
+  const picks = picked.map((row) => ({ ...row, sport: row.sport || 'football', alternatives: alternativeFor(row) }));
 
   let bookingCode = null;
   let bookingCodeMessage;
@@ -6593,11 +6664,11 @@ async function handleBuild(request, env) {
     .sort((a, b) => b[1] - a[1])
     .map(([league, legs]) => ({ league, legs }));
 
-  return json({
+  const body = {
     target,
     marketPreference,
     profile,
-    sport: buildSport,
+    sport: 'football',
     reachedTarget,
     riskyFallback,
     winChance: Number((winChance * 100).toFixed(2)),
@@ -6614,7 +6685,8 @@ async function handleBuild(request, env) {
     bookingCode,
     bookingCodeMessage,
     note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested. Probabilities are bookmaker-derived and are not guarantees.${riskyFallback ? ` The safer legs could not reach ${target} odds, so this slip uses longer prices to hit your target; legs marked risky have under a 40% chance or are priced above 4.00, and the slip's chance at the book's prices is about ${(winChance * 100).toFixed(winChance < 0.01 ? 2 : 1)}%.` : ''}${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}`,
-  });
+  };
+  return { status: 200, body };
 }
 
 // Slip links are ours to own: the client gets a same-origin path, and this

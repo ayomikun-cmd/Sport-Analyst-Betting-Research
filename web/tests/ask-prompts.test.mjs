@@ -345,6 +345,12 @@ test('all-sports build uses the one priced sport and says so', async () => {
     assert.equal(data.picks.length, 3);
     assert.match(data.note, /only one sport had priced events/i);
     assert.equal(data.sport, 'football');
+    // The slip comes from the normal football path, so it carries what a
+    // football build carries: swap options per leg and the market picture.
+    assert.equal(data.sportLabel, 'Football');
+    for (const pick of data.picks) assert.ok(Array.isArray(pick.alternatives), JSON.stringify(pick));
+    assert.ok(Array.isArray(data.leagueBreakdown) && data.leagueBreakdown.length > 0);
+    assert.equal(typeof data.winChance, 'number');
   } finally {
     globalThis.fetch = originalFetch;
   }
