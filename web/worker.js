@@ -1993,8 +1993,15 @@ function askBuildAnswer(build, buildSport) {
     build.startDay === build.endDay ? `for ${build.startDay}` : `from ${build.startDay} through ${build.endDay}`;
   const result = Number(build.combined).toFixed(2);
   const targetStatus = build.reachedTarget ? 'the target was met' : 'the target was not reached';
-  const selectionLabel =
-    buildSport === 'all' ? 'mixed-sport' : build.sportLabel || (buildSport === 'football' ? 'football' : buildSport);
+  // A build that asked for every sport can still come back as one sport when
+  // that is all the feed priced; use the slip's own label then.
+  const selectionLabel = build.sportLabel
+    ? build.sportLabel
+    : buildSport === 'all'
+      ? 'mixed-sport'
+      : buildSport === 'football'
+        ? 'football'
+        : buildSport;
   const spread =
     Array.isArray(build.leagueBreakdown) && build.leagueBreakdown.length
       ? ` ${build.leagueBreakdown.map((row) => `${row.legs} ${row.league}`).join(', ')}.`
@@ -6007,13 +6014,25 @@ async function buildAcrossSports({ env, target, startDay, endDay, bookable, mark
   const sportLabel = allSports
     ? [...new Set(picked.map((row) => row.sportLabel))].join(' + ')
     : BUILD_SPORT_LABELS[LEAGUES[requestedSport]?.sport] || requestedSport;
-  const bookingCodeMessage =
+  // An all-sports ask can land on football only. That slip can still carry a
+  // sporty code when every leg has a verified SportyBet market and outcome.
+  let bookingCode = null;
+  let bookingCodeMessage =
     'No native SportyBet code was created: the selected sports and markets are not all verified as SportyBet-bookable.';
+  if (singleSport && picked.every((row) => row.sportySelection)) {
+    try {
+      bookingCode = await createSportyBetBookingCode(picked.map((row) => row.sportySelection));
+      bookingCodeMessage = 'Native SportyBet booking code created.';
+    } catch (error) {
+      logError('SportyBet booking code creation failed:', error);
+      bookingCodeMessage = String(error?.message || 'SportyBet could not create the booking code.');
+    }
+  }
   const note = [
     !reachedTarget ? 'Target not reached; no weaker picks were added to force the odds higher.' : '',
     allSports
       ? singleSport
-        ? `Only ${sportLabel} had priced events in this window, so every leg is ${sportLabel}.`
+        ? `Only one sport had priced events in this window (${sportLabel}), so every leg is ${sportLabel}.`
         : 'The shortlist includes picks from more than one sport.'
       : '',
     'Non-football picks use moneyline prices only. Market prices are not guarantees, and recent form or injury coverage is not available for every sport.',
@@ -6033,7 +6052,7 @@ async function buildAcrossSports({ env, target, startDay, endDay, bookable, mark
     endDay,
     fixtures: pool.length,
     considered: candidates.length,
-    bookingCode: null,
+    bookingCode,
     bookingCodeMessage,
     note,
   });

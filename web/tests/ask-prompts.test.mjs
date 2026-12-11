@@ -293,7 +293,7 @@ test('Ask builds a researched multi-sport shortlist when no sport is specified',
     assert.deepEqual(new Set(data.build.picks.map((pick) => pick.sport)), new Set(['soccer', 'basketball']));
     assert.equal(data.build.bookingCode, null);
     assert.match(data.build.bookingCodeMessage, /not all verified as SportyBet-bookable/i);
-    assert.match(data.answer, /mixed-sport shortlist/i);
+    assert.match(data.answer, /Football \+ Basketball shortlist/i);
     assert.match(data.answer, /target was not reached/i);
     assert.match(data.answer, /combined odds/i);
   } finally {
@@ -343,7 +343,7 @@ test('all-sports build uses the one priced sport and says so', async () => {
     const data = await response.json();
     assert.equal(response.status, 200);
     assert.equal(data.picks.length, 3);
-    assert.match(data.note, /only football had priced events/i);
+    assert.match(data.note, /only one sport had priced events/i);
     assert.equal(data.sport, 'football');
   } finally {
     globalThis.fetch = originalFetch;
