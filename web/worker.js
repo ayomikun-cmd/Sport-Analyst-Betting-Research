@@ -5982,17 +5982,11 @@ async function buildAcrossSports({ env, target, startDay, endDay, bookable, mark
     best = chooseBuildShortlist(candidates, target, 2);
   }
 
+  // Some days the feed carries priced events for one sport only. That is still
+  // a real slip, so build it from that sport and say so, instead of refusing.
+  if (allSports && (!best || !best.picked.length)) best = chooseBuildShortlist(candidates, target, 1);
+
   if (!best || !best.picked.length) {
-    const availableSports = new Set(candidates.map((row) => row.sport).filter(Boolean));
-    if (allSports && availableSports.size === 1) {
-      return json(
-        {
-          error:
-            'I found prices in only one sport, so I did not assume you wanted football or build a single-sport slip. Add ODDS_API_KEY in Vercel or specify the sport you want.',
-        },
-        404,
-      );
-    }
     const requested = allSports
       ? 'across at least two sports'
       : `for ${BUILD_SPORT_LABELS[requestedSport] || requestedSport}`;
@@ -6005,16 +5999,8 @@ async function buildAcrossSports({ env, target, startDay, endDay, bookable, mark
   }
 
   const picked = best.picked;
-  const sports = [...new Set(picked.map((row) => row.sport))];
-  if (allSports && sports.length < 2) {
-    return json(
-      {
-        error:
-          'I found prices in only one sport, so I did not assume you wanted football or build a single-sport slip. Add ODDS_API_KEY in Vercel or specify the sport you want.',
-      },
-      404,
-    );
-  }
+  const sports = [...new Set(picked.map((row) => row.sport).filter(Boolean))];
+  const singleSport = allSports && sports.length < 2;
 
   const combined = best.combined;
   const reachedTarget = combined >= target;
@@ -6025,7 +6011,11 @@ async function buildAcrossSports({ env, target, startDay, endDay, bookable, mark
     'No native SportyBet code was created: the selected sports and markets are not all verified as SportyBet-bookable.';
   const note = [
     !reachedTarget ? 'Target not reached; no weaker picks were added to force the odds higher.' : '',
-    allSports ? 'The shortlist includes picks from more than one sport.' : '',
+    allSports
+      ? singleSport
+        ? `Only ${sportLabel} had priced events in this window, so every leg is ${sportLabel}.`
+        : 'The shortlist includes picks from more than one sport.'
+      : '',
     'Non-football picks use moneyline prices only. Market prices are not guarantees, and recent form or injury coverage is not available for every sport.',
   ]
     .filter(Boolean)
@@ -6036,7 +6026,8 @@ async function buildAcrossSports({ env, target, startDay, endDay, bookable, mark
     combined: Number(combined.toFixed(2)),
     reachedTarget,
     picks: picked,
-    sport: requestedSport,
+    // The feed calls football "soccer"; the rest of the app calls it football.
+    sport: singleSport ? (sports[0] === 'soccer' ? 'football' : sports[0]) : requestedSport,
     sportLabel,
     startDay,
     endDay,

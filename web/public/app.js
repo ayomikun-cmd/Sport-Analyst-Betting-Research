@@ -191,11 +191,22 @@ const inlineMarkdown = (escaped) =>
 
 function answerHtml(text) {
   const blocks = [];
-  let list = '';
+  // One list at a time: each entry can carry its own indented sub-list.
+  let list = null;
   let paragraph = [];
   const closeList = () => {
-    if (list) blocks.push(`<ul>${list}</ul>`);
-    list = '';
+    if (list) {
+      const items = list.items
+        .map(
+          (entry) =>
+            `<li>${entry.html}${
+              entry.children.length ? `<ul>${entry.children.map((child) => `<li>${child}</li>`).join('')}</ul>` : ''
+            }</li>`,
+        )
+        .join('');
+      blocks.push(`<${list.tag}>${items}</${list.tag}>`);
+    }
+    list = null;
   };
   const closeParagraph = () => {
     if (paragraph.length) blocks.push(`<p>${paragraph.join('<br />')}</p>`);
@@ -203,11 +214,22 @@ function answerHtml(text) {
   };
 
   for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const indent = (raw.match(/^\s*/)[0] || '').replace(/\t/g, '  ').length;
     const line = inlineMarkdown(escapeHtml(raw.trim()));
-    const item = line.match(/^(?:[-*\u2022]|\d+[.)])\s+(.+)$/);
+    const item = line.match(/^(?:([-*\u2022])|(\d+)[.)])\s+(.+)$/);
     if (item) {
       closeParagraph();
-      list += `<li>${item[1]}</li>`;
+      const tag = item[2] ? 'ol' : 'ul';
+      if (list && list.tag !== tag) closeList();
+      if (!list) {
+        list = { tag, items: [], indent };
+      }
+      if (indent >= list.indent + 2 && list.items.length) {
+        list.items[list.items.length - 1].children.push(item[3]);
+      } else {
+        if (indent < list.indent) list.indent = indent;
+        list.items.push({ html: item[3], children: [] });
+      }
       continue;
     }
     closeList();

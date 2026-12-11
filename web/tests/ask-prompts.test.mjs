@@ -301,7 +301,7 @@ test('Ask builds a researched multi-sport shortlist when no sport is specified',
   }
 });
 
-test('all-sports build refuses to fall back to football when only football is priced', async () => {
+test('all-sports build uses the one priced sport and says so', async () => {
   const { default: isolatedWorker } = await import('../worker.js?all-sports-no-fallback');
   const originalFetch = globalThis.fetch;
   const day = lagosDay(Date.now() + 36 * 60 * 60 * 1000);
@@ -341,9 +341,10 @@ test('all-sports build refuses to fall back to football when only football is pr
       {},
     );
     const data = await response.json();
-    assert.equal(response.status, 404);
-    assert.match(data.error, /only one sport/i);
-    assert.match(data.error, /did not assume/i);
+    assert.equal(response.status, 200);
+    assert.equal(data.picks.length, 3);
+    assert.match(data.note, /only football had priced events/i);
+    assert.equal(data.sport, 'football');
   } finally {
     globalThis.fetch = originalFetch;
   }

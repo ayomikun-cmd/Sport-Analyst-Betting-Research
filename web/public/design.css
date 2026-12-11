@@ -402,8 +402,12 @@ main.wrap { padding-top: 10px; }
 .ask-message.user .who { display: none; }
 .answer-text > p { margin: 0 0 8px; }
 .answer-text > p:last-child { margin-bottom: 0; }
-.answer-text > ul { display: grid; gap: 4px; margin: 0 0 8px; padding-left: 18px; }
-.answer-text > ul:last-child { margin-bottom: 0; }
+.answer-text > ul,
+.answer-text > ol { display: grid; gap: 4px; margin: 0 0 8px; padding-left: 18px; }
+.answer-text > ul:last-child,
+.answer-text > ol:last-child { margin-bottom: 0; }
+.answer-text > ul ul,
+.answer-text > ol ul { margin: 4px 0 0; padding-left: 16px; }
 .answer-text code {
   padding: 1px 5px;
   border-radius: 5px;
