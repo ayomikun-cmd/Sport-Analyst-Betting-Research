@@ -1478,10 +1478,10 @@ async function aiCall(env, system, user) {
   return aiText(env, { system, messages: [{ role: 'user', content: user }] });
 }
 
-async function aiConversationCall(env, messages) {
+async function aiConversationCall(env, messages, options = {}) {
   const [first, ...rest] = messages;
-  if (first?.role === 'system') return aiText(env, { system: first.content, messages: rest });
-  return aiText(env, { system: '', messages });
+  if (first?.role === 'system') return aiText(env, { system: first.content, messages: rest, ...options });
+  return aiText(env, { system: '', messages: rest, ...options });
 }
 
 function askContext(event, context, markets) {
@@ -2354,11 +2354,17 @@ async function handleAsk(request, env) {
       coverageNote:
         'Fixtures and prices depend on the configured feeds. Current detailed native markets are supplied only for SportyBet football events; historical corner context is supplied only when fetched successfully.',
     };
-    const answer = await aiConversationCall(env, [
-      { role: 'system', content: ASK_SYSTEM },
-      ...history,
-      { role: 'user', content: `QUESTION: ${question}\n\nDATA:\n${JSON.stringify(data, null, 2)}` },
-    ]);
+    // Answers are capped at 180 words. A small completion budget keeps prompt +
+    // completion inside the free tier's 8000 tokens per minute.
+    const answer = await aiConversationCall(
+      env,
+      [
+        { role: 'system', content: ASK_SYSTEM },
+        ...history,
+        { role: 'user', content: `QUESTION: ${question}\n\nDATA:\n${JSON.stringify(data, null, 2)}` },
+      ],
+      { maxTokens: 2000 },
+    );
     return json({ answer: answer.slice(0, 1800), aiError: null, event: fixture });
   } catch (error) {
     logError('AI answer request failed:', error);
