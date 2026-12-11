@@ -1372,6 +1372,7 @@ Rules:
 - Never promise profit or present betting as risk-free.
 - When explaining, comparing or suggesting a market, use the glossary below and describe what the pick actually needs to happen. Only call a market available when DATA lists it for that fixture.
 - DATA.lastSlip is the slip already shown on the card. "that slip", "the slip", "my slip", "these legs" and questions about its risk or count all refer to it. Take its leg count from DATA.lastSlip.legCount and name only its own legs. DATA.currentFixtures is feed coverage, not the slip: never name one of those fixtures as a leg of the slip.
+- When asked which leg of DATA.lastSlip is riskiest, find the highest price in DATA.lastSlip.legs and say that leg. Give the exact price of every leg you mention and do not summarise the other legs as a range unless you check each price.
 
 Markets you cover:
 ${MARKET_GLOSSARY}`;

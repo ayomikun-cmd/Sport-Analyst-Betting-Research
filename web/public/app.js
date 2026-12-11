@@ -184,7 +184,10 @@ const escapeHtml = (s) =>
 // AI answers come back as light Markdown. Escape the text first, then add only
 // the inline tags we want, so the model's own text can never inject HTML.
 const inlineMarkdown = (escaped) =>
-  escaped.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
+  escaped
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
 
 function answerHtml(text) {
   const blocks = [];
