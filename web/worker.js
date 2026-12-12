@@ -6750,8 +6750,54 @@ async function buildFootballSlip({
           outcomeId: row.outcomeId,
         },
       }));
+    // The market feed sometimes lists fixtures without the market block, which
+    // depends on the caller's network. The per-fixture market tree is the
+    // reliable source, so use it when the wide feed gives nothing.
+    if (!candidates.length) {
+      const soon = Date.now() + 5 * 60 * 1000;
+      const fromTrees = await mapLimit(pool.slice(0, 90), 8, async (event) => {
+        const nativeId =
+          event.source === 'sportybet' && /^sporty:sr:match:\d+$/.test(event.id)
+            ? event.id.slice('sporty:'.length)
+            : null;
+        if (!nativeId) return null;
+        const tree = await sportyEventTree(nativeId).catch(() => null);
+        const market = tree?.find((row) => String(row.id) === String(counted.id));
+        const index = market ? market.outcomes.findIndex((row) => outcomeKey(row.desc) === 'yes') : -1;
+        if (index < 0) return null;
+        const fair = marketFair(market)?.[index];
+        const outcome = market.outcomes[index];
+        if (!Number.isFinite(fair) || !(outcome.odds > 1)) return null;
+        if (!(event.start && Date.parse(event.start) > soon)) return null;
+        return {
+          event: event.name,
+          eventId: event.id,
+          oddsUpdated: event.oddsUpdated || null,
+          league: event.leagueLabel,
+          kickoff: event.start,
+          market: market.desc,
+          pick: outcome.desc,
+          price: outcome.odds,
+          fair: Number((fair * 100).toFixed(1)),
+          probabilityType: 'de-vigged probability',
+          marketRole: 'situational',
+          marketFamily: counted.family,
+          marketNote: counted.note,
+          source: 'sportybet',
+          sportySelection: {
+            eventId: nativeId,
+            marketId: String(market.id),
+            specifier: null,
+            outcomeId: String(outcome.id),
+          },
+        };
+      });
+      candidates = fromTrees.filter(
+        (row) => row && !excludedEventIds.has(row.eventId) && leagueMatches({ ...row, league: null }),
+      );
+    }
     if (!candidates.length && !countedNote) {
-      countedNote = ` The market feed listed ${cardRows.length} fixture(s) with this option, none of them bookable in this window.`;
+      countedNote = ` The market feed listed ${cardRows.length} fixture(s) with this option and no market tree priced it in this window.`;
     }
   }
 
