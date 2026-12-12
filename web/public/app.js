@@ -910,7 +910,7 @@ function buildLegRow(pick) {
     ? `<span class="tag market-record" title="${record.legs} settled ${escapeHtml(record.market)} option${record.legs === 1 ? '' : 's'} logged by this app">${record.won}/${record.legs} hit</span>`
     : '';
   const shareTag = Number.isFinite(pick.slipShare)
-    ? `<span class="tag" title="${pick.slipShare}% of the ${pick.slipSample} slips built on this site included this pick. Bookmakers do not publish a worldwide figure.">${pick.slipShare}%<span class="tag-label"> of slips here</span></span>`
+    ? `<span class="tag share" title="${pick.slipShare}% of the ${pick.slipSample} slips built on this site included this pick. Bookmakers do not publish a worldwide figure.">${pick.slipShare}%<span class="tag-label"> of slips here</span></span>`
     : '';
   return `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="leg-tags"><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}%<span class="tag-label"> market</span></span>${shareTag}${recordTag}${pick.risky ? '<span class="tag bad" title="Under a 40% chance at the book’s prices, or priced above 4.00">risky</span>' : ''}</span></div>`;
 }

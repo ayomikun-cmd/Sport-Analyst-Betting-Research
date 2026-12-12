@@ -635,6 +635,8 @@ article.fx[data-reveal]:nth-child(3n + 2), article.fx[data-reveal]:nth-child(3n)
   .leg .odds-snapshot { display: none; }
   .leg .tag { justify-self: end; padding: 2px 5px; font-size: 9px; }
   .leg .tag-label { display: none; }
+  /* The share tag needs its words: a bare 14% next to a market % reads as another chance. */
+  .leg .tag.share .tag-label { display: inline; }
   .two-col { grid-template-columns: 1fr; }
   .panel, .ask { padding: 14px; }
   .booking-result { align-items: flex-start; }
