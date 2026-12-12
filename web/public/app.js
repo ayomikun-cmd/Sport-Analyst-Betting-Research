@@ -944,12 +944,17 @@ function renderAskThread() {
           // built here, so it has no target verdict or option count to report,
           // and nothing on it can be edited or re-priced.
           const targetMet = Number(build?.combined) >= Number(build?.target);
+          // A counted-market slip is asked for by leg count, so its own count is
+          // the headline; an odds target would only repeat the combined odds.
+          const legCount = Number(build?.legsRequested) >= 2 ? build.legsRequested : null;
           const verdict = build?.shared
             ? `quoted snapshot · ${build.picks?.length || 0} legs${build.target ? ` · target ${price(build.target)} ${targetMet ? 'met' : 'not reached'} at share time` : ''}`
-            : `combined odds · ${build?.reachedTarget ? 'target met' : 'target not reached'}${build?.riskyFallback ? ` · riskier legs used · about ${build.winChance}% to land` : ''} · ${build?.considered || 0} options checked`;
+            : legCount
+              ? `combined odds · ${build.picks?.length || 0} legs · ${build?.considered || 0} options checked`
+              : `combined odds · ${build?.reachedTarget ? 'target met' : 'target not reached'}${build?.riskyFallback ? ` · riskier legs used · about ${build.winChance}% to land` : ''} · ${build?.considered || 0} options checked`;
           const buildHtml = build
             ? `
-      <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span><span class="tag good">${build.picks?.length || 0} picks</span>${build.profile === 'accuracy' ? '<span class="tag">accuracy</span>' : ''}${build.shared && !build.target ? '<span class="tag">read-only</span>' : `<span class="tag">target ${price(build.target)}</span>`}</div>
+      <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span><span class="tag good">${build.picks?.length || 0} picks</span>${build.profile === 'accuracy' ? '<span class="tag">accuracy</span>' : ''}${build.shared && !build.target ? '<span class="tag">read-only</span>' : legCount ? `<span class="tag">${build.picks?.length || 0} legs</span>` : `<span class="tag">target ${price(build.target)}</span>`}</div>
       <div class="verdict"><b>${price(build.combined)}</b><span>${verdict}</span></div>
       ${build.picks?.length ? buildLegsHtml(build, messageIndex) : ''}
       ${build.shared && build.picks?.length ? '<div class="build-actions"><span class="hint">Shared slip — a read-only snapshot of the prices when it was shared, not live odds.</span></div>' : ''}

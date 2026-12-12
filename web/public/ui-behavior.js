@@ -36,6 +36,8 @@ function storedBuild(value) {
     : [];
   return {
     target: Number.isFinite(Number(value.target)) ? Number(value.target) : null,
+    legsRequested: Number.isFinite(Number(value.legsRequested)) ? Number(value.legsRequested) : null,
+    marketLabel: limitedText(value.marketLabel, 80),
     combined: Number.isFinite(Number(value.combined)) ? Number(value.combined) : null,
     reachedTarget: Boolean(value.reachedTarget),
     startDay: limitedText(value.startDay, 10),
