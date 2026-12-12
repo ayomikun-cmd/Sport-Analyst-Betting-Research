@@ -8,6 +8,7 @@ import {
   ledgerEntry,
   resultFromSporty,
   scoreLegs,
+  settleFromCards,
   settleFromScore,
 } from '../ledger.js';
 import { createMemoryStore } from '../tipsters.js';
@@ -99,6 +100,56 @@ test('selections settle from the 90-minute score by their market rules', () => {
   assert.equal(settleFromScore(s('33', '74'), score(2, 0)), 'won');
   assert.equal(settleFromScore(s('34', '74'), score(2, 0)), 'lost');
   assert.equal(settleFromScore(s('882', 'no'), score(2, 0)), null, 'unknown markets stay unsettled');
+  assert.equal(settleFromScore(s('800508', '74'), score(2, 0)), null, 'a card market has no score rule');
+});
+
+test('both teams to receive a card settles from each team card count', () => {
+  const s = (outcomeId) => ({ eventId: 'e', marketId: '800508', outcomeId, specifier: null });
+  assert.equal(settleFromCards(s('74'), { home: 1, away: 2 }), 'won');
+  assert.equal(settleFromCards(s('74'), { home: 2, away: 0 }), 'lost');
+  assert.equal(settleFromCards(s('76'), { home: 2, away: 0 }), 'won');
+  assert.equal(settleFromCards(s('76'), { home: 1, away: 1 }), 'lost');
+  assert.equal(settleFromCards(s('74'), null), null, 'no card counts, no verdict');
+  assert.equal(settleFromCards({ eventId: 'e', marketId: '29', outcomeId: '74' }, { home: 1, away: 1 }), null);
+});
+
+test('a card leg settles once the card counts are read, and counts in its market record', async () => {
+  let clock = NOW;
+  const cardCalls = [];
+  const ledger = createLedger({
+    store: createMemoryStore(),
+    now: () => clock,
+    fetchResults: async () => [ended(1, ['1:0', '1:0'])],
+    fetchCards: async (row) => {
+      cardCalls.push(row.eventId);
+      return { home: 1, away: 0 };
+    },
+  });
+  await ledger.record({
+    code: 'CARDS1',
+    picks: [
+      option(
+        1,
+        15,
+        2.4,
+        41,
+        { marketId: '800508', outcomeId: '74' },
+        { market: 'Both Teams to Receive a Card', pick: 'Yes' },
+      ),
+    ],
+    candidates: [],
+    fixtures: [fixture(1, 15)],
+    target: 2.4,
+  });
+  clock = Date.UTC(2030, 0, 5, 21);
+  const settled = await ledger.settle({ days: 1, cards: 4 });
+  assert.deepEqual(cardCalls, ['sr:match:1']);
+  assert.equal(settled.cardLookups, 1);
+  const rows = await ledger.rows();
+  const card = rows.find((row) => row.key.includes('800508'));
+  assert.equal(card.result, 'lost', 'the away team never got a card');
+  // The second run needs no card fetch: the counts are stored with the result.
+  assert.equal((await ledger.settle({ days: 1, cards: 4 })).cardLookups, 0);
 });
 
 test('SportyBet results read as 90-minute scores; postponements void; live games wait', () => {
@@ -178,13 +229,13 @@ test('the ledger settles from the results list, adds form as of kickoff, and exp
 
   assert.deepEqual((await ledger.settle()).lookups, 0, 'nothing is read before the matches end');
   clock = Date.UTC(2030, 0, 5, 21);
-  assert.deepEqual(await ledger.settle({ forms: 5 }), { lookups: 1, settled: 2, formLookups: 2 });
+  assert.deepEqual(await ledger.settle({ forms: 5 }), { lookups: 1, settled: 2, formLookups: 2, cardLookups: 0 });
   assert.deepEqual(resultCalls[0], {
     start: lagosDayWindow('2030-01-05')[0],
     end: lagosDayWindow('2030-01-05')[1],
     wanted: ['sr:match:1', 'sr:match:2'],
   });
-  assert.deepEqual(await ledger.settle({ forms: 5 }), { lookups: 0, settled: 0, formLookups: 0 });
+  assert.deepEqual(await ledger.settle({ forms: 5 }), { lookups: 0, settled: 0, formLookups: 0, cardLookups: 0 });
   assert.deepEqual(formCalls, ['sr:match:1', 'sr:match:2']);
 
   const rows = await ledger.rows();

@@ -3401,10 +3401,35 @@ export async function ledgerFormAsOf(fixture) {
   };
 }
 
+/** Cards per team, from the same API-Football match centre the live page reads. */
+async function ledgerCardsFor(env, fixture) {
+  if (!apiFootballConfigured(env)) return null;
+  const eventId = String(fixture?.eventId || '');
+  const kickoff = fixture?.kickoff || null;
+  const home = fixture?.home || null;
+  const away = fixture?.away || null;
+  if (!eventId || !kickoff || !home || !away) return null;
+  const fixtureId = await apiFixtureId(env, { eventId, home, away, kickoff }).catch(() => null);
+  if (!fixtureId) return null;
+  const detail = await apiFixtureDetail(env, fixtureId, false).catch(() => null);
+  const side = detail?.stats || null;
+  // Missing statistics must never read as "no cards": that would settle a
+  // winning Yes leg as a loss.
+  const hasCards = (stats) => stats && (stats.yellowCards != null || stats.redCards != null);
+  if (!hasCards(side?.home) || !hasCards(side?.away)) return null;
+  const total = (stats) => Number(stats.yellowCards || 0) + Number(stats.redCards || 0);
+  return { home: total(side.home), away: total(side.away) };
+}
+
 function ledgerService(env) {
   const store = storeFromEnv(env);
   if (!store?.append) return null;
-  return createLedger({ store, fetchResults: fetchSportyResults, fetchForm: ledgerFormAsOf });
+  return createLedger({
+    store,
+    fetchResults: fetchSportyResults,
+    fetchForm: ledgerFormAsOf,
+    fetchCards: (fixture) => ledgerCardsFor(env, fixture),
+  });
 }
 
 /** The fixture-level market a builder option sits in, for the ledger. */
@@ -3521,7 +3546,7 @@ async function recordSlipShare(env, picks) {
 /** The card only needs the settled record per market, and it asks on every
  * render. Serve that from a cache that never settles anything: one Redis GET
  * after the first build of the window, one in-process read after that. */
-const MARKETS_CACHE_KEY = 'sport-analyst:cache:markets:v2';
+const MARKETS_CACHE_KEY = 'sport-analyst:cache:markets:v3';
 const MARKETS_MEMO_MS = 60_000;
 const MARKETS_REDIS_SECONDS = 600;
 
@@ -3540,7 +3565,7 @@ async function ledgerMarkets(env) {
   if (!ledger) return null;
   const rows = await ledger.rows();
   const payload = {
-    markets: marketRecord(rows),
+    markets: marketRecord(rows, 60),
     settled: rows.filter((row) => row.result === 'won' || row.result === 'lost').length,
     generatedAt: new Date().toISOString(),
   };

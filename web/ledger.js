@@ -109,6 +109,23 @@ export function settleFromScore(selection, score) {
   }
 }
 
+/**
+ * Settles "Both Teams to Receive a Card" (SportyBet market 800508) from each
+ * team's card count. Yes needs at least one card for each side.
+ */
+export function settleFromCards(selection, cards) {
+  if (!selection || !cards) return null;
+  if (String(selection.marketId) !== '800508') return null;
+  const home = Number(cards.home);
+  const away = Number(cards.away);
+  if (!Number.isFinite(home) || !Number.isFinite(away)) return null;
+  const outcome = String(selection.outcomeId);
+  const both = home >= 1 && away >= 1;
+  if (outcome === '74') return both ? 'won' : 'lost';
+  if (outcome === '76') return both ? 'lost' : 'won';
+  return null;
+}
+
 /** Fixture-level market context: what the book thought of the whole game. */
 function fixtureRow(fixture) {
   if (!fixture?.eventId) return null;
@@ -387,7 +404,7 @@ export function marketRecord(rows, limit = 40) {
     .slice(0, limit);
 }
 
-export function createLedger({ store, fetchResults, fetchForm = null, now = () => Date.now() }) {
+export function createLedger({ store, fetchResults, fetchForm = null, fetchCards = null, now = () => Date.now() }) {
   async function days() {
     return (await store.members(DAYS_KEY)).sort();
   }
@@ -401,7 +418,7 @@ export function createLedger({ store, fetchResults, fetchForm = null, now = () =
     const event = results.events[leg.selection.eventId];
     if (!event) return { result: 'pending', score: null };
     if (event.status === 'void') return { result: 'void', score: null };
-    const result = settleFromScore(leg.selection, event) || 'unsettled';
+    const result = settleFromScore(leg.selection, event) || settleFromCards(leg.selection, event.cards) || 'unsettled';
     return { result, score: { home: event.home, away: event.away } };
   }
 
@@ -451,22 +468,28 @@ export function createLedger({ store, fetchResults, fetchForm = null, now = () =
      * Fetches results for finished days and form for logged fixtures.
      * days caps result-list lookups; forms caps form lookups.
      */
-    async settle({ days: dayBudget = 4, forms: formBudget = 0 } = {}) {
+    async settle({ days: dayBudget = 4, forms: formBudget = 0, cards: cardBudget = 4 } = {}) {
       const today = ledgerDay(now());
       const recent = (await days()).filter((day) => Date.parse(today) - Date.parse(day) <= LOOKBACK_DAYS * DAY_MS);
       let lookups = 0;
       let settled = 0;
       let formLookups = 0;
+      let cardLookups = 0;
       for (const day of recent) {
         const { entries, results } = await loadDay(day);
         let changed = false;
         const fixtures = new Map();
         const due = new Set();
+        // Card legs cannot settle from the score, so they wait for card counts,
+        // whether the result list gives the score now or gave it earlier.
+        const cardIds = new Set();
         for (const entry of entries) {
           for (const leg of entry.legs) {
             const id = leg.selection.eventId;
             if (!fixtures.has(id)) fixtures.set(id, entry.fixtures?.[id] || { eventId: id, kickoff: leg.kickoff });
-            if (!results.events[id] && Date.parse(leg.kickoff) + SETTLE_AFTER_MS <= now()) due.add(id);
+            const late = Date.parse(leg.kickoff) + SETTLE_AFTER_MS <= now();
+            if (!results.events[id] && late) due.add(id);
+            if (late && String(leg.selection.marketId) === '800508') cardIds.add(id);
           }
         }
         if (due.size && lookups < dayBudget) {
@@ -481,6 +504,23 @@ export function createLedger({ store, fetchResults, fetchForm = null, now = () =
             results.events[id] = result;
             settled += 1;
             changed = true;
+          }
+        }
+        if (fetchCards && cardIds.size && cardLookups < cardBudget) {
+          for (const id of cardIds) {
+            if (cardLookups >= cardBudget) break;
+            const settledEvent = results.events[id];
+            if (!settledEvent || settledEvent.cards) continue;
+            cardLookups += 1;
+            try {
+              const cards = await fetchCards(fixtures.get(id) || { eventId: id });
+              if (cards && Number.isFinite(Number(cards.home)) && Number.isFinite(Number(cards.away))) {
+                results.events[id] = { ...settledEvent, cards: { home: cards.home, away: cards.away } };
+                changed = true;
+              }
+            } catch {
+              // Source hiccup: try again on the next run.
+            }
           }
         }
         if (fetchForm) {
@@ -498,7 +538,7 @@ export function createLedger({ store, fetchResults, fetchForm = null, now = () =
         }
         if (changed) await store.setJson(resultsKey(day), results);
       }
-      return { lookups, settled, formLookups };
+      return { lookups, settled, formLookups, cardLookups };
     },
 
     async rows() {

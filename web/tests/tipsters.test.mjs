@@ -245,7 +245,7 @@ test('the daily cron settles the prediction ledger as well as the tipster picks'
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.ok(body.ledger, JSON.stringify(body));
-  assert.deepEqual(Object.keys(body.ledger).sort(), ['formLookups', 'lookups', 'settled']);
+  assert.deepEqual(Object.keys(body.ledger).sort(), ['cardLookups', 'formLookups', 'lookups', 'settled']);
 });
 
 test('without a cron secret the sweep is refused, ledger included', async () => {

@@ -4,6 +4,7 @@ import worker from '../worker.js';
 import {
   alertsBetween,
   bookChance,
+  cardsResult,
   cornersResult,
   fitGoalRates,
   liveStateFromSporty,
@@ -258,6 +259,32 @@ test('SportyBet matches pair with API-Football fixtures only on both names and k
     null,
   );
   assert.equal(matchApiFixture(fixtures, { home: 'Zeta', away: 'Beta', kickoff: '2030-01-05T15:00:00Z' }, score), null);
+});
+
+test('a card pick follows the match centre card counts, live and at full time', () => {
+  const leg = {
+    selection: { eventId: 'sr:match:1', marketId: '800508', outcomeId: '74' },
+    market: 'Both Teams to Receive a Card',
+    pick: 'Yes',
+  };
+  const stats = { home: { yellowCards: 2, redCards: 0 }, away: { yellowCards: 0, redCards: 0 } };
+  assert.deepEqual(cardsResult(leg, stats), { result: 'lost', home: 2, away: 0 });
+  assert.deepEqual(cardsResult(leg, { home: { yellowCards: 1 }, away: { redCards: 1 } }), {
+    result: 'won',
+    home: 1,
+    away: 1,
+  });
+  assert.equal(cardsResult(leg, { home: {}, away: {} }), null, 'missing stats are not zero cards');
+  const live = pickStatus(leg, { status: 'live' }, { home: { yellowCards: 1 }, away: { yellowCards: 1 } });
+  assert.equal(live.status, 'won');
+  assert.equal(live.final, true, 'both teams carded cannot be undone');
+  const no = pickStatus(
+    { ...leg, selection: { ...leg.selection, outcomeId: '76' } },
+    { status: 'ended' },
+    { home: { yellowCards: 1 }, away: { yellowCards: 0 } },
+  );
+  assert.equal(no.status, 'won');
+  assert.equal(no.final, true);
 });
 
 test('alerts cover goals with scorers, cards, half and full time, and picks, and respect preferences', () => {

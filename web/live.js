@@ -113,6 +113,24 @@ export function cornersResult(leg, stats) {
   return { result: diff > 0 ? 'won' : diff < 0 ? 'lost' : 'void', count: total, side, line };
 }
 
+/** "Both Teams to Receive a Card" from the match centre's card counts. */
+export function cardsResult(leg, stats) {
+  if (String(leg?.selection?.marketId) !== '800508') return null;
+  const cards = (side) => {
+    const block = stats?.[side];
+    if (!block || (block.yellowCards == null && block.redCards == null)) return null;
+    return Number(block.yellowCards || 0) + Number(block.redCards || 0);
+  };
+  const home = cards('home');
+  const away = cards('away');
+  if (home === null || away === null) return null;
+  const both = home >= 1 && away >= 1;
+  const outcome = String(leg.selection.outcomeId);
+  const won = outcome === '74' ? both : outcome === '76' ? !both : null;
+  if (won === null) return null;
+  return { result: won ? 'won' : 'lost', home, away };
+}
+
 /** True when a live result can no longer change before full time. */
 function decided(selection, score, result) {
   const market = String(selection.marketId);
@@ -148,6 +166,15 @@ export function pickStatus(leg, state, stats = null) {
       result = corners.result;
       detail = `${corners.count} corner${corners.count === 1 ? '' : 's'}`;
       locked = corners.count > corners.line;
+    }
+  }
+  if (result === null) {
+    const cards = cardsResult(leg, stats);
+    if (cards) {
+      result = cards.result;
+      detail = `${cards.home}–${cards.away} cards`;
+      // A Yes leg is safe once both teams have one; a No leg can always break.
+      locked = String(leg.selection.outcomeId) === '74' && cards.home >= 1 && cards.away >= 1;
     }
   }
   if (result === null) return { status: 'unknown', final: state.status === 'ended' };
