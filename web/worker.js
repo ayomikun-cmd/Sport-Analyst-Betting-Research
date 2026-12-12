@@ -6755,7 +6755,8 @@ async function buildFootballSlip({
     // reliable source, so use it when the wide feed gives nothing.
     if (!candidates.length) {
       const soon = Date.now() + 5 * 60 * 1000;
-      const fromTrees = await mapLimit(pool.slice(0, 90), 8, async (event) => {
+      const byKickoff = [...pool].sort((a, b) => Date.parse(a.start || 0) - Date.parse(b.start || 0));
+      const fromTrees = await mapLimit(byKickoff.slice(0, 200), 10, async (event) => {
         const nativeId =
           event.source === 'sportybet' && /^sporty:sr:match:\d+$/.test(event.id)
             ? event.id.slice('sporty:'.length)
