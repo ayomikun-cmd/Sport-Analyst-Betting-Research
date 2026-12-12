@@ -1444,18 +1444,68 @@ Rules:
 Markets you cover:
 ${MARKET_GLOSSARY}`;
 
-/* Research narration runs on Groq (OpenAI-compatible chat completions). The
- * model only narrates numbers in the DATA block; it never produces prices or
+/* Research narration runs on free OpenAI-compatible chat APIs, tried in order
+ * of strength: Gemini, then Groq, then Groq's lighter fallback model, then
+ * OpenRouter's free router. A provider only joins the chain once its key is
+ * set, and the next one takes over when one is rate-limited or failing.
+ * AI_PROVIDERS (e.g. "groq,gemini,openrouter") overrides the order. The model
+ * only narrates numbers in the DATA block; it never produces prices or
  * probabilities. */
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_MODEL = 'openai/gpt-oss-120b';
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+const GEMINI_MODEL = 'gemini-flash-latest';
+const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const OPENROUTER_MODEL = 'openrouter/free';
+const AI_PROVIDER_ORDER = ['gemini', 'groq', 'groq-fallback', 'openrouter'];
+
+export function aiProviders(env) {
+  const all = {
+    gemini: env?.GEMINI_API_KEY && {
+      id: 'gemini',
+      label: 'Gemini',
+      url: GEMINI_URL,
+      key: env.GEMINI_API_KEY,
+      model: env.GEMINI_MODEL || GEMINI_MODEL,
+    },
+    groq: env?.GROQ_API_KEY && {
+      id: 'groq',
+      label: 'Groq',
+      url: GROQ_URL,
+      key: env.GROQ_API_KEY,
+      model: env.GROQ_MODEL || GROQ_MODEL,
+    },
+    'groq-fallback': env?.GROQ_API_KEY &&
+      env?.GROQ_FALLBACK_MODEL &&
+      env.GROQ_FALLBACK_MODEL !== (env.GROQ_MODEL || GROQ_MODEL) && {
+        id: 'groq-fallback',
+        label: 'Groq',
+        url: GROQ_URL,
+        key: env.GROQ_API_KEY,
+        model: env.GROQ_FALLBACK_MODEL,
+      },
+    openrouter: env?.OPENROUTER_API_KEY && {
+      id: 'openrouter',
+      label: 'OpenRouter',
+      url: OPENROUTER_URL,
+      key: env.OPENROUTER_API_KEY,
+      model: env.OPENROUTER_MODEL || OPENROUTER_MODEL,
+    },
+  };
+  const custom = String(env?.AI_PROVIDERS || '')
+    .split(',')
+    .map((name) => name.trim().toLowerCase())
+    .filter((name) => name in all);
+  const order = custom.length ? [...new Set(custom)] : AI_PROVIDER_ORDER;
+  return order.map((name) => all[name]).filter(Boolean);
+}
 
 export function aiConfigured(env) {
-  return Boolean(env?.GROQ_API_KEY);
+  return aiProviders(env).length > 0;
 }
 
 function aiModel(env) {
-  return env?.GROQ_MODEL || GROQ_MODEL;
+  return aiProviders(env)[0]?.model || null;
 }
 
 /** Optional daily ceiling on AI calls (AI_DAILY_CAP). Unset or 0 leaves it off,
@@ -1482,61 +1532,73 @@ export async function aiBudget(env) {
 }
 
 /** One chat request: `system` is the fixed instruction block, `messages`
- * alternate user/assistant. Returns the reply text or throws. */
+ * alternate user/assistant. Walks the provider chain from the strongest
+ * configured model down and returns the first reply, or throws the last error. */
 export async function aiText(env, { system, messages, maxTokens = 4000, effort = 'medium' }) {
-  if (!aiConfigured(env)) throw new Error('GROQ_API_KEY is not configured');
+  const providers = aiProviders(env);
+  if (!providers.length) throw new Error('GROQ_API_KEY is not configured');
   const budget = await aiBudget(env);
   if (!budget.allowed) {
     throw new Error(
       `The daily AI budget (${budget.cap} calls) is used up. Narration resumes after midnight Lagos time.`,
     );
   }
-  try {
-    return await groqChat(env, aiModel(env), { system, messages, maxTokens, effort });
-  } catch (error) {
-    // When the primary model is busy or failing, retry once on a lighter model
-    // if one is configured (GROQ_FALLBACK_MODEL).
-    const fallback = env?.GROQ_FALLBACK_MODEL;
-    if (!fallback || fallback === aiModel(env) || ![429, 500, 502, 503].includes(error?.status)) throw error;
-    logError('Primary AI model failed, retrying on the fallback:', error);
-    return groqChat(env, fallback, { system, messages, maxTokens, effort });
+  let lastError;
+  for (const provider of providers) {
+    try {
+      return await chatCompletion(provider, { system, messages, maxTokens, effort });
+    } catch (error) {
+      lastError = error;
+      if (provider !== providers[providers.length - 1]) {
+        logError(`${provider.label} (${provider.model}) failed, moving to the next AI provider:`, error);
+      }
+    }
   }
+  if (lastError?.status === 429) {
+    lastError.message = 'Every AI provider is at its free-tier limit right now. Try again in a minute.';
+  }
+  throw lastError;
 }
 
-async function groqChat(env, model, { system, messages, maxTokens, effort }) {
+async function chatCompletion(provider, { system, messages, maxTokens, effort }) {
+  const { id, label, url, key, model } = provider;
   const body = {
     model,
     messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages],
-    max_completion_tokens: maxTokens,
     temperature: 0.4,
   };
-  // gpt-oss models think before answering; low/medium/high sets how much.
-  if (/gpt-oss/.test(model)) body.reasoning_effort = ['low', 'medium', 'high'].includes(effort) ? effort : 'medium';
+  // Groq has deprecated max_tokens; the others still document it.
+  if (id.startsWith('groq')) body.max_completion_tokens = maxTokens;
+  else body.max_tokens = maxTokens;
+  const level = ['low', 'medium', 'high'].includes(effort) ? effort : 'medium';
+  // gpt-oss and Gemini models think before answering; low/medium/high sets how much.
+  if (/gpt-oss/.test(model) || id === 'gemini') body.reasoning_effort = level;
+  const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+  if (id === 'openrouter') headers['x-title'] = 'Sport Analyst';
   let lastError;
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const res = await fetchWithTimeout(
-      GROQ_URL,
-      {
-        method: 'POST',
-        headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      },
-      45_000,
-    );
+    let res;
+    try {
+      res = await fetchWithTimeout(url, { method: 'POST', headers, body: JSON.stringify(body) }, 45_000);
+    } catch (error) {
+      lastError = new Error(`${label} request failed: ${error?.message || error}`);
+      lastError.status = 0;
+      break;
+    }
     if (res.ok) {
       const data = await res.json().catch(() => null);
       const text = String(data?.choices?.[0]?.message?.content || '').trim();
-      if (!text) throw new Error('AI returned no content');
+      if (!text) throw Object.assign(new Error(`${label} returned no content`), { status: 0 });
       return text;
     }
     const detail = await res.text().catch(() => '');
     lastError =
       res.status === 429
-        ? new Error('The AI is at its free-tier limit right now. Try again in a minute.')
-        : new Error(`Groq request failed (${res.status}) ${detail.slice(0, 200)}`);
+        ? new Error(`${label} is at its free-tier limit right now. Try again in a minute.`)
+        : new Error(`${label} request failed (${res.status}) ${detail.slice(0, 200)}`);
     lastError.status = res.status;
-    // One retry for rate limits and server errors; client errors will not improve.
-    if (res.status !== 429 && res.status < 500) break;
+    // Retry server errors once; a rate limit moves straight to the next provider.
+    if (res.status < 500) break;
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
   throw lastError;
@@ -8738,6 +8800,7 @@ async function route(request, env) {
       name: 'Sport Analyst',
       ai: aiConfigured(env),
       model: aiConfigured(env) ? aiModel(env) : null,
+      aiChain: aiProviders(env).map((provider) => `${provider.label}: ${provider.model}`),
       rateLimiting: {
         api: Boolean(env.API_RATE_LIMITER),
         ai: Boolean(env.AI_RATE_LIMITER),

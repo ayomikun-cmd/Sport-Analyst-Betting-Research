@@ -208,6 +208,9 @@ development. Its values are examples; set the same names in Vercel for deploys.
 | --- | --- | --- |
 | `GROQ_API_KEY` | No | Groq API key (console.groq.com, free tier) for research narration and Ask. Without it the computed numbers still work. |
 | `GROQ_MODEL` | No | Groq model override; defaults to `openai/gpt-oss-120b`. |
+| `GEMINI_API_KEY` | No | Google AI Studio key (free tier). When set, Gemini is tried first and Groq takes over when it is busy. `GEMINI_MODEL` overrides the default `gemini-flash-latest`. |
+| `OPENROUTER_API_KEY` | No | OpenRouter key; last free backup. `OPENROUTER_MODEL` overrides the default `openrouter/free`. |
+| `AI_PROVIDERS` | No | Custom provider order, e.g. `groq,gemini,openrouter`. Default: Gemini, Groq, Groq fallback, OpenRouter. |
 | `CRON_SECRET` | Vercel only | Lets Vercel's daily cron call `/api/tipsters/refresh`. |
 | `ODDS_API_KEY` | No | Optional The Odds API fallback/multi-book prices. |
 | `ODDS_REGIONS` | No | Regions requested from The Odds API; example default is `uk,eu`. |
