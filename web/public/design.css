@@ -637,6 +637,10 @@ article.fx[data-reveal]:nth-child(3n + 2), article.fx[data-reveal]:nth-child(3n)
   .leg .tag-label { display: none; }
   /* The share tag needs its words: a bare 14% next to a market % reads as another chance. */
   .leg .tag.share .tag-label { display: inline; }
+  /* Three tags do not fit beside the fixture name on a phone, so they take
+     their own line and leave the name room. */
+  .leg { grid-template-columns: minmax(0, 1fr) auto; }
+  .leg-tags { grid-column: 1 / -1; justify-content: flex-start; }
   .two-col { grid-template-columns: 1fr; }
   .panel, .ask { padding: 14px; }
   .booking-result { align-items: flex-start; }
