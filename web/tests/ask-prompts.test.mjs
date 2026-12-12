@@ -46,6 +46,16 @@ test('Ask parses a Friday-to-Sunday build request without treating weekdays as t
   });
 });
 
+test('a 50-game card slip is parsed by leg count, not by odds', () => {
+  const parsed = parseAskBuildRequest('build a 50 game slip of both teams to receive a card', {
+    now: Date.parse('2026-12-12T12:00:00Z'),
+  });
+  assert.equal(parsed.legs, 50);
+  assert.equal(parsed.marketPreference, 'both-teams-card');
+  // A card market is not a target build, so an odds number is not required.
+  assert.equal(parseAskBuildRequest('build a slip of both teams to receive a card'), null);
+});
+
 test('codes are not confused with odds, books or tipster handles', () => {
   assert.equal(askCodeIn('convert 23C8KF9F to Bet9ja'), '23C8KF9F');
   assert.equal(askCodeIn('give me 50-0dds soccer'), '');

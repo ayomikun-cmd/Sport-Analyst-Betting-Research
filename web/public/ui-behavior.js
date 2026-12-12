@@ -16,7 +16,8 @@ function storedBookingCode(value) {
 function storedBuild(value) {
   if (!value || typeof value !== 'object') return null;
   const picks = Array.isArray(value.picks)
-    ? value.picks.slice(0, 20).map((pick) => ({
+    ? // A card slip can carry 50 legs, so a reload keeps them all.
+      value.picks.slice(0, 50).map((pick) => ({
         eventId: limitedText(pick.eventId, 64),
         event: limitedText(pick.event, 120),
         league: limitedText(pick.league, 80),
