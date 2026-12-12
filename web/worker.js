@@ -533,6 +533,16 @@ async function fetchSportyFootballRange(startDay, endDay = startDay) {
 }
 
 const CARD_MARKET_ID = '800508';
+/** One counted-market build can name any SportyBet market that the upcoming
+ * feed carries per fixture, so a slip is built from that exact option only. */
+const COUNTED_MARKETS = {
+  'both-teams-card': { id: CARD_MARKET_ID, family: 'cards', note: 'Whether both teams receive at least one card.' },
+  'each-keeper-save': {
+    id: '800829',
+    family: 'goalkeeper-saves',
+    note: 'Whether each goalkeeper makes at least one save in each half. Line-ups decide if the first-choice keeper starts, so treat it as a price-only read.',
+  },
+};
 
 /** Football fixtures SportyBet prices for one market, carrying that market's own
  * odds. The feed already returns the market per event, so a card slip needs no
@@ -1839,10 +1849,20 @@ export function parseAskBuildRequest(question, { now = Date.now() } = {}) {
   // "build a 50 game slip of both teams to receive a card": the leg count is the
   // request, so no odds target is needed.
   const cardAsk = /both teams? (to )?(receive|get) a (card|booking)/i.test(text);
+  const keeperAsk = /(goalkeeper|keeper|goalie).*(save|saves)/i.test(text) && /\bsaves?\b/i.test(text);
   const askedLegs = Number((text.match(/\b(\d{1,2})\s*(?:games?|legs?|matches?|fold)\b/i) || [])[1]);
-  if (hasVerb && cardAsk && askedLegs >= 2 && askedLegs <= MAX_CARD_LEGS) {
-    const cardRange = askBuildDateRange(text, now) || {};
-    return { target: 1.2, legs: askedLegs, marketPreference: 'both-teams-card', ...cardRange };
+  if (hasVerb && (cardAsk || keeperAsk) && askedLegs >= 2 && askedLegs <= MAX_CARD_LEGS) {
+    // "today and tomorrow" is one window of two days.
+    const bothDays = /\btoday\b/i.test(text) && /\btomorrow\b/i.test(text);
+    const cardRange = bothDays
+      ? { startDay: lagosDay(now), endDay: lagosDay(now + 86_400_000) }
+      : askBuildDateRange(text, now) || {};
+    return {
+      target: 1.2,
+      legs: askedLegs,
+      marketPreference: keeperAsk ? 'each-keeper-save' : 'both-teams-card',
+      ...cardRange,
+    };
   }
   const target = askOddsTarget(text);
   if (!(target >= 1.2 && target <= 5000)) return null;
@@ -2100,7 +2120,8 @@ function askBuildAnswer(build, buildSport) {
     : build.bookingCodeMessage || 'No verified bookmaker booking code was created.';
   if (build.legsRequested) {
     const got = picks.length;
-    return `I built a ${got}-game football slip of Both Teams to Receive a Card — Yes ${dateRange} at ${result} combined odds. Each leg is that exact SportyBet market, one game per leg.${got < build.legsRequested ? ` Only ${got} games priced that market in this window, so the slip is ${got} legs, not ${build.legsRequested}.` : ''}${spread} ${codeStatus} Check every leg and current price before placing anything.`;
+    const marketName = build.marketLabel || 'Both Teams to Receive a Card';
+    return `I built a ${got}-game football slip of ${marketName} — Yes ${dateRange} at ${result} combined odds. Each leg is that exact SportyBet market, one game per leg.${got < build.legsRequested ? ` Only ${got} games priced that market in this window, so the slip is ${got} legs, not ${build.legsRequested}.` : ''}${spread} ${codeStatus} Check every leg and current price before placing anything.`;
   }
   return `I built a ${selectionLabel} shortlist ${dateRange} at ${result} combined odds; your ${build.target} target: ${targetStatus}.${spread}${missingText}${accuracyText}${riskyText} ${codeStatus} Check every leg and current price before placing anything.`;
 }
@@ -5550,8 +5571,9 @@ const BUILD_MARKET_PREFERENCES = new Set([
   'team-to-score',
   'three-in-a-row-no',
   'both-teams-card',
+  'each-keeper-save',
 ]);
-/** A card slip is asked for by leg count, so it may run past the odds target cap. */
+/** A counted-market slip is asked for by leg count, so it may run past the odds target cap. */
 const MAX_CARD_LEGS = 50;
 const BUILD_CARD_TREE_BUDGET = 60;
 /** Legs have to be worth placing: no near-certainties padding the slip. */
@@ -6608,7 +6630,8 @@ async function buildFootballSlip({
   const pricedFixtures = [];
   // A card slip takes its odds from the one market feed, so it spends no
   // market-tree budget on fixtures it would not use.
-  const cardMode = Boolean(legs) && marketPreference === 'both-teams-card';
+  const counted = legs ? COUNTED_MARKETS[marketPreference] || null : null;
+  const cardMode = Boolean(counted);
   const eventChoices = cardMode
     ? []
     : await mapLimit(
@@ -6688,9 +6711,9 @@ async function buildFootballSlip({
   // Several priced options per fixture; the picker still allows only one leg
   // per game so the slip is not correlated with itself.
   let candidates = eventChoices.flat();
-  if (cardMode) {
-    const cardRows = await fetchSportyMarketRange(startDay, endDay).catch((error) => {
-      logError('SportyBet card market feed failed:', error);
+  if (counted) {
+    const cardRows = await fetchSportyMarketRange(startDay, endDay, counted.id).catch((error) => {
+      logError('SportyBet counted market feed failed:', error);
       return [];
     });
     const soon = Date.now() + 5 * 60 * 1000;
@@ -6715,8 +6738,8 @@ async function buildFootballSlip({
         fair: row.fair,
         probabilityType: 'de-vigged probability',
         marketRole: 'situational',
-        marketFamily: 'cards',
-        marketNote: 'Whether both teams receive at least one card.',
+        marketFamily: counted.family,
+        marketNote: counted.note,
         source: 'sportybet',
         sportySelection: {
           eventId: row.id.slice('sporty:'.length),
@@ -6886,6 +6909,7 @@ async function buildFootballSlip({
   const body = {
     target: legs ? Number(combined.toFixed(2)) : target,
     legsRequested: legs || null,
+    marketLabel: legs ? picked[0]?.market || null : null,
     marketPreference,
     profile,
     sport: 'football',
@@ -6904,7 +6928,7 @@ async function buildFootballSlip({
     requestedLeagues: leagueTokens,
     bookingCode,
     bookingCodeMessage,
-    note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested, and the exact "both teams to receive a card" market only when that leg count is asked for. Probabilities are bookmaker-derived and are not guarantees.${riskyFallback ? ` The safer legs could not reach ${target} odds, so this slip uses longer prices to hit your target; legs marked risky have under a 40% chance or are priced above 4.00, and the slip's chance at the book's prices is about ${(winChance * 100).toFixed(winChance < 0.01 ? 2 : 1)}%.` : ''}${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}`,
+    note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested, and the exact "both teams to receive a card" or "each goalkeeper 1+ save in each half" market only when that leg count is asked for. Probabilities are bookmaker-derived and are not guarantees.${riskyFallback ? ` The safer legs could not reach ${target} odds, so this slip uses longer prices to hit your target; legs marked risky have under a 40% chance or are priced above 4.00, and the slip's chance at the book's prices is about ${(winChance * 100).toFixed(winChance < 0.01 ? 2 : 1)}%.` : ''}${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}`,
   };
   return { status: 200, body };
 }

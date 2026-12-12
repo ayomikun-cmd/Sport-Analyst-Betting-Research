@@ -56,6 +56,18 @@ test('a 50-game card slip is parsed by leg count, not by odds', () => {
   assert.equal(parseAskBuildRequest('build a slip of both teams to receive a card'), null);
 });
 
+test('a goalkeeper-save slip spans today and tomorrow when asked', () => {
+  const parsed = parseAskBuildRequest(
+    'generate a 50 game slip of each goalkeeper 1+ save in each half today and tomorrow',
+    {
+      now: Date.parse('2026-12-12T10:00:00Z'),
+    },
+  );
+  assert.equal(parsed.legs, 50);
+  assert.equal(parsed.marketPreference, 'each-keeper-save');
+  assert.deepEqual([parsed.startDay, parsed.endDay], ['2026-12-12', '2026-12-13']);
+});
+
 test('codes are not confused with odds, books or tipster handles', () => {
   assert.equal(askCodeIn('convert 23C8KF9F to Bet9ja'), '23C8KF9F');
   assert.equal(askCodeIn('give me 50-0dds soccer'), '');
