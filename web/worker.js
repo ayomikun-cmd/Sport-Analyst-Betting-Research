@@ -6711,9 +6711,11 @@ async function buildFootballSlip({
   // Several priced options per fixture; the picker still allows only one leg
   // per game so the slip is not correlated with itself.
   let candidates = eventChoices.flat();
+  let countedNote = '';
   if (counted) {
     const cardRows = await fetchSportyMarketRange(startDay, endDay, counted.id).catch((error) => {
       logError('SportyBet counted market feed failed:', error);
+      countedNote = ` The market feed could not be read: ${String(error?.message || error).slice(0, 120)}.`;
       return [];
     });
     const soon = Date.now() + 5 * 60 * 1000;
@@ -6748,6 +6750,9 @@ async function buildFootballSlip({
           outcomeId: row.outcomeId,
         },
       }));
+    if (!candidates.length && !countedNote) {
+      countedNote = ` The market feed listed ${cardRows.length} fixture(s) with this option, none of them bookable in this window.`;
+    }
   }
 
   // A market the punter asked for by name is their call, so the anti-junk
@@ -6928,7 +6933,7 @@ async function buildFootballSlip({
     requestedLeagues: leagueTokens,
     bookingCode,
     bookingCodeMessage,
-    note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested, and the exact "both teams to receive a card" or "each goalkeeper 1+ save in each half" market only when that leg count is asked for. Probabilities are bookmaker-derived and are not guarantees.${riskyFallback ? ` The safer legs could not reach ${target} odds, so this slip uses longer prices to hit your target; legs marked risky have under a 40% chance or are priced above 4.00, and the slip's chance at the book's prices is about ${(winChance * 100).toFixed(winChance < 0.01 ? 2 : 1)}%.` : ''}${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}`,
+    note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested, and the exact "both teams to receive a card" or "each goalkeeper 1+ save in each half" market only when that leg count is asked for. Probabilities are bookmaker-derived and are not guarantees.${riskyFallback ? ` The safer legs could not reach ${target} odds, so this slip uses longer prices to hit your target; legs marked risky have under a 40% chance or are priced above 4.00, and the slip's chance at the book's prices is about ${(winChance * 100).toFixed(winChance < 0.01 ? 2 : 1)}%.` : ''}${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}${countedNote}`,
   };
   return { status: 200, body };
 }
