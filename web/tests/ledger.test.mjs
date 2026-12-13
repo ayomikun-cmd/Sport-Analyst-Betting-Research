@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { teamMatchesBefore } from '../worker.js';
+import worker, { cardsFromEspnSummary, teamMatchesBefore } from '../worker.js';
 import {
   createLedger,
   lagosDayWindow,
@@ -111,6 +111,35 @@ test('both teams to receive a card settles from each team card count', () => {
   assert.equal(settleFromCards(s('76'), { home: 1, away: 1 }), 'lost');
   assert.equal(settleFromCards(s('74'), null), null, 'no card counts, no verdict');
   assert.equal(settleFromCards({ eventId: 'e', marketId: '29', outcomeId: '74' }, { home: 1, away: 1 }), null);
+});
+
+test('ESPN card counts read yellow and red per side and never invent a zero', () => {
+  const side = (homeAway, stats) => ({
+    homeAway,
+    statistics: stats.map(([name, displayValue]) => ({ name, displayValue })),
+  });
+  const summary = (home, away) => ({ boxscore: { teams: [side('home', home), side('away', away)] } });
+  assert.deepEqual(
+    cardsFromEspnSummary(
+      summary(
+        [
+          ['yellowCards', '2'],
+          ['redCards', '0'],
+        ],
+        [
+          ['yellowCards', '1'],
+          ['redCards', '1'],
+        ],
+      ),
+    ),
+    { home: 2, away: 2 },
+  );
+  assert.deepEqual(cardsFromEspnSummary(summary([['yellowCards', '0']], [['redCards', '1']])), {
+    home: 0,
+    away: 1,
+  });
+  assert.equal(cardsFromEspnSummary(summary([], [['yellowCards', '3']])), null, 'one side with no stats is no verdict');
+  assert.equal(cardsFromEspnSummary({}), null);
 });
 
 test('a card leg settles once the card counts are read, and counts in its market record', async () => {

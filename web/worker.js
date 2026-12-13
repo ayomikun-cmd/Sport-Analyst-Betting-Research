@@ -2647,7 +2647,7 @@ async function handleTipsters(request, env, pathname) {
     // The same daily cron settles the prediction ledger.
     const ledger = ledgerService(env);
     const ledgerSettled = ledger
-      ? await ledger.settle({ days: 10, forms: 40 }).catch((error) => {
+      ? await ledger.settle({ days: 10, forms: 40, cards: 60 }).catch((error) => {
           logError('Ledger settle failed:', error);
           return null;
         })
@@ -3401,8 +3401,95 @@ export async function ledgerFormAsOf(fixture) {
   };
 }
 
+/** Yellow and red cards per side from an ESPN summary payload. Exported so the
+ * parsing is tested without a network call. Missing counts stay null: a leg
+ * must never settle from a team that simply had no statistics row. */
+export function cardsFromEspnSummary(data) {
+  const teams = data?.boxscore?.teams || [];
+  const read = (role) => {
+    const row = teams.find((team) => team.homeAway === role);
+    if (!row) return null;
+    const stats = row.statistics || [];
+    const value = (name) => {
+      const stat = stats.find((entry) => entry.name === name);
+      if (!stat) return null;
+      const count = Number(stat.displayValue ?? stat.value);
+      return Number.isFinite(count) ? count : null;
+    };
+    const yellow = value('yellowCards');
+    const red = value('redCards');
+    if (yellow == null && red == null) return null;
+    return { yellow, red };
+  };
+  const home = read('home');
+  const away = read('away');
+  if (!home || !away) return null;
+  const total = (side) => Number(side.yellow || 0) + Number(side.red || 0);
+  return { home: total(home), away: total(away) };
+}
+
+/** The ESPN day stamp for a kickoff, in UTC, as the scoreboard feed wants it. */
+function espnDay(kickoff) {
+  const day = new Date(kickoff);
+  if (Number.isNaN(day.getTime())) return null;
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${day.getUTCFullYear()}${pad(day.getUTCMonth() + 1)}${pad(day.getUTCDate())}`;
+}
+
+async function espnScoreboard(key, dates) {
+  const slug = espnSlug(key);
+  if (!slug) return null;
+  const cacheKey = `espnsb:${slug}:${dates}`;
+  const cached = memoGet(cacheKey);
+  if (cached) return cached;
+  const res = await fetchWithTimeout(`${ESPN_BASE}/soccer/${slug}/scoreboard?dates=${dates}`, {
+    headers: { accept: 'application/json' },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  if (data?.events) memoSet(cacheKey, data, 30 * 60 * 1000);
+  return data;
+}
+
+/** Cards per team from ESPN's free summary feed. This is the fallback when no
+ * API-Football key is set, so a card leg can still settle and keep a record. */
+export async function espnCardsFor(fixture) {
+  const home = fixture?.home;
+  const away = fixture?.away;
+  const dates = espnDay(fixture?.kickoff);
+  if (!home || !away || !dates) return null;
+  const keys = contextKeysFor({ league: fixture.leagueKey, leagueLabel: fixture.league });
+  for (const key of keys) {
+    const board = await espnScoreboard(key, dates).catch(() => null);
+    const event = (board?.events || []).find((row) => {
+      const comp = row.competitions?.[0];
+      if (!comp?.status?.type?.completed) return false;
+      const name = (role) => (comp.competitors || []).find((side) => side.homeAway === role)?.team?.displayName;
+      return teamScore(name('home'), home) >= 2 && teamScore(name('away'), away) >= 2;
+    });
+    if (!event) continue;
+    const slug = espnSlug(key);
+    const cacheKey = `espncards:${event.id}`;
+    const cached = memoGet(cacheKey);
+    if (cached) return cached;
+    const summary = await withCornerSlot(() =>
+      fetchWithTimeout(`${ESPN_BASE}/soccer/${slug}/summary?event=${event.id}`, {
+        headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(10_000),
+      }),
+    ).catch(() => null);
+    if (!summary?.ok) continue;
+    const cards = cardsFromEspnSummary(await summary.json().catch(() => null));
+    if (!cards) continue;
+    memoSet(cacheKey, cards, 30 * 60 * 1000);
+    return cards;
+  }
+  return null;
+}
+
 /** Cards per team, from the same API-Football match centre the live page reads. */
-async function ledgerCardsFor(env, fixture) {
+async function apiFootballCardsFor(env, fixture) {
   if (!apiFootballConfigured(env)) return null;
   const eventId = String(fixture?.eventId || '');
   const kickoff = fixture?.kickoff || null;
@@ -3419,6 +3506,13 @@ async function ledgerCardsFor(env, fixture) {
   if (!hasCards(side?.home) || !hasCards(side?.away)) return null;
   const total = (stats) => Number(stats.yellowCards || 0) + Number(stats.redCards || 0);
   return { home: total(side.home), away: total(side.away) };
+}
+
+/** API-Football first, then ESPN, which needs no key. */
+async function ledgerCardsFor(env, fixture) {
+  const fromApi = await apiFootballCardsFor(env, fixture).catch(() => null);
+  if (fromApi) return fromApi;
+  return espnCardsFor(fixture).catch(() => null);
 }
 
 function ledgerService(env) {
@@ -3602,7 +3696,7 @@ async function handleLedger(request, env, pathname) {
   }
   if (!rest) {
     // A small settle on read keeps the numbers current between cron runs.
-    await ledger.settle({ days: 1 }).catch((error) => logError('Ledger settle failed:', error));
+    await ledger.settle({ days: 1, cards: 8 }).catch((error) => logError('Ledger settle failed:', error));
     return json(await ledger.report());
   }
   return json({ error: 'Not found' }, 404);
