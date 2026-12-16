@@ -74,6 +74,8 @@ function saveAskConversation() {
   conversation.title = askConversationTitle(state.askMessages);
   conversation.updatedAt = new Date().toISOString();
   conversation.sport = $('#ask-sport')?.value || 'all';
+  conversation.marketPreference = $('#ask-market')?.value || 'any';
+  conversation.minChance = $('#ask-min-chance')?.value || '';
   conversation.event = state.askEvent;
   conversation.messages = state.askMessages;
   state.askConversations = [conversation, ...state.askConversations.filter((row) => row.id !== conversation.id)].slice(
@@ -102,6 +104,8 @@ function restoreAskConversations() {
   state.askMessages = active.messages;
   state.askEvent = active.event;
   $('#ask-sport').value = active.sport;
+  if ($('#ask-market')) $('#ask-market').value = active.marketPreference || 'any';
+  if ($('#ask-min-chance')) $('#ask-min-chance').value = active.minChance || '';
   renderAskConversationSelect();
   renderAskThread();
 }
@@ -114,6 +118,8 @@ function openAskConversation(id) {
   state.askMessages = conversation.messages;
   state.askEvent = conversation.event;
   $('#ask-sport').value = conversation.sport;
+  if ($('#ask-market')) $('#ask-market').value = conversation.marketPreference || 'any';
+  if ($('#ask-min-chance')) $('#ask-min-chance').value = conversation.minChance || '';
   renderAskThread();
 }
 
@@ -1130,9 +1136,12 @@ function renderAskSuggestions() {
 function askRequestBody(question) {
   const history = askHistory(state.askMessages);
   const lastBuild = [...state.askMessages].reverse().find((message) => message.build)?.build;
+  const minChance = Number($('#ask-min-chance')?.value);
   const payload = {
     question,
     sport: $('#ask-sport').value,
+    marketPreference: $('#ask-market')?.value || 'any',
+    ...(Number.isFinite(minChance) && minChance >= 1 && minChance <= 99 ? { minChance } : {}),
     day: state.day,
     eventId: state.askEvent?.id,
     lastCode: recallCode(),
@@ -1789,6 +1798,8 @@ function bind() {
     state.askMessages = [];
     state.askEvent = null;
     $('#ask-sport').value = 'all';
+    if ($('#ask-market')) $('#ask-market').value = 'any';
+    if ($('#ask-min-chance')) $('#ask-min-chance').value = '';
     renderAskConversationSelect();
     renderAskThread();
     saveAskConversation();

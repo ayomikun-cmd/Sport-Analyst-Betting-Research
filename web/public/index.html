@@ -63,6 +63,25 @@
                 <option value="nhl">Hockey · NHL</option>
               </select>
             </label>
+            <label class="ask-field ask-market" for="ask-market">
+              <span class="label">Builder market</span>
+              <select class="select" id="ask-market">
+                <option value="any">Builder default</option>
+                <option value="both-teams-card">Both teams to receive a card</option>
+              </select>
+            </label>
+            <label class="ask-field ask-chance" for="ask-min-chance">
+              <span class="label">Minimum chance %</span>
+              <input
+                class="input"
+                id="ask-min-chance"
+                type="number"
+                min="1"
+                max="99"
+                step="1"
+                placeholder="Card legs · e.g. 65"
+              />
+            </label>
             <div class="ask-field ask-conversations">
               <label for="ask-conversation" class="label">Saved conversations</label>
               <div class="ask-conversation-controls">
@@ -99,6 +118,9 @@
             <div class="ask-suggest-list">
               <button class="chip" data-q="Build a game from Friday to Sunday with about 200 odds">
                 Weekend · 200 odds
+              </button>
+              <button class="chip" data-q="Build both teams to receive a card legs at 65% and up">
+                Card legs · 65% and up
               </button>
               <button class="chip" data-q="Which upcoming football games have recent corner data?">
                 Corner research

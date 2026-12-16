@@ -334,7 +334,7 @@ main.wrap { padding-top: 10px; }
 }
 .ask-toolbar {
   display: grid;
-  grid-template-columns: minmax(170px, 0.8fr) minmax(260px, 1.2fr);
+  grid-template-columns: minmax(140px, 0.7fr) minmax(150px, 0.75fr) minmax(130px, 0.65fr) minmax(230px, 1.2fr);
   align-items: end;
   gap: 12px 18px;
   padding-bottom: 14px;

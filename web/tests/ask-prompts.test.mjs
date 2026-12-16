@@ -56,6 +56,84 @@ test('a 50-game card slip is parsed by leg count, not by odds', () => {
   assert.equal(parseAskBuildRequest('build a slip of both teams to receive a card'), null);
 });
 
+test('card legs can be asked for by minimum chance instead of a leg count', () => {
+  const parsed = parseAskBuildRequest('build both teams to receive a card legs at 65% and up', {
+    now: Date.parse('2026-12-12T12:00:00Z'),
+  });
+  assert.deepEqual(parsed, { target: 1.2, marketPreference: 'both-teams-card', minChance: 65 });
+  const ranged = parseAskBuildRequest('give me card legs at least 70 percent tomorrow', {
+    now: Date.parse('2026-12-12T12:00:00Z'),
+  });
+  assert.equal(ranged.minChance, 70);
+  assert.equal(ranged.marketPreference, 'both-teams-card');
+  assert.equal(ranged.startDay, '2026-12-13');
+  assert.equal(ranged.legs, undefined);
+});
+
+test('Ask builds card legs from a minimum chance without a leg count', async () => {
+  const { default: isolatedWorker } = await import('../worker.js?card-min-chance');
+  const originalFetch = globalThis.fetch;
+  const tomorrow = lagosDay(Date.now() + 86_400_000);
+  const kickoff = Date.parse(`${tomorrow}T12:00:00Z`) - 3_600_000;
+  const cardEvent = (id, fair) => ({
+    eventId: `sr:match:card-${id}`,
+    homeTeamName: `Card Home ${id}`,
+    awayTeamName: `Card Away ${id}`,
+    estimateStartTime: kickoff + id * 60_000,
+    sport: { category: { name: 'England', tournament: { name: 'Premier League' } } },
+    markets: [
+      {
+        id: '1',
+        outcomes: [
+          { desc: 'Home', odds: '1.50' },
+          { desc: 'Draw', odds: '4.00' },
+          { desc: 'Away', odds: '7.00' },
+        ],
+      },
+      {
+        id: '800508',
+        desc: 'Both Teams to Receive a Card',
+        outcomes: [
+          { id: String(70 + id), desc: 'Yes', odds: String(Number((1 / fair).toFixed(2))), probability: fair },
+          { id: String(80 + id), desc: 'No', odds: '3.50', probability: 1 - fair },
+        ],
+      },
+    ],
+  });
+  const events = [cardEvent(1, 0.72), cardEvent(2, 0.69), cardEvent(3, 0.58)];
+  globalThis.fetch = async (input) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.pathname.endsWith('/pcUpcomingEvents')) {
+      if (url.searchParams.get('marketId') === '800508') {
+        return new Response(JSON.stringify({ data: { tournaments: [{ events }] } }));
+      }
+      if (url.searchParams.get('tournamentId')) return new Response(JSON.stringify({ data: { tournaments: [] } }));
+      return new Response(JSON.stringify({ data: { totalNum: events.length, tournaments: [{ events }] } }));
+    }
+    return new Response('{}', { status: 503 });
+  };
+  try {
+    const response = await isolatedWorker.fetch(
+      new Request('https://sa.test/api/ask', {
+        method: 'POST',
+        headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+        body: JSON.stringify({ question: 'build card legs at 65% and up tomorrow', sport: 'football' }),
+      }),
+      {},
+    );
+    const data = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(data));
+    assert.equal(data.build.minChance, 65);
+    assert.equal(data.build.minChanceRequested, true);
+    assert.equal(data.build.picks.length, 2);
+    assert.ok(data.build.picks.every((pick) => pick.fair >= 65));
+    assert.equal(data.build.legsRequested, 2);
+    assert.match(data.answer, /65%/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('a goalkeeper-save slip spans today and tomorrow when asked', () => {
   const parsed = parseAskBuildRequest(
     'generate a 50 game slip of each goalkeeper 1+ save in each half today and tomorrow',
