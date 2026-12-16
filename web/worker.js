@@ -19,7 +19,7 @@
  */
 
 import { createTipsterService, monthStart, storeFromEnv } from './tipsters.js';
-import { createLedger, ledgerCsv, ledgerDay, marketRecord, settleFromScore } from './ledger.js';
+import { createLedger, ledgerCsv, ledgerDay, marketRecord, settleFromCards, settleFromScore } from './ledger.js';
 import {
   bookChance,
   fitGoalRates,
@@ -3070,17 +3070,44 @@ async function handleLiveSlip(url, env) {
       };
     const { state, markets } = await liveMatch(eventId, leg.kickoff);
     let stats = null;
+    const cardLeg = String(leg.sourceSelection?.marketId) === CARD_MARKET_ID;
     if (
-      apiFootballConfigured(env) &&
       state &&
       ['live', 'ht', 'ended'].includes(state.status) &&
-      /corner/i.test(leg.market || '')
+      (cardLeg || (apiFootballConfigured(env) && /corner/i.test(leg.market || '')))
     ) {
-      try {
-        const fixtureId = await apiFixtureId(env, state);
-        if (fixtureId) stats = (await apiFixtureDetail(env, fixtureId, state.status !== 'ended'))?.stats || null;
-      } catch (error) {
-        logError('API-Football stats failed:', error);
+      if (cardLeg) {
+        // Card counts come from API-Football when a key is set, else ESPN.
+        try {
+          const cards = await ledgerCardsFor(
+            env,
+            {
+              eventId,
+              kickoff: state.kickoff || leg.kickoff,
+              home: state.home || leg.home,
+              away: state.away || leg.away,
+              league: state.league || [leg.country, leg.league].filter(Boolean).join(' · ') || null,
+            },
+            { fresh: true },
+          );
+          if (cards) {
+            // cardsResult adds yellowCards and redCards, so the total is the
+            // combined count the card market settles on.
+            stats = {
+              home: { yellowCards: Number(cards.home) || 0, redCards: 0 },
+              away: { yellowCards: Number(cards.away) || 0, redCards: 0 },
+            };
+          }
+        } catch (error) {
+          logError('Card stats lookup failed:', error);
+        }
+      } else {
+        try {
+          const fixtureId = await apiFixtureId(env, state);
+          if (fixtureId) stats = (await apiFixtureDetail(env, fixtureId, state.status !== 'ended'))?.stats || null;
+        } catch (error) {
+          logError('API-Football stats failed:', error);
+        }
       }
     }
     const tracked = trackPicks([pick], state, markets, stats);
@@ -3498,10 +3525,10 @@ function espnDay(kickoff) {
   return `${day.getUTCFullYear()}${pad(day.getUTCMonth() + 1)}${pad(day.getUTCDate())}`;
 }
 
-async function espnScoreboard(key, dates) {
+async function espnScoreboard(key, dates, { fresh = false } = {}) {
   const slug = espnSlug(key);
   if (!slug) return null;
-  const cacheKey = `espnsb:${slug}:${dates}`;
+  const cacheKey = fresh ? `espnsb:${slug}:${dates}:fresh` : `espnsb:${slug}:${dates}`;
   const cached = memoGet(cacheKey);
   if (cached) return cached;
   const res = await fetchWithTimeout(`${ESPN_BASE}/soccer/${slug}/scoreboard?dates=${dates}`, {
@@ -3510,20 +3537,20 @@ async function espnScoreboard(key, dates) {
   });
   if (!res.ok) return null;
   const data = await res.json().catch(() => null);
-  if (data?.events) memoSet(cacheKey, data, 30 * 60 * 1000);
+  if (data?.events) memoSet(cacheKey, data, fresh ? 60 * 1000 : 30 * 60 * 1000);
   return data;
 }
 
 /** Cards per team from ESPN's free summary feed. This is the fallback when no
  * API-Football key is set, so a card leg can still settle and keep a record. */
-export async function espnCardsFor(fixture) {
+export async function espnCardsFor(fixture, { fresh = false } = {}) {
   const home = fixture?.home;
   const away = fixture?.away;
   const dates = espnDay(fixture?.kickoff);
   if (!home || !away || !dates) return null;
   const keys = contextKeysFor({ league: fixture.leagueKey, leagueLabel: fixture.league });
   for (const key of keys) {
-    const board = await espnScoreboard(key, dates).catch(() => null);
+    const board = await espnScoreboard(key, dates, { fresh }).catch(() => null);
     const event = (board?.events || []).find((row) => {
       const comp = row.competitions?.[0];
       if (!comp?.status?.type?.completed) return false;
@@ -3532,7 +3559,7 @@ export async function espnCardsFor(fixture) {
     });
     if (!event) continue;
     const slug = espnSlug(key);
-    const cacheKey = `espncards:${event.id}`;
+    const cacheKey = fresh ? `espncards:${event.id}:fresh` : `espncards:${event.id}`;
     const cached = memoGet(cacheKey);
     if (cached) return cached;
     const summary = await withCornerSlot(() =>
@@ -3544,14 +3571,14 @@ export async function espnCardsFor(fixture) {
     if (!summary?.ok) continue;
     const cards = cardsFromEspnSummary(await summary.json().catch(() => null));
     if (!cards) continue;
-    memoSet(cacheKey, cards, 30 * 60 * 1000);
+    memoSet(cacheKey, cards, fresh ? 60 * 1000 : 30 * 60 * 1000);
     return cards;
   }
   return null;
 }
 
 /** Cards per team, from the same API-Football match centre the live page reads. */
-async function apiFootballCardsFor(env, fixture) {
+async function apiFootballCardsFor(env, fixture, { fresh = false } = {}) {
   if (!apiFootballConfigured(env)) return null;
   const eventId = String(fixture?.eventId || '');
   const kickoff = fixture?.kickoff || null;
@@ -3560,7 +3587,7 @@ async function apiFootballCardsFor(env, fixture) {
   if (!eventId || !kickoff || !home || !away) return null;
   const fixtureId = await apiFixtureId(env, { eventId, home, away, kickoff }).catch(() => null);
   if (!fixtureId) return null;
-  const detail = await apiFixtureDetail(env, fixtureId, false).catch(() => null);
+  const detail = await apiFixtureDetail(env, fixtureId, fresh).catch(() => null);
   const side = detail?.stats || null;
   // Missing statistics must never read as "no cards": that would settle a
   // winning Yes leg as a loss.
@@ -3571,10 +3598,63 @@ async function apiFootballCardsFor(env, fixture) {
 }
 
 /** API-Football first, then ESPN, which needs no key. */
-async function ledgerCardsFor(env, fixture) {
-  const fromApi = await apiFootballCardsFor(env, fixture).catch(() => null);
+async function ledgerCardsFor(env, fixture, options = {}) {
+  const fromApi = await apiFootballCardsFor(env, fixture, options).catch(() => null);
   if (fromApi) return fromApi;
-  return espnCardsFor(fixture).catch(() => null);
+  return espnCardsFor(fixture, options).catch(() => null);
+}
+
+/** Won/lost for the card legs on a slip card, looked up only once the match
+ * could have finished. Uses the same card-count source as the ledger. */
+async function handleCardResults(request, env) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  const legs = (Array.isArray(body.legs) ? body.legs : []).slice(0, MAX_CARD_LEGS);
+  if (!legs.length) return json({ error: 'Give between 1 and 50 card legs' }, 400);
+  // Both outcomes of one match share a lookup.
+  const cardsByEvent = new Map();
+  const results = await mapLimit(legs, 4, async (leg) => {
+    const outcomeId = /^(74|76)$/.test(String(leg?.outcomeId || ''))
+      ? String(leg.outcomeId)
+      : outcomeKey(leg?.pick || '') === 'yes'
+        ? '74'
+        : outcomeKey(leg?.pick || '') === 'no'
+          ? '76'
+          : null;
+    const eventId = String(leg?.eventId || '').replace(/^sporty:/, '');
+    if (!eventId || !outcomeId) return { status: 'unknown' };
+    const kickoff = Date.parse(leg?.kickoff || '');
+    if (!Number.isFinite(kickoff) || kickoff + 110 * 60 * 1000 > Date.now()) return { status: 'pending' };
+    const parts = String(leg?.event || '').split(/\s+(?:vs?\.?|v)\s+/i);
+    const home = parts.length === 2 ? parts[0].trim() : null;
+    const away = parts.length === 2 ? parts[1].trim() : null;
+    if (!home || !away) return { status: 'unknown' };
+    let lookup = cardsByEvent.get(eventId);
+    if (!lookup) {
+      lookup = ledgerCardsFor(
+        env,
+        {
+          eventId,
+          kickoff: new Date(kickoff).toISOString(),
+          home,
+          away,
+          league: String(leg?.league || '').slice(0, 120) || null,
+        },
+        { fresh: true },
+      ).catch(() => null);
+      cardsByEvent.set(eventId, lookup);
+    }
+    const cards = await lookup;
+    if (!cards) return { status: 'pending' };
+    const settled = settleFromCards({ eventId, marketId: CARD_MARKET_ID, outcomeId }, cards);
+    return settled ? { status: settled, cards } : { status: 'unknown' };
+  });
+  return json({ results });
 }
 
 function ledgerService(env) {
@@ -9063,6 +9143,7 @@ async function route(request, env) {
   if (pathname === '/api/combine' && request.method === 'POST') return handleCombine(request);
   if (pathname === '/api/trim' && request.method === 'POST') return handleTrim(request);
   if (pathname === '/api/build' && request.method === 'POST') return handleBuild(request, env);
+  if (pathname === '/api/card-results' && request.method === 'POST') return handleCardResults(request, env);
   if (pathname === '/api/rebuild' && request.method === 'POST') return handleRebuild(request);
   if (pathname === '/api/reprice' && request.method === 'POST') return handleReprice(request);
   if (pathname === '/api/split' && request.method === 'POST') return handleSplit(request);

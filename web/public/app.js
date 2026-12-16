@@ -910,15 +910,38 @@ function marketRecord(market) {
   return row && row.legs >= MIN_MARKET_SAMPLE ? row : null;
 }
 
-function buildLegRow(pick) {
+function cardResultKey(pick) {
+  return `${pick?.eventId || pick?.event || ''}|${pick?.market || ''}|${pick?.pick || ''}`;
+}
+
+function isCardLeg(pick) {
+  return (
+    String(pick?.sportySelection?.marketId || '') === '800508' ||
+    /both teams? (to )?(receive|get) a card/i.test(pick?.market || '')
+  );
+}
+
+function cardOutcomeId(pick) {
+  const id = String(pick?.sportySelection?.outcomeId || '');
+  if (id === '74' || id === '76') return id;
+  if (/^yes$/i.test(pick?.pick || '')) return '74';
+  if (/^no$/i.test(pick?.pick || '')) return '76';
+  return null;
+}
+
+function buildLegRow(pick, build = null) {
   const record = marketRecord(pick.market);
+  const cardResult = build?.cardResults?.[cardResultKey(pick)];
+  const resultTag = cardResult
+    ? `<span class="tag ${cardResult.status === 'won' ? 'good' : 'bad'}" title="${cardResult.cards ? `Cards ${cardResult.cards.home}–${cardResult.cards.away}` : 'Card result'}">${cardResult.status}</span>`
+    : '';
   const recordTag = record
     ? `<span class="tag market-record" title="${record.legs} settled ${escapeHtml(record.market)} option${record.legs === 1 ? '' : 's'} logged by this app">${record.won}/${record.legs} hit</span>`
     : '';
   const shareTag = Number.isFinite(pick.slipShare)
     ? `<span class="tag share" title="${pick.slipShare}% of the ${pick.slipSample} slips built on this site included this pick. Bookmakers do not publish a worldwide figure.">${pick.slipShare}%<span class="tag-label"> of slips here</span></span>`
     : '';
-  return `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="leg-tags"><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}%<span class="tag-label"> market</span></span>${shareTag}${recordTag}${pick.risky ? '<span class="tag bad" title="Under a 40% chance at the book’s prices, or priced above 4.00">risky</span>' : ''}</span></div>`;
+  return `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="leg-tags"><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}%<span class="tag-label"> market</span></span>${resultTag}${shareTag}${recordTag}${pick.risky ? '<span class="tag bad" title="Under a 40% chance at the book’s prices, or priced above 4.00">risky</span>' : ''}</span></div>`;
 }
 
 /** The card stays short by default: a handful of legs plus a toggle. The
@@ -929,12 +952,85 @@ function buildLegsHtml(build, messageIndex) {
   const open = Boolean(build.legsOpen) || picks.length <= BUILD_LEGS_PREVIEW;
   const shown = open ? picks : picks.slice(0, BUILD_LEGS_PREVIEW);
   const hidden = picks.length - shown.length;
-  return `<div class="legs">${shown.map(buildLegRow).join('')}</div>
+  return `<div class="legs">${shown.map((pick) => buildLegRow(pick, build)).join('')}</div>
     ${
       picks.length > BUILD_LEGS_PREVIEW
         ? `<button class="legs-more" type="button" data-more-legs="${messageIndex}">${open ? 'Show fewer legs' : `Show all ${picks.length} legs`}${hidden ? ` <span class="muted">+${hidden} more</span>` : ''}</button>`
         : ''
     }`;
+}
+
+/* Card legs on a built slip settle once the match ends, using the same
+ * card-count source as the ledger. Pending legs are checked again after the
+ * match has had time to finish, at most once a minute. */
+function maybeLoadCardResults(build) {
+  if (!build || build.shared || build.cardResultsLoading) return;
+  const legs = (build.picks || []).filter(isCardLeg);
+  if (!legs.length) return;
+  const results = build.cardResults || {};
+  const now = Date.now();
+  const due = legs.some((pick) => {
+    if (results[cardResultKey(pick)]) return false;
+    const kickoff = Date.parse(pick.kickoff || '');
+    return Number.isFinite(kickoff) && kickoff + 125 * 60 * 1000 <= now;
+  });
+  if (!due) {
+    const nextDue = Math.min(
+      ...legs
+        .map((pick) => Date.parse(pick.kickoff || '') + 125 * 60 * 1000)
+        .filter((stamp) => Number.isFinite(stamp) && stamp > now),
+    );
+    if (Number.isFinite(nextDue) && !build.cardResultsTimer) {
+      build.cardResultsTimer = setTimeout(
+        () => {
+          build.cardResultsTimer = null;
+          renderAskThread();
+        },
+        Math.min(nextDue - now, 30 * 60 * 1000),
+      );
+    }
+    return;
+  }
+  const checkedAt = Number(build.cardResultsCheckedAt) || 0;
+  if (now - checkedAt < 60_000) return;
+  build.cardResultsLoading = true;
+  build.cardResultsCheckedAt = now;
+  api('/api/card-results', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      legs: legs.map((pick) => ({
+        eventId: pick.eventId,
+        event: pick.event,
+        league: pick.league,
+        kickoff: pick.kickoff,
+        pick: pick.pick,
+        outcomeId: cardOutcomeId(pick) || undefined,
+      })),
+    }),
+  })
+    .then((data) => {
+      const rows = Array.isArray(data.results) ? data.results : [];
+      let changed = false;
+      const next = { ...(build.cardResults || {}) };
+      legs.forEach((pick, index) => {
+        const row = rows[index];
+        const key = cardResultKey(pick);
+        if (row && ['won', 'lost'].includes(row.status) && !next[key]) {
+          next[key] = { status: row.status, cards: row.cards || null };
+          changed = true;
+        }
+      });
+      if (changed) {
+        build.cardResults = next;
+        saveAskConversation();
+        renderAskThread();
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      build.cardResultsLoading = false;
+    });
 }
 
 function renderAskThread() {
@@ -958,9 +1054,16 @@ function renderAskThread() {
             : legCount
               ? `combined odds · ${build.marketLabel || 'one market'} · ${build?.considered || 0} options checked`
               : `combined odds · ${build?.reachedTarget ? 'target met' : 'target not reached'}${build?.riskyFallback ? ` · riskier legs used · about ${build.winChance}% to land` : ''} · ${build?.considered || 0} options checked`;
+          const cardLegPicks = (build?.picks || []).filter(isCardLeg);
+          const cardResultRows = cardLegPicks.map((pick) => build.cardResults?.[cardResultKey(pick)]).filter(Boolean);
+          const cardWon = cardResultRows.filter((row) => row.status === 'won').length;
+          const cardLost = cardResultRows.filter((row) => row.status === 'lost').length;
+          const cardRecordTag = cardResultRows.length
+            ? `<span class="tag ${cardLost ? 'bad' : 'good'}">card legs ${cardWon}/${cardResultRows.length} won</span>`
+            : '';
           const buildHtml = build
             ? `
-      <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span>${legCount ? '' : `<span class="tag good">${build.picks?.length || 0} picks</span>`}${build.profile === 'accuracy' ? '<span class="tag">accuracy</span>' : ''}${build.shared && !build.target ? '<span class="tag">read-only</span>' : legCount ? `<span class="tag">${build.picks?.length || 0} legs</span>` : `<span class="tag">target ${price(build.target)}</span>`}</div>
+      <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span>${legCount ? '' : `<span class="tag good">${build.picks?.length || 0} picks</span>`}${build.profile === 'accuracy' ? '<span class="tag">accuracy</span>' : ''}${build.shared && !build.target ? '<span class="tag">read-only</span>' : legCount ? `<span class="tag">${build.picks?.length || 0} legs</span>` : `<span class="tag">target ${price(build.target)}</span>`}${cardRecordTag}</div>
       <div class="verdict"><b>${price(build.combined)}</b><span>${verdict}</span></div>
       ${build.picks?.length ? buildLegsHtml(build, messageIndex) : ''}
       ${build.shared && build.picks?.length ? '<div class="build-actions"><span class="hint">Shared slip — a read-only snapshot of the prices when it was shared, not live odds.</span></div>' : ''}
@@ -987,6 +1090,7 @@ function renderAskThread() {
   thread.scrollTop = thread.scrollHeight;
   refreshOddsSnapshots();
   renderAskSuggestions();
+  state.askMessages.forEach((message) => maybeLoadCardResults(message.build));
 }
 
 function buildEditorHtml(build, messageIndex) {

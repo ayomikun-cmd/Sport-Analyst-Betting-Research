@@ -485,6 +485,208 @@ test('the live slip endpoint reads a code and reports each game and pick', async
   }
 });
 
+test('a card leg on the live slip settles from ESPN cards once the match ends', async () => {
+  const { default: isolatedWorker } = await import('../worker.js?card-live-slip');
+  const originalFetch = globalThis.fetch;
+  const kickoff = Date.now() - 150 * 60 * 1000;
+  globalThis.fetch = async (input) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.pathname.includes('/orders/share/')) {
+      return jsonResponse({
+        data: {
+          outcomes: [
+            {
+              eventId: 'sr:match:card-9',
+              homeTeamName: 'Alpha',
+              awayTeamName: 'Beta',
+              estimateStartTime: kickoff,
+              sport: { category: { name: 'England', tournament: { name: 'Premier League' } } },
+              markets: [
+                {
+                  id: '800508',
+                  desc: 'Both Teams to Receive a Card',
+                  outcomes: [
+                    { id: '74', desc: 'Yes', odds: '1.40' },
+                    { id: '76', desc: 'No', odds: '2.80' },
+                  ],
+                },
+              ],
+            },
+          ],
+          ticket: {
+            selections: [{ eventId: 'sr:match:card-9', marketId: '800508', outcomeId: '74', odds: '1.40' }],
+          },
+        },
+      });
+    }
+    if (url.pathname.endsWith('/factsCenter/event')) {
+      return jsonResponse({
+        data: {
+          eventId: 'sr:match:card-9',
+          status: 3,
+          matchStatus: 'FT',
+          setScore: '1:0',
+          gameScore: ['1:0', '0:0'],
+          homeTeamName: 'Alpha',
+          awayTeamName: 'Beta',
+          estimateStartTime: kickoff,
+          markets: [],
+        },
+      });
+    }
+    if (url.hostname === 'site.api.espn.com' && url.pathname.endsWith('/scoreboard')) {
+      return jsonResponse({
+        events: [
+          {
+            id: 'espn-card-1',
+            competitions: [
+              {
+                status: { type: { completed: true } },
+                competitors: [
+                  { homeAway: 'home', team: { displayName: 'Alpha' } },
+                  { homeAway: 'away', team: { displayName: 'Beta' } },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    }
+    if (url.hostname === 'site.api.espn.com' && url.pathname.endsWith('/summary')) {
+      return jsonResponse({
+        boxscore: {
+          teams: [
+            {
+              homeAway: 'home',
+              statistics: [
+                { name: 'yellowCards', displayValue: '1' },
+                { name: 'redCards', displayValue: '0' },
+              ],
+            },
+            {
+              homeAway: 'away',
+              statistics: [
+                { name: 'yellowCards', displayValue: '2' },
+                { name: 'redCards', displayValue: '0' },
+              ],
+            },
+          ],
+        },
+      });
+    }
+    return jsonResponse({});
+  };
+  try {
+    const response = await isolatedWorker.fetch(new Request(`${ORIGIN}/api/live/slip?code=ABC123`), {});
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.status, 'won');
+    const [game] = body.games;
+    assert.equal(game.picks[0].status, 'won');
+    assert.equal(game.picks[0].final, true);
+    assert.equal(game.picks[0].detail, '1–2 cards');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('card results on a built slip card come from card counts once matches finish', async () => {
+  const { default: isolatedWorker } = await import('../worker.js?card-results-endpoint');
+  const originalFetch = globalThis.fetch;
+  const past = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+  const future = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString();
+  let scoreboardCalls = 0;
+  globalThis.fetch = async (input) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.hostname === 'site.api.espn.com' && url.pathname.endsWith('/scoreboard')) {
+      scoreboardCalls += 1;
+      return jsonResponse({
+        events: [
+          {
+            id: 'espn-card-2',
+            competitions: [
+              {
+                status: { type: { completed: true } },
+                competitors: [
+                  { homeAway: 'home', team: { displayName: 'Alpha' } },
+                  { homeAway: 'away', team: { displayName: 'Beta' } },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    }
+    if (url.hostname === 'site.api.espn.com' && url.pathname.endsWith('/summary')) {
+      return jsonResponse({
+        boxscore: {
+          teams: [
+            {
+              homeAway: 'home',
+              statistics: [
+                { name: 'yellowCards', displayValue: '1' },
+                { name: 'redCards', displayValue: '0' },
+              ],
+            },
+            {
+              homeAway: 'away',
+              statistics: [
+                { name: 'yellowCards', displayValue: '2' },
+                { name: 'redCards', displayValue: '0' },
+              ],
+            },
+          ],
+        },
+      });
+    }
+    return jsonResponse({});
+  };
+  try {
+    const response = await isolatedWorker.fetch(
+      new Request(`${ORIGIN}/api/card-results`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          legs: [
+            {
+              eventId: 'sporty:sr:match:card-1',
+              event: 'Alpha vs Beta',
+              league: 'England · Premier League',
+              kickoff: past,
+              pick: 'Yes',
+            },
+            {
+              eventId: 'sporty:sr:match:card-1',
+              event: 'Alpha vs Beta',
+              league: 'England · Premier League',
+              kickoff: past,
+              pick: 'No',
+            },
+            {
+              eventId: 'sporty:sr:match:card-2',
+              event: 'Alpha vs Beta',
+              league: 'England · Premier League',
+              kickoff: future,
+              pick: 'Yes',
+            },
+          ],
+        }),
+      }),
+      {},
+    );
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.deepEqual(
+      data.results.map((row) => row.status),
+      ['won', 'lost', 'pending'],
+    );
+    assert.deepEqual(data.results[0].cards, { home: 1, away: 2 });
+    assert.equal(scoreboardCalls, 1, 'the future leg is not looked up');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('the match centre adds API-Football detail when a key is set', async () => {
   const originalFetch = globalThis.fetch;
   const kickoff = Date.UTC(2030, 0, 5, 15);

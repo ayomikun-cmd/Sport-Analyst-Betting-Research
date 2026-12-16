@@ -13,6 +13,25 @@ function storedBookingCode(value) {
   return { code, url: `/go/sportybet/${encodeURIComponent(code)}` };
 }
 
+function storedCardResults(value) {
+  if (!value || typeof value !== 'object') return {};
+  return Object.fromEntries(
+    Object.entries(value)
+      .slice(0, 50)
+      .filter(([key, row]) => key && row && ['won', 'lost'].includes(row.status))
+      .map(([key, row]) => [
+        limitedText(key, 200),
+        {
+          status: row.status,
+          cards:
+            row.cards && Number.isFinite(Number(row.cards.home)) && Number.isFinite(Number(row.cards.away))
+              ? { home: Number(row.cards.home), away: Number(row.cards.away) }
+              : null,
+        },
+      ]),
+  );
+}
+
 function storedBuild(value) {
   if (!value || typeof value !== 'object') return null;
   const picks = Array.isArray(value.picks)
@@ -21,6 +40,7 @@ function storedBuild(value) {
         eventId: limitedText(pick.eventId, 64),
         event: limitedText(pick.event, 120),
         league: limitedText(pick.league, 80),
+        kickoff: limitedText(pick.kickoff, 40),
         sportLabel: limitedText(pick.sportLabel, 60),
         source: limitedText(pick.source, 24),
         bookmakerCount: Number.isFinite(pick.bookmakerCount) ? pick.bookmakerCount : null,
@@ -39,6 +59,8 @@ function storedBuild(value) {
     legsRequested: Number.isFinite(Number(value.legsRequested)) ? Number(value.legsRequested) : null,
     minChance: Number.isFinite(Number(value.minChance)) ? Number(value.minChance) : null,
     minChanceRequested: Boolean(value.minChanceRequested),
+    marketPreference: limitedText(value.marketPreference, 32) || 'any',
+    cardResults: storedCardResults(value.cardResults),
     marketLabel: limitedText(value.marketLabel, 80),
     combined: Number.isFinite(Number(value.combined)) ? Number(value.combined) : null,
     reachedTarget: Boolean(value.reachedTarget),
@@ -138,6 +160,11 @@ function normalizeAskConversations(value) {
       title: limitedText(conversation.title, 60) || 'Saved conversation',
       updatedAt: limitedText(conversation.updatedAt, 40),
       sport: limitedText(conversation.sport, 24) || 'all',
+      marketPreference: limitedText(conversation.marketPreference, 32) || 'any',
+      minChance:
+        conversation.minChance === undefined || conversation.minChance === null
+          ? ''
+          : limitedText(String(conversation.minChance), 4),
       event:
         conversation.event && typeof conversation.event === 'object'
           ? {
