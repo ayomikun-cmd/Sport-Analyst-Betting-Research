@@ -2550,6 +2550,10 @@ async function handleAsk(request, env) {
 /* ------------------------------------------------------- posts and codes */
 
 const CODE_SHAPE = /^[A-Za-z0-9-]{4,24}$/;
+// SportyBet shares carry more than 20 legs: a 39-leg share code resolved and a
+// 30-selection share was minted through POST /orders/share. Keep the same
+// 40-leg budget the slip research already uses.
+const MAX_SHARE_SELECTIONS = 40;
 
 function extractBookingCode(input) {
   const raw = String(input || '').trim();
@@ -5137,11 +5141,11 @@ async function handleCodeConvert(request) {
       422,
     );
   }
-  if (carried.length > 20 || inCode.length > 20) {
+  if (carried.length > MAX_SHARE_SELECTIONS || inCode.length > MAX_SHARE_SELECTIONS) {
     if (wantsEnvelope) return json(envelope, 422);
     return json(
       {
-        error: 'This slip exceeds the 20-selection SportyBet share-code limit. Trim it before rebuilding.',
+        error: `This slip exceeds the ${MAX_SHARE_SELECTIONS}-selection SportyBet share-code limit. Trim it before rebuilding.`,
         envelope,
       },
       422,
@@ -8589,8 +8593,8 @@ async function handleTrim(request) {
   let bookingCode = null;
   let bookingCodeMessage = 'No native code was created because the kept selections could not be verified.';
   const selections = kept.map((leg) => leg.sourceSelection);
-  if (selections.length > 20) {
-    bookingCodeMessage = 'No native code was created because the kept slip exceeds the 20-selection share limit.';
+  if (selections.length > MAX_SHARE_SELECTIONS) {
+    bookingCodeMessage = `No native code was created because the kept slip exceeds the ${MAX_SHARE_SELECTIONS}-selection share limit.`;
   } else if (
     selections.length &&
     selections.every((selection) => selection?.eventId && selection?.marketId && selection?.outcomeId)
