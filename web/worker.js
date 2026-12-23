@@ -439,6 +439,72 @@ function normaliseSportyEvent(raw, key, label = null) {
   };
 }
 
+const UPCOMING_PAGE = 100;
+const UPCOMING_MAX_PAGES = 8;
+const COMPETITIONS_PER_REQUEST = 20;
+
+/** Every match on SportyBet's upcoming football list for a query.
+ *
+ * The list drops matches without saying so: a page holds at most ten from one
+ * competition, and paging can skip a few. Its total is right, though, so when
+ * matches are missing every competition on it is read again from the
+ * per-competition list, which is complete. That list ignores the time window,
+ * so callers filter by kickoff. The first page must load; a later request that
+ * fails is logged and skipped. */
+export async function fetchSportyUpcoming(params) {
+  const read = async (url, init = {}) => {
+    const res = await fetchWithTimeout(url, { ...init, headers: { ...SPORTYBET_HEADERS, ...init.headers } });
+    if (!res.ok) throw new Error(`SportyBet ${res.status}`);
+    return (await res.json())?.data;
+  };
+  const optional = (request) =>
+    request.catch((error) => {
+      logError('SportyBet match list request failed:', error);
+      return null;
+    });
+  const readPage = (pageNum) => {
+    const url = new URL(`${SPORTYBET_BASE}/pcUpcomingEvents`);
+    const query = { sportId: 'sr:sport:1', option: '1', ...params, pageSize: UPCOMING_PAGE, pageNum };
+    for (const [name, value] of Object.entries(query)) url.searchParams.set(name, String(value));
+    return read(url.toString());
+  };
+  const readCompetitions = (ids) =>
+    read(`${SPORTYBET_BASE}/pcEvents`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify([{ sportId: 'sr:sport:1', marketId: params.marketId, tournamentId: [ids] }]),
+    });
+
+  const matches = new Map();
+  const competitions = new Set();
+  const collect = (tournaments) => {
+    for (const tournament of tournaments || []) {
+      if (tournament.id) competitions.add(tournament.id);
+      for (const raw of tournament.events || []) {
+        if (raw?.eventId && !matches.has(raw.eventId)) matches.set(raw.eventId, raw);
+      }
+    }
+  };
+
+  const first = await readPage(1);
+  const total = Number(first?.totalNum) || 0;
+  collect(first?.tournaments);
+  // A single competition is completed below in one request, so it needs no paging.
+  const pages = params.tournamentId ? 1 : Math.min(UPCOMING_MAX_PAGES, Math.ceil(total / UPCOMING_PAGE));
+  const laterPages = Array.from({ length: Math.max(0, pages - 1) }, (_, index) => index + 2);
+  for (const page of await mapLimit(laterPages, 4, (pageNum) => optional(readPage(pageNum))))
+    collect(page?.tournaments);
+
+  if (matches.size < total) {
+    const ids = [...competitions];
+    const groups = Array.from({ length: Math.ceil(ids.length / COMPETITIONS_PER_REQUEST) }, (_, index) =>
+      ids.slice(index * COMPETITIONS_PER_REQUEST, (index + 1) * COMPETITIONS_PER_REQUEST),
+    );
+    for (const list of await mapLimit(groups, 4, (group) => optional(readCompetitions(group)))) collect(list);
+  }
+  return [...matches.values()];
+}
+
 async function fetchSportyBet(env, key) {
   const league = LEAGUES[key];
   if (!league || !league.sporty) return null;
@@ -446,25 +512,8 @@ async function fetchSportyBet(env, key) {
   const cached = memoGet(cacheKey);
   if (cached) return cached;
 
-  const url = new URL(`${SPORTYBET_BASE}/pcUpcomingEvents`);
-  url.searchParams.set('sportId', 'sr:sport:1');
-  url.searchParams.set('tournamentId', `sr:tournament:${league.sporty}`);
-  url.searchParams.set('marketId', '1');
-  url.searchParams.set('pageSize', '40');
-  url.searchParams.set('pageNum', '1');
-  url.searchParams.set('option', '1');
-
-  const res = await fetchWithTimeout(url.toString(), { headers: SPORTYBET_HEADERS });
-  if (!res.ok) throw new Error(`SportyBet ${res.status}`);
-  const payload = await res.json();
-  const tournaments = payload?.data?.tournaments || [];
-  const events = [];
-  for (const tournament of tournaments) {
-    for (const raw of tournament.events || []) {
-      const event = normaliseSportyEvent(raw, key);
-      if (event) events.push(event);
-    }
-  }
+  const raws = await fetchSportyUpcoming({ tournamentId: `sr:tournament:${league.sporty}`, marketId: '1' });
+  const events = raws.map((raw) => normaliseSportyEvent(raw, key)).filter(Boolean);
   memoSet(cacheKey, events, 60 * 1000);
   return events;
 }
@@ -474,8 +523,6 @@ const LAGOS_OFFSET_MS = 60 * 60 * 1000;
 export function lagosDay(ms = Date.now()) {
   return new Date(ms + LAGOS_OFFSET_MS).toISOString().slice(0, 10);
 }
-
-const WIDE_FEED_MAX_PAGES = 8;
 
 /** Every priced football match SportyBet lists for one Lagos day, across all
  * competitions, not just the tracked leagues. A Tuesday can have one fixture
@@ -495,45 +542,10 @@ async function fetchSportyFootballRange(startDay, endDay = startDay) {
   const hours = Math.ceil((dayEnd - Date.now()) / 3_600_000);
   if (!(hours > 0)) return [];
 
-  const fetchPage = async (pageNum) => {
-    const url = new URL(`${SPORTYBET_BASE}/pcUpcomingEvents`);
-    url.searchParams.set('sportId', 'sr:sport:1');
-    url.searchParams.set('marketId', '1');
-    url.searchParams.set('pageSize', '100');
-    url.searchParams.set('pageNum', String(pageNum));
-    url.searchParams.set('option', '1');
-    if (start === today && end === today) url.searchParams.set('todayGames', 'true');
-    else url.searchParams.set('timeline', String(Math.min(hours, 24 * 7)));
-    const res = await fetchWithTimeout(url.toString(), { headers: SPORTYBET_HEADERS });
-    if (!res.ok) throw new Error(`SportyBet ${res.status}`);
-    const data = (await res.json())?.data || {};
-    const raws = (data.tournaments || []).flatMap((tournament) => tournament.events || []);
-    return { total: Number(data.totalNum) || 0, raws };
-  };
-
-  const first = await fetchPage(1);
-  const perPage = Math.max(first.raws.length, 1);
-  const pages = Math.min(WIDE_FEED_MAX_PAGES, Math.ceil(first.total / perPage));
-  const rest =
-    pages > 1
-      ? await mapLimit(
-          Array.from({ length: pages - 1 }, (_, i) => i + 2),
-          4,
-          async (pageNum) => {
-            try {
-              return (await fetchPage(pageNum)).raws;
-            } catch {
-              return [];
-            }
-          },
-        )
-      : [];
-
-  const seen = new Set();
+  const window =
+    start === today && end === today ? { todayGames: 'true' } : { timeline: String(Math.min(hours, 24 * 7)) };
   const events = [];
-  for (const raw of [...first.raws, ...rest.flat()]) {
-    if (!raw?.eventId || seen.has(raw.eventId)) continue;
-    seen.add(raw.eventId);
+  for (const raw of await fetchSportyUpcoming({ marketId: '1', ...window })) {
     const category = raw.sport?.category;
     const label = [category?.name, category?.tournament?.name].filter(Boolean).join(' · ') || null;
     const event = normaliseSportyEvent(raw, null, label);
@@ -571,52 +583,39 @@ async function fetchSportyMarketRange(startDay, endDay = startDay, marketId = CA
   if (!(hours > 0)) return [];
 
   const rows = [];
-  const seen = new Set();
-  for (const pageNum of [1, 2]) {
-    const url = new URL(`${SPORTYBET_BASE}/pcUpcomingEvents`);
-    url.searchParams.set('sportId', 'sr:sport:1');
-    url.searchParams.set('marketId', marketId);
-    url.searchParams.set('pageSize', '100');
-    url.searchParams.set('pageNum', String(pageNum));
-    url.searchParams.set('option', '1');
-    url.searchParams.set('productId', '3');
-    url.searchParams.set('timeline', String(Math.min(hours, 24 * 7)));
-    const res = await fetchWithTimeout(url.toString(), { headers: SPORTYBET_HEADERS });
-    if (!res.ok) throw new Error(`SportyBet ${res.status}`);
-    const data = (await res.json())?.data || {};
-    const raws = (data.tournaments || []).flatMap((tournament) => tournament.events || []);
-    for (const raw of raws) {
-      if (!raw?.eventId || seen.has(raw.eventId)) continue;
-      const market = (raw.markets || []).find((row) => String(row.id) === String(marketId));
-      const yes = (market?.outcomes || []).find((row) => outcomeKey(row.desc) === 'yes');
-      const kickoff = Number(raw.estimateStartTime);
-      if (!yes || !Number.isFinite(kickoff)) continue;
-      const day = lagosDay(kickoff);
-      if (day < start || day > end) continue;
-      const odds = toDecimal(yes.odds);
-      if (!(odds > 1)) continue;
-      // SportyBet's own probabilities for this market sum to about 1, so they
-      // are the de-vigged chance; fall back to odds only if one is missing.
-      const outs = market.outcomes || [];
-      const implied = outs.reduce((sum, row) => sum + 1 / (toDecimal(row.odds) || Infinity), 0);
-      const probability = Number(yes.probability);
-      const fair = probability > 0 && probability < 1 ? probability : implied > 0 ? 1 / odds / implied : null;
-      const category = raw.sport?.category;
-      const label = [category?.name, category?.tournament?.name].filter(Boolean).join(' · ') || 'Football';
-      seen.add(raw.eventId);
-      rows.push({
-        id: `sporty:${raw.eventId}`,
-        name: `${raw.homeTeamName || 'Home'} vs ${raw.awayTeamName || 'Away'}`,
-        start: new Date(kickoff).toISOString(),
-        leagueLabel: label,
-        price: odds,
-        fair: fair ? Number((fair * 100).toFixed(1)) : null,
-        outcomeId: String(yes.id),
-        marketId: String(market.id),
-        marketLabel: String(market.desc || 'Both Teams to Receive a Card'),
-      });
-    }
-    if (raws.length < 100) break;
+  const raws = await fetchSportyUpcoming({
+    marketId,
+    productId: '3',
+    timeline: String(Math.min(hours, 24 * 7)),
+  });
+  for (const raw of raws) {
+    const market = (raw.markets || []).find((row) => String(row.id) === String(marketId));
+    const yes = (market?.outcomes || []).find((row) => outcomeKey(row.desc) === 'yes');
+    const kickoff = Number(raw.estimateStartTime);
+    if (!yes || !Number.isFinite(kickoff)) continue;
+    const day = lagosDay(kickoff);
+    if (day < start || day > end) continue;
+    const odds = toDecimal(yes.odds);
+    if (!(odds > 1)) continue;
+    // SportyBet's own probabilities for this market sum to about 1, so they
+    // are the de-vigged chance; fall back to odds only if one is missing.
+    const outs = market.outcomes || [];
+    const implied = outs.reduce((sum, row) => sum + 1 / (toDecimal(row.odds) || Infinity), 0);
+    const probability = Number(yes.probability);
+    const fair = probability > 0 && probability < 1 ? probability : implied > 0 ? 1 / odds / implied : null;
+    const category = raw.sport?.category;
+    const label = [category?.name, category?.tournament?.name].filter(Boolean).join(' · ') || 'Football';
+    rows.push({
+      id: `sporty:${raw.eventId}`,
+      name: `${raw.homeTeamName || 'Home'} vs ${raw.awayTeamName || 'Away'}`,
+      start: new Date(kickoff).toISOString(),
+      leagueLabel: label,
+      price: odds,
+      fair: fair ? Number((fair * 100).toFixed(1)) : null,
+      outcomeId: String(yes.id),
+      marketId: String(market.id),
+      marketLabel: String(market.desc || 'Both Teams to Receive a Card'),
+    });
   }
   memoSet(cacheKey, rows, 120 * 1000);
   return rows;
