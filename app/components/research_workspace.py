@@ -4,7 +4,6 @@ from app.components.navigation import navigation, research_toolbar
 from app.services.research_service import ChatView, MessageView, Source
 from app.states.research_state import ResearchState
 
-
 PROMPTS = [
     {
         "title": "Head-to-head",

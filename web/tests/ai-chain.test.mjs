@@ -108,3 +108,16 @@ test('a network failure also moves on to the next provider', async () => {
   );
   assert.equal(text, 'from openrouter');
 });
+
+test('a rate limit is retried once when there is no other provider', async () => {
+  let calls = 0;
+  const text = await withFetch(
+    async () => {
+      calls += 1;
+      return calls === 1 ? new Response('slow down', { status: 429 }) : reply('second try');
+    },
+    () => aiText({ GROQ_API_KEY: 'g' }, { system: '', messages: [{ role: 'user', content: 'hi' }] }),
+  );
+  assert.equal(text, 'second try');
+  assert.equal(calls, 2);
+});

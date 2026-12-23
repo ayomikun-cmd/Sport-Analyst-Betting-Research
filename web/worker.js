@@ -1568,7 +1568,13 @@ export async function aiText(env, { system, messages, maxTokens = 4000, effort =
   let lastError;
   for (const provider of providers) {
     try {
-      return await chatCompletion(provider, { system, messages, maxTokens, effort });
+      return await chatCompletion(provider, {
+        system,
+        messages,
+        maxTokens,
+        effort,
+        retryWhenLimited: providers.length === 1,
+      });
     } catch (error) {
       lastError = error;
       if (provider !== providers[providers.length - 1]) {
@@ -1582,7 +1588,7 @@ export async function aiText(env, { system, messages, maxTokens = 4000, effort =
   throw lastError;
 }
 
-async function chatCompletion(provider, { system, messages, maxTokens, effort }) {
+async function chatCompletion(provider, { system, messages, maxTokens, effort, retryWhenLimited = false }) {
   const { id, label, url, key, model } = provider;
   const body = {
     model,
@@ -1619,8 +1625,9 @@ async function chatCompletion(provider, { system, messages, maxTokens, effort })
         ? new Error(`${label} is at its free-tier limit right now. Try again in a minute.`)
         : new Error(`${label} request failed (${res.status}) ${detail.slice(0, 200)}`);
     lastError.status = res.status;
-    // Retry server errors once; a rate limit moves straight to the next provider.
-    if (res.status < 500) break;
+    // Retry server errors once. A rate limit moves straight to the next provider,
+    // or gets the same one retry when there is no other provider to move to.
+    if (res.status < 500 && !(retryWhenLimited && res.status === 429)) break;
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
   throw lastError;
