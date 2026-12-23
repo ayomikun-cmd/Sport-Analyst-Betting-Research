@@ -214,6 +214,7 @@ Vercel's environment variables, not in GitHub.
 
 ```
 worker.js              Worker routes, feed adapters, calculations, prompts
+edit.js                Edit my code: value swaps, target odds, old-vs-new scorecard
 public/index.html      the app shell
 public/style.css       red/black theme, motion, layout
 public/app.js          client logic: feed, days, research, slip, build

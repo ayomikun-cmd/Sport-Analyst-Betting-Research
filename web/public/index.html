@@ -29,6 +29,7 @@
         >
         <nav class="nav" id="nav" aria-label="Primary navigation">
           <a href="#ask" class="active">Ask</a>
+          <a href="#edit">Edit</a>
           <a href="#scan">Convert</a>
           <a href="#feed">Fixtures</a>
           <a href="#live">Live</a>
@@ -136,9 +137,51 @@
         </div>
       </section>
 
-      <section id="scan" class="section reveal">
+      <section id="edit" class="section reveal">
         <div class="section-head">
           <span class="sec-index" aria-hidden="true">02</span>
+          <h2>Edit my code</h2>
+          <p class="hint">
+            Paste your SportyBet code. Every match is checked for a pick where SportyBet keeps a smaller cut, then you
+            get a new code at the odds you choose.
+          </p>
+        </div>
+        <div class="convert-card">
+          <form id="edit-form">
+            <label class="field" for="edit-code"><span class="label">SportyBet code or link</span></label>
+            <input class="input" id="edit-code" placeholder="Paste code or link" autocomplete="off" spellcheck="false" />
+            <fieldset class="edit-targets">
+              <legend class="label">Total odds</legend>
+              <label><input type="radio" name="edit-target" value="1000" checked /><span>1,000</span></label>
+              <label><input type="radio" name="edit-target" value="10000" /><span>10,000</span></label>
+              <label><input type="radio" name="edit-target" value="custom" /><span>Other</span></label>
+              <label><input type="radio" name="edit-target" value="keep" /><span>Keep every match</span></label>
+            </fieldset>
+            <label class="field" id="edit-custom-field" hidden
+              ><span class="label">Your total odds</span>
+              <input class="input" id="edit-custom" type="number" min="2" max="100000" step="any" placeholder="e.g. 500" />
+            </label>
+            <label class="edit-check"
+              ><input type="checkbox" id="edit-same-kind" /><span
+                >Same kind of bet only (a handicap stays a handicap)</span
+              ></label
+            >
+            <button class="btn btn-red" id="edit-run" type="submit">Edit my code</button>
+          </form>
+        </div>
+        <div id="edit-out" class="panel" aria-live="polite" hidden></div>
+        <article class="panel" id="edit-score">
+          <h3>Do the swaps help?</h3>
+          <p class="hint">
+            Each edit is saved when it is made. After full time, the old pick and the new pick are both checked.
+          </p>
+          <div id="edit-score-body"><p class="hint">Loading results…</p></div>
+        </article>
+      </section>
+
+      <section id="scan" class="section reveal">
+        <div class="section-head">
+          <span class="sec-index" aria-hidden="true">03</span>
           <h2>Convert a booking code</h2>
           <p class="hint">Paste a code or slip link, then rebuild it on a supported book.</p>
         </div>
@@ -286,7 +329,7 @@
 
       <section id="feed" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">03</span>
+          <span class="sec-index" aria-hidden="true">04</span>
           <h2>Upcoming fixtures</h2>
           <p class="hint">Choose a price to add it to your slip, or open a match for research.</p>
           <div class="chips" id="league-chips"></div>
@@ -312,7 +355,7 @@
 
       <section id="lab" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">04</span>
+          <span class="sec-index" aria-hidden="true">05</span>
           <h2>Slip lab</h2>
           <p class="hint">Audit a slip, calculate typed odds, and price a stake.</p>
         </div>
@@ -386,7 +429,7 @@
 
       <section id="record" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">05</span>
+          <span class="sec-index" aria-hidden="true">06</span>
           <h2>My record</h2>
           <p class="hint">Kept in this browser. Settle bets to keep the ROI honest.</p>
         </div>
@@ -464,7 +507,7 @@
 
       <section id="tipsters" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">06</span>
+          <span class="sec-index" aria-hidden="true">07</span>
           <h2>Tipsters</h2>
           <p class="hint">
             Records kept honestly: a code counts only if it was posted before its first match kicked off, and it is
@@ -537,7 +580,7 @@
 
       <section id="methodology" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">07</span>
+          <span class="sec-index" aria-hidden="true">08</span>
           <h2>Methodology and evidence</h2>
           <p class="hint">
             What the numbers mean, how a future model evaluation will be checked, and what we cannot yet claim.
@@ -652,6 +695,7 @@
     <div class="toast" id="toast"></div>
     <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile navigation">
       <a href="#ask" class="active"><span aria-hidden="true">✦</span><small>Ask</small></a>
+      <a href="#edit"><span aria-hidden="true">✎</span><small>Edit</small></a>
       <a href="#scan"><span aria-hidden="true">↗</span><small>Convert</small></a>
       <a href="#feed"><span aria-hidden="true">⚽</span><small>Fixtures</small></a>
       <a href="#record"><span aria-hidden="true">✓</span><small>Record</small></a>
@@ -660,5 +704,6 @@
     <script type="module" src="/app.js"></script>
     <script type="module" src="/tipsters-ui.js"></script>
     <script type="module" src="/live-ui.js"></script>
+    <script type="module" src="/edit-ui.js"></script>
   </body>
 </html>

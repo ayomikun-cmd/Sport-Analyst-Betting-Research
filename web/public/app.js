@@ -2115,6 +2115,7 @@ function bind() {
 
   const sections = [
     ['ask', '#ask'],
+    ['edit', '#edit'],
     ['scan', '#scan'],
     ['feed', '#feed'],
     ['live', '#live'],
