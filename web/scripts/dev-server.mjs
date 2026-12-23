@@ -10,6 +10,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import app from '../worker.js';
+import { createMemoryStore } from '../tipsters.js';
 
 const root = resolve(fileURLToPath(new URL('../public', import.meta.url)));
 const port = Number(process.env.PORT || 8787);
@@ -24,6 +25,8 @@ const types = {
   '.json': 'application/json',
   '.webmanifest': 'application/manifest+json',
 };
+// Without Redis, records live in memory until the server stops.
+const env = process.env.UPSTASH_REDIS_REST_URL ? process.env : { ...process.env, TIPSTER_STORE: createMemoryStore() };
 const dynamic = /^\/(api|convert|go)\//;
 
 createServer(async (req, res) => {
@@ -36,7 +39,7 @@ createServer(async (req, res) => {
       for (const [name, value] of Object.entries(req.headers)) if (typeof value === 'string') headers.set(name, value);
       headers.set('x-forwarded-for', req.socket.remoteAddress || '127.0.0.1');
       const body = ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(chunks);
-      const response = await app.fetch(new Request(url, { method: req.method, headers, body }), process.env);
+      const response = await app.fetch(new Request(url, { method: req.method, headers, body }), env);
       res.writeHead(response.status, Object.fromEntries(response.headers));
       res.end(Buffer.from(await response.arrayBuffer()));
       return;

@@ -10,6 +10,8 @@
  *   POST /api/research               grounded event research (+ optional AI narrative)
  *   POST /api/convert                slip translation / combined-odds rebuild
  *   POST /api/slip                   resolve a booking code into legs, with per-leg research
+ *   POST /api/edit                   swap a code's picks for better value and aim it at a target price
+ *   GET  /api/edit/score             settled record of old picks against the picks that replaced them
  *   POST /api/settle                 settle a logged bet from its SportyBet code's results
  *   *                                static assets from ./public
  *
@@ -19,6 +21,17 @@
  */
 
 import { createTipsterService, monthStart, storeFromEnv } from './tipsters.js';
+import {
+  EDIT_ID,
+  EDIT_LIMITS,
+  FAMILY_LABELS,
+  choosePicks,
+  createEditScorecard,
+  currentPick,
+  legsForTarget,
+  slipNumbers,
+  swapOptions,
+} from './edit.js';
 import { createLedger, ledgerCsv, ledgerDay, marketRecord, settleFromCards, settleFromScore } from './ledger.js';
 import {
   bookChance,
@@ -2718,7 +2731,14 @@ async function handleTipsters(request, env, pathname) {
           return null;
         })
       : null;
-    return json({ ...(await service.refreshAll()), ledger: ledgerSettled });
+    const scorecard = editScorecard(env);
+    const editsSettled = scorecard
+      ? await scorecard.settle({ limit: 40 }).catch((error) => {
+          logError('Edit scorecard settle failed:', error);
+          return null;
+        })
+      : null;
+    return json({ ...(await service.refreshAll()), ledger: ledgerSettled, edits: editsSettled });
   }
   if (request.method === 'GET' && !rest) return json({ tipsters: await service.list(), monthStart: monthStart() });
   if (request.method === 'GET') {
@@ -7453,6 +7473,9 @@ async function sportyEventTree(eventId) {
         total: total === undefined ? null : Number(total),
         hcp: hcp === undefined ? null : Number(hcp),
         outcomes,
+        // Missing status fields count as open, as the other readers treat them.
+        active:
+          Number(market.status ?? 0) === 0 && rawOutcomes.every((row) => Number(row.isActive ?? row.active ?? 1) === 1),
         complete: outcomes.length === rawOutcomes.length,
       };
     })
@@ -8450,6 +8473,180 @@ function mostLikelyPick(tree) {
   };
 }
 
+/* ---------------------------------------------------------- edit a code */
+
+// SportyBet's own ceiling for one slip.
+const EDIT_MAX_LEGS = 50;
+
+/** Each leg's result on a code, or null when SportyBet no longer reads it. */
+async function editResults(code) {
+  const res = await fetchWithTimeout(`https://www.sportybet.com/api/ng/orders/share/${encodeURIComponent(code)}`, {
+    headers: SPORTYBET_HEADERS,
+  }).catch(() => null);
+  const payload = await res?.json().catch(() => null);
+  const events = payload?.data?.outcomes;
+  if (!Array.isArray(events) || !events.length) return null;
+  const selections = payload.data.ticket?.selections || payload.data.ticket?.bets || [];
+  const { legs } = settleShareEvents(events, selections);
+  return new Map(events.map((event, index) => [String(event.eventId), legs[index].result]));
+}
+
+function editScorecard(env) {
+  const store = storeFromEnv(env);
+  return store?.append && store?.removeMember ? createEditScorecard({ store, readResults: editResults }) : null;
+}
+
+const percentText = (value) => Number((value * 100).toPrecision(2));
+
+async function handleEdit(request, env) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  const code = extractBookingCode(body.code).toUpperCase();
+  if (!code || !CODE_SHAPE.test(code)) return json({ error: 'Paste a SportyBet code or link.' }, 400);
+  // No target keeps every match and only swaps picks.
+  const target = body.target ? Number(body.target) : null;
+  const { minTarget, maxTarget, startBufferMs } = EDIT_LIMITS;
+  if (target !== null && !(target >= minTarget && target <= maxTarget)) {
+    return json({ error: `Choose total odds between ${minTarget} and ${maxTarget.toLocaleString('en')}.` }, 400);
+  }
+  const sameKind = body.sameKind === true;
+
+  let resolved;
+  try {
+    resolved = await resolveSportyCode(code);
+  } catch (error) {
+    logError('Edit lookup failed:', error);
+    return json({ error: 'SportyBet could not be reached. Try again shortly.' }, 502);
+  }
+  if (!resolved.ok) return json({ error: `SportyBet cannot read ${code}. Check it, or it may have expired.` }, 400);
+
+  const left = [];
+  const leave = (leg, reason) => left.push({ event: leg.event, pick: leg.selection, reason });
+  const seen = new Set();
+  const playable = resolved.legs.filter((leg) => {
+    const startsIn = Date.parse(leg.kickoff) - Date.now();
+    if (!leg.eventId || !leg.sourceSelection.marketId) leave(leg, 'SportyBet did not return this match.');
+    else if (startsIn <= 0) leave(leg, 'Already kicked off.');
+    else if (startsIn <= startBufferMs) leave(leg, 'Kicks off in a few minutes.');
+    else if (seen.has(leg.eventId)) leave(leg, 'Second pick on the same match.');
+    else {
+      seen.add(leg.eventId);
+      return true;
+    }
+    return false;
+  });
+  if (!playable.length) {
+    return json({ error: `No match on ${code} can still be played. They have started or are about to.`, left }, 422);
+  }
+
+  const priced = (
+    await mapLimit(playable, 8, async (leg) => {
+      const tree = await sportyEventTree(leg.eventId).catch(() => null);
+      const original = tree && currentPick(leg, tree);
+      if (!original) {
+        leave(leg, tree ? 'This pick is no longer offered.' : 'SportyBet returned no markets for this match.');
+        return null;
+      }
+      return { leg, original, options: swapOptions(leg, original, tree, { sameKind }) };
+    })
+  ).filter(Boolean);
+  if (!priced.length) {
+    return json({ error: 'SportyBet is not offering any of these picks right now. Try again shortly.', left }, 422);
+  }
+
+  const rows = choosePicks(priced, { sameKind });
+  let pool = rows;
+  let chosen = legsForTarget(pool, target, EDIT_MAX_LEGS);
+  let bookingCode = null;
+  let message = null;
+  // The book can refuse a pick between pricing and minting. Drop what it names
+  // and choose again, so the target is still met when it can be.
+  for (let attempt = 0; attempt < 3 && chosen.rows.length; attempt += 1) {
+    try {
+      bookingCode = await createSportyBetBookingCode(chosen.rows.map((row) => row.pick.selection));
+      break;
+    } catch (error) {
+      message = error.message;
+      const refused = new Set((error.rejectedIndexes || []).map((index) => chosen.rows[index]));
+      if (!refused.size) {
+        logError('Edit mint failed:', error);
+        break;
+      }
+      for (const row of refused) leave(row.leg, 'SportyBet would not accept this pick.');
+      pool = pool.filter((row) => !refused.has(row));
+      chosen = legsForTarget(pool, target, EDIT_MAX_LEGS);
+    }
+  }
+  if (!bookingCode) {
+    return json({ error: message || 'SportyBet did not return a code. Try again shortly.', left }, 502);
+  }
+
+  const kept = [...chosen.rows].sort((a, b) => Date.parse(a.leg.kickoff) - Date.parse(b.leg.kickoff));
+  const onSlip = new Set(kept);
+  for (const row of pool) {
+    if (!onSlip.has(row)) leave(row.leg, target ? 'Not needed to reach your odds.' : 'Over the 50-match limit.');
+  }
+  const after = slipNumbers(kept.map((row) => row.pick));
+  // Same matches, old picks: the only like-for-like comparison.
+  const before = slipNumbers(kept.map((row) => row.original));
+
+  const scorecard = editScorecard(env);
+  const id = [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  const saved = scorecard
+    ? await scorecard
+        .record({ id, code, editedCode: bookingCode.code, target, sameKind, rows: pool, kept })
+        .catch((error) => {
+          logError('Edit scorecard write failed:', error);
+          return null;
+        })
+    : null;
+
+  const show = (pick) => ({
+    market: pick.market,
+    pick: pick.pick,
+    kind: FAMILY_LABELS[pick.family],
+    price: pick.price,
+    chance: pick.fair === null ? null : Math.round(pick.fair * 100),
+  });
+  return json({
+    id: saved ? id : null,
+    code,
+    target,
+    reached: chosen.reached,
+    bookingCode,
+    combined: after.combined,
+    chance: percentText(after.chance),
+    estimated: after.estimated,
+    sameMatches: { combined: before.combined, chance: percentText(before.chance) },
+    swaps: kept.filter((row) => row.swapped).length,
+    legs: kept.map((row) => ({
+      event: row.leg.event,
+      league: row.leg.league,
+      kickoff: row.leg.kickoff,
+      ...show(row.pick),
+      from: row.swapped ? show(row.original) : null,
+      why: row.why,
+    })),
+    left,
+  });
+}
+
+async function handleEditScore(url, env) {
+  const scorecard = editScorecard(env);
+  if (!scorecard) return json({ error: 'The edit scorecard needs the Upstash Redis database.' }, 503);
+  const ids = [...new Set((url.searchParams.get('ids') || '').split(','))]
+    .filter((id) => EDIT_ID.test(id))
+    .slice(0, 20);
+  // A small settle on read keeps results current between daily runs.
+  await scorecard.settle({ limit: 3 }).catch((error) => logError('Edit scorecard settle failed:', error));
+  return json(await scorecard.report(ids));
+}
+
 async function handleTrim(request) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   let body;
@@ -9062,6 +9259,7 @@ async function route(request, env) {
       '/api/convert-code',
       '/api/combine',
       '/api/trim',
+      '/api/edit',
       '/api/build',
       '/api/rebuild',
       '/api/reprice',
@@ -9083,9 +9281,9 @@ async function route(request, env) {
     }
 
     // Minting is the expensive path: /api/build scans leagues and every
-    // /api/rebuild or /api/reprice call reads SportyBet market trees. A daily
+    // /api/edit, /api/rebuild or /api/reprice call reads SportyBet market trees. A daily
     // per-client ceiling keeps one busy tab from exhausting that budget.
-    const usesMintLimit = ['/api/build', '/api/rebuild', '/api/reprice'].includes(pathname);
+    const usesMintLimit = ['/api/build', '/api/edit', '/api/rebuild', '/api/reprice'].includes(pathname);
     if (usesMintLimit && env.REQUIRE_RATE_LIMITING && !env.MINT_RATE_LIMITER) {
       return rateLimitUnavailable('Mint rate limiting is not configured. Please try again later.');
     }
@@ -9146,6 +9344,8 @@ async function route(request, env) {
   if (pathname === '/api/convert-code' && request.method === 'POST') return handleCodeConvert(request);
   if (pathname === '/api/combine' && request.method === 'POST') return handleCombine(request);
   if (pathname === '/api/trim' && request.method === 'POST') return handleTrim(request);
+  if (pathname === '/api/edit' && request.method === 'POST') return handleEdit(request, env);
+  if (pathname === '/api/edit/score' && request.method === 'GET') return handleEditScore(url, env);
   if (pathname === '/api/build' && request.method === 'POST') return handleBuild(request, env);
   if (pathname === '/api/card-results' && request.method === 'POST') return handleCardResults(request, env);
   if (pathname === '/api/rebuild' && request.method === 'POST') return handleRebuild(request);
