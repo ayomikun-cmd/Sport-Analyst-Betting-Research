@@ -1,5 +1,5 @@
 
-reflex[db]==0.12.0
+reflex[db]==0.12.1
 reflex-enterprise==0.9.15
 openai==3.68.0
 psycopg[binary]==3.3.9
