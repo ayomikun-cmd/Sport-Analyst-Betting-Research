@@ -941,7 +941,19 @@ function buildLegRow(pick, build = null) {
   const shareTag = Number.isFinite(pick.slipShare)
     ? `<span class="tag share" title="${pick.slipShare}% of the ${pick.slipSample} slips built on this site included this pick. Bookmakers do not publish a worldwide figure.">${pick.slipShare}%<span class="tag-label"> of slips here</span></span>`
     : '';
-  return `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span></span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="leg-tags"><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}%<span class="tag-label"> market</span></span>${resultTag}${shareTag}${recordTag}${pick.risky ? '<span class="tag bad" title="Under a 40% chance at the book’s prices, or priced above 4.00">risky</span>' : ''}</span></div>`;
+  const modelTag = pick.model
+    ? `<span class="tag ${pick.model.disputed ? 'bad' : 'good'}" title="${escapeHtml(pick.modelNote || 'Goals model read')}">model ${Math.round(Number(pick.model.probability) * 100)}%${pick.model.disputed ? ' short' : ''}</span>`
+    : '';
+  const modelSwapLine = pick.modelSwapped
+    ? `<span class="swap-from">model swap · was ${escapeHtml(pick.modelSwapped.market || '')} · ${escapeHtml(pick.modelSwapped.pick || '')} @ ${price(pick.modelSwapped.price)}</span>`
+    : '';
+  const modelFlagLine =
+    pick.modelSwapped && pick.modelSwapped.note
+      ? `<span class="hint">${escapeHtml(pick.modelSwapped.note)}</span>`
+      : pick.model?.disputed && pick.modelNote
+        ? `<span class="hint">${escapeHtml(pick.modelNote)}</span>`
+        : '';
+  return `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span>${modelSwapLine}${modelFlagLine}</span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="leg-tags"><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}%<span class="tag-label"> market</span></span>${modelTag}${resultTag}${shareTag}${recordTag}${pick.risky ? '<span class="tag bad" title="Under a 40% chance at the book’s prices, or priced above 4.00">risky</span>' : ''}</span></div>`;
 }
 
 /** The card stays short by default: a handful of legs plus a toggle. The

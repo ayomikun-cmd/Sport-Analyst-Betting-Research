@@ -985,7 +985,7 @@ export function h2hRecordForTeam(meetings, teamId) {
  * from ESPN's team feeds. Returns null rather than guessing when a team cannot
  * be resolved, because a wrong form line is worse than none.
  */
-async function fetchMatchContext(event) {
+async function fetchMatchContext(event, { corners = true } = {}) {
   const keys = contextKeysFor(event);
   if (!keys.length) return null;
   const lists = await Promise.all(keys.map((key) => espnTeamList(key).catch(() => null)));
@@ -1062,10 +1062,12 @@ async function fetchMatchContext(event) {
   ].slice(0, 14);
 
   const cornerRows = new Map();
-  await mapLimit(ids, 6, async (id) => {
-    const row = await withCornerSlot(() => cornersForEvent(home.key, id)).catch(() => null);
-    if (row && (row.home !== null || row.away !== null)) cornerRows.set(id, row);
-  });
+  if (corners) {
+    await mapLimit(ids, 6, async (id) => {
+      const row = await withCornerSlot(() => cornersForEvent(home.key, id)).catch(() => null);
+      if (row && (row.home !== null || row.away !== null)) cornerRows.set(id, row);
+    });
+  }
 
   const average = (values) =>
     values.length ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(1)) : null;
@@ -1113,11 +1115,13 @@ async function fetchMatchContext(event) {
       home: h2hRecordForTeam(meetings, home.team.id),
       away: h2hRecordForTeam(meetings, away.team.id),
     },
-    corners: {
-      home: teamCorners(homeResults),
-      away: teamCorners(awayResults),
-      h2h: h2hCorners,
-    },
+    corners: corners
+      ? {
+          home: teamCorners(homeResults),
+          away: teamCorners(awayResults),
+          h2h: h2hCorners,
+        }
+      : null,
     missing: [
       'Referee appointment and card average (not published by these feeds before kick-off)',
       'Confirmed line-ups and late fitness news',
@@ -2220,6 +2224,10 @@ function askBuildAnswer(build, buildSport) {
   const riskyText = build.riskyFallback
     ? ` Safer legs could not get there, so it uses riskier prices: ${picks.filter((pick) => pick.risky).length} leg(s) are marked risky, and the slip's chance at the book's prices is about ${build.winChance}%.`
     : '';
+  const modelSwaps = picks.filter((pick) => pick.modelSwapped).length;
+  const modelText = modelSwaps
+    ? ` The goals model strongly disputed ${modelSwaps} picked leg(s); each was swapped for another priced leg on the same fixture.`
+    : '';
   const codeStatus = build.bookingCode
     ? 'A verified SportyBet booking code is ready to review; no bet was placed.'
     : build.bookingCodeMessage || 'No verified bookmaker booking code was created.';
@@ -2232,7 +2240,7 @@ function askBuildAnswer(build, buildSport) {
         : '';
     return `I built a ${got}-game football slip of ${marketName} — Yes ${dateRange} at ${result} combined odds. Each leg is that exact SportyBet market, one game per leg.${floor}${got < build.legsRequested ? ` Only ${got} games priced that market in this window, so the slip is ${got} legs, not ${build.legsRequested}.` : ''}${spread} ${codeStatus} Check every leg and current price before placing anything.`;
   }
-  return `I built a ${selectionLabel} shortlist ${dateRange} at ${result} combined odds; your ${build.target} target: ${targetStatus}.${spread}${missingText}${accuracyText}${riskyText} ${codeStatus} Check every leg and current price before placing anything.`;
+  return `I built a ${selectionLabel} shortlist ${dateRange} at ${result} combined odds; your ${build.target} target: ${targetStatus}.${spread}${missingText}${accuracyText}${riskyText}${modelText} ${codeStatus} Check every leg and current price before placing anything.`;
 }
 
 async function askBuildShortlist(request, env, params) {
@@ -4125,6 +4133,9 @@ function teamFromText(text, event) {
   return null;
 }
 
+/** A model chance this far under the price is a strong dispute, not noise. */
+const MODEL_DISPUTE_EDGE = -0.12;
+
 export function marketModel(leg, event, context, consensus) {
   const market = String(leg.market || '').toLowerCase();
   const pick = String(leg.selection || '').toLowerCase();
@@ -4271,6 +4282,61 @@ export function marketModel(leg, event, context, consensus) {
   }
 
   return { reason: 'this market type is not one the goals model can price' };
+}
+
+/** The book's 1X2 de-vig for a fixture, from its market tree or the feed. */
+function resultConsensus(tree, event) {
+  const result = (tree || []).find((market) => String(market.id) === '1' && !market.specifier);
+  const fair = result ? marketFair(result) : null;
+  if (fair) {
+    const consensus = {};
+    result.outcomes.forEach((row, index) => {
+      const key = outcomeKey(row.desc);
+      const side = ['home', '1'].includes(key)
+        ? 'home'
+        : ['draw', 'x'].includes(key)
+          ? 'draw'
+          : ['away', '2'].includes(key)
+            ? 'away'
+            : null;
+      if (side) consensus[side] = fair[index];
+    });
+    if (['home', 'draw', 'away'].every((side) => Number.isFinite(consensus[side]))) return consensus;
+  }
+  const feed = event?.market?.consensus;
+  return feed && ['home', 'draw', 'away'].every((side) => Number.isFinite(feed[side])) ? feed : null;
+}
+
+/** The goals-model read for one priced leg. The book price stays the main
+ * number; this only says whether the model strongly disputes the pick. */
+function goalModelRead(row, event, context, consensus) {
+  const model = marketModel(
+    { market: row.market, selection: row.pick, specifier: row.sportySelection?.specifier },
+    event,
+    context,
+    consensus,
+  );
+  if (!model || !Number.isFinite(model.probability)) return { model: null, note: null, disputed: false };
+  const price = Number(row.price);
+  const edge = price > 1 ? model.probability * price - 1 : null;
+  const disputed = edge !== null && edge < MODEL_DISPUTE_EDGE;
+  const matches = expectedGoals(context)?.matches || 5;
+  const chance = (model.probability * 100).toFixed(0);
+  const note = !(price > 1)
+    ? `Model gives ${chance}% for ${model.label} from ${matches} scored matches a side.`
+    : edge < 0
+      ? `Model gives ${chance}% for ${model.label} from ${matches} scored matches a side; ${price.toFixed(2)} needs ${((1 / price) * 100).toFixed(0)}%, so the price is short by ${Math.abs(edge * 100).toFixed(0)} points.`
+      : `Model gives ${chance}% for ${model.label} from ${matches} scored matches a side; ${price.toFixed(2)} needs ${((1 / price) * 100).toFixed(0)}%.`;
+  return {
+    model: {
+      label: model.label,
+      probability: Number(model.probability.toFixed(4)),
+      edge: edge === null ? null : Number(edge.toFixed(3)),
+      disputed,
+    },
+    note,
+    disputed,
+  };
 }
 
 async function enrichLeg(events, leg) {
@@ -4429,7 +4495,7 @@ async function enrichLeg(events, leg) {
       edge < 0
         ? `Model gives ${(model.probability * 100).toFixed(0)}% for ${model.label} from ${expectedGoals(context)?.matches || 5} scored matches a side; ${leg.odds.toFixed(2)} needs ${(implied * 100).toFixed(0)}%, so the price is short by ${Math.abs(edge * 100).toFixed(0)} points.`
         : `Model gives ${(model.probability * 100).toFixed(0)}% for ${model.label} from ${expectedGoals(context)?.matches || 5} scored matches a side; ${leg.odds.toFixed(2)} needs ${(implied * 100).toFixed(0)}%. One book cannot confirm that as value on its own.`;
-    if (edge < -0.12) flags.push({ level: 'caution', text: sentence });
+    if (edge < MODEL_DISPUTE_EDGE) flags.push({ level: 'caution', text: sentence });
     else read = sentence;
   }
 
@@ -7263,6 +7329,60 @@ async function buildFootballSlip({
       riskyFallback = true;
     }
   }
+  // Goals-model review: the app's usual form-based goals model reads each picked
+  // leg. The book de-vig stays the headline chance; the model is a flag. A leg
+  // the model strongly disputes is swapped for another priced leg on the same
+  // fixture that the model does not dispute.
+  const treesByEvent = new Map();
+  for (const { event, tree } of pricedFixtures) if (tree) treesByEvent.set(String(event.id), tree);
+  const eventsByEvent = new Map(pool.map((event) => [String(event.id), event]));
+  const swapPool = [...candidates, ...riskyCandidates];
+  const selectionKey = (choice) =>
+    [
+      String(choice?.sportySelection?.marketId ?? ''),
+      String(choice?.sportySelection?.outcomeId ?? ''),
+      String(choice?.sportySelection?.specifier ?? ''),
+    ].join('|');
+  const reviewed = await mapLimit(picked, 4, async (row) => {
+    const event = eventsByEvent.get(String(row.eventId));
+    if (!event || !contextKeysFor(event).length) return row;
+    const context = await fetchMatchContext(event, { corners: false }).catch(() => null);
+    if (!context) return row;
+    const consensus = resultConsensus(treesByEvent.get(String(event.id)), event);
+    const read = goalModelRead(row, event, context, consensus);
+    if (!read.model) return row;
+    const annotated = { ...row, model: read.model, modelNote: read.note };
+    if (!read.disputed) return annotated;
+    const options = swapPool
+      .filter(
+        (candidate) =>
+          candidate.eventId === row.eventId &&
+          Number.isFinite(Number(candidate.price)) &&
+          selectionKey(candidate) !== selectionKey(row),
+      )
+      .map((candidate) => ({ candidate, read: goalModelRead(candidate, event, context, consensus) }))
+      .filter(({ read: optionRead }) => !optionRead.disputed)
+      .sort((a, b) => b.candidate.fair - a.candidate.fair);
+    const best = options[0];
+    if (!best) return annotated;
+    return {
+      ...best.candidate,
+      model: best.read.model,
+      modelNote: best.read.note,
+      modelSwapped: {
+        market: row.market,
+        pick: row.pick,
+        price: row.price,
+        fair: row.fair,
+        model: read.model,
+        note: read.note,
+      },
+    };
+  });
+  const goalModelSwaps = reviewed.filter((row) => row.modelSwapped);
+  picked = reviewed;
+  if (goalModelSwaps.length) combined = picked.reduce((product, row) => product * row.price, 1);
+
   for (const row of picked) row.risky = row.fair < 40 || row.price > BUILD_MAX_LEG_PRICE;
   // Only call it a risky slip when a leg actually is one.
   riskyFallback = riskyFallback && picked.some((row) => row.risky);
@@ -7373,7 +7493,7 @@ async function buildFootballSlip({
     requestedLeagues: leagueTokens,
     bookingCode,
     bookingCodeMessage,
-    note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested, and the exact "both teams to receive a card" or "each goalkeeper 1+ save in each half" market only when that market is asked for. Probabilities are bookmaker-derived and are not guarantees.${riskyFallback ? ` The safer legs could not reach ${target} odds, so this slip uses longer prices to hit your target; legs marked risky have under a 40% chance or are priced above 4.00, and the slip's chance at the book's prices is about ${(winChance * 100).toFixed(winChance < 0.01 ? 2 : 1)}%.` : ''}${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}${countedNote}`,
+    note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested, and the exact "both teams to receive a card" or "each goalkeeper 1+ save in each half" market only when that market is asked for. Probabilities are bookmaker-derived and are not guarantees.${riskyFallback ? ` The safer legs could not reach ${target} odds, so this slip uses longer prices to hit your target; legs marked risky have under a 40% chance or are priced above 4.00, and the slip's chance at the book's prices is about ${(winChance * 100).toFixed(winChance < 0.01 ? 2 : 1)}%.` : ''}${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${goalModelSwaps.length ? ` The goals model strongly disputed ${goalModelSwaps.length} picked leg(s); each was swapped for another priced leg on the same fixture (${goalModelSwaps.map((row) => `${row.event}: was ${row.modelSwapped.market} ${row.modelSwapped.pick}`).join('; ')}).` : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}${countedNote}`,
   };
   return { status: 200, body };
 }

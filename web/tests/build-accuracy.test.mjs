@@ -515,3 +515,154 @@ test('the manual editor mints a code from the exact legs it was given', async ()
     feeds.restore();
   }
 });
+
+test('a leg the goals model strongly disputes is swapped for another priced leg on the same fixture', async () => {
+  const { default: worker } = await import('../worker.js?goals-model');
+  const day = lagosDay(Date.now() + 30 * 60 * 60 * 1000);
+  const kickoff = Date.parse(`${day}T18:00:00Z`);
+  const raw = {
+    eventId: 'sr:match:82001',
+    homeTeamName: 'Alpha United',
+    awayTeamName: 'Beta City',
+    estimateStartTime: kickoff,
+    sport: { category: { name: 'England', tournament: { name: 'Premier League' } } },
+    markets: [
+      {
+        id: '1',
+        desc: 'Match Result',
+        outcomes: [
+          { id: '1', desc: 'home', odds: '1.85' },
+          { id: '2', desc: 'draw', odds: '3.60' },
+          { id: '3', desc: 'away', odds: '4.20' },
+        ],
+      },
+    ],
+  };
+  const tree = [
+    {
+      id: '1',
+      desc: 'Match Result',
+      outcomes: [
+        { id: '1', desc: 'Home', odds: '1.85' },
+        { id: '2', desc: 'Draw', odds: '3.60' },
+        { id: '3', desc: 'Away', odds: '4.20' },
+      ],
+    },
+    {
+      id: '29',
+      desc: 'GG/NG',
+      outcomes: [
+        { id: '74', desc: 'Yes', odds: '1.50' },
+        { id: '76', desc: 'No', odds: '2.60' },
+      ],
+    },
+    {
+      id: '18',
+      desc: 'Over/Under',
+      specifier: 'total=2.5',
+      outcomes: [
+        { id: '12', desc: 'Over 2.5', odds: '2.10' },
+        { id: '13', desc: 'Under 2.5', odds: '1.80' },
+      ],
+    },
+  ];
+  const teamName = (id) => (id === '101' ? 'Alpha United' : 'Beta City');
+  const completed = (id, homeId, awayId, homeScore, awayScore, date) => ({
+    id: String(id),
+    competitions: [
+      {
+        date,
+        status: { type: { completed: true } },
+        competitors: [
+          {
+            team: { id: homeId, displayName: teamName(homeId) },
+            homeAway: 'home',
+            score: { value: homeScore, displayValue: String(homeScore) },
+            winner: homeScore > awayScore,
+          },
+          {
+            team: { id: awayId, displayName: teamName(awayId) },
+            homeAway: 'away',
+            score: { value: awayScore, displayValue: String(awayScore) },
+            winner: awayScore > homeScore,
+          },
+        ],
+      },
+    ],
+  });
+  let minted = null;
+  const original = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.pathname.endsWith('/pcUpcomingEvents')) {
+      if (url.searchParams.get('tournamentId')) return jsonResponse({ data: { tournaments: [] } });
+      return jsonResponse({ data: { totalNum: 1, tournaments: [{ events: [raw] }] } });
+    }
+    if (url.pathname.endsWith('/event')) return jsonResponse({ data: { markets: tree } });
+    if (url.pathname.endsWith('/teams')) {
+      if (url.pathname.includes('/soccer/eng.1/')) {
+        return jsonResponse({
+          sports: [
+            {
+              leagues: [
+                {
+                  teams: [
+                    { team: { id: '101', displayName: 'Alpha United' } },
+                    { team: { id: '102', displayName: 'Beta City' } },
+                  ],
+                },
+              ],
+            },
+          ],
+        });
+      }
+      return jsonResponse({ sports: [{ leagues: [{ teams: [] }] }] });
+    }
+    if (url.pathname.endsWith('/schedule')) {
+      const id = (url.pathname.match(/teams\/(\d+)\/schedule/) || [])[1];
+      const games =
+        id === '102'
+          ? Array.from({ length: 5 }, (_, index) => completed(index + 1, '102', '101', 0, 1, `2026-12-0${index + 1}`))
+          : Array.from({ length: 5 }, (_, index) => completed(index + 11, '101', '102', 1, 0, `2026-12-0${index + 1}`));
+      return jsonResponse({ events: games });
+    }
+    if (url.pathname.endsWith('/orders/share')) {
+      minted = JSON.parse(init.body || '{}').selections;
+      return jsonResponse({
+        bizCode: 10000,
+        isAvailable: true,
+        data: { shareCode: 'MODEL1', ticket: { selections: minted } },
+      });
+    }
+    return jsonResponse({});
+  };
+  try {
+    const response = await post(worker, '/api/build', { target: 1.2, day });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.picks.length, 1);
+    const leg = data.picks[0];
+    // The disputed GG/NG Yes pick is replaced by Under 2.5 on the same game.
+    assert.equal(leg.market, 'Over/Under');
+    assert.equal(leg.pick, 'Under 2.5');
+    assert.equal(leg.price, 1.8);
+    // The book de-vig stays the main chance; the model is a separate number.
+    assert.equal(leg.fair, 53.8);
+    assert.ok(leg.model && leg.model.disputed === false);
+    assert.ok(leg.model.probability > 0.6, String(leg.model?.probability));
+    assert.match(leg.modelNote, /^Model gives/);
+    assert.ok(leg.modelSwapped);
+    assert.equal(leg.modelSwapped.market, 'GG/NG');
+    assert.equal(leg.modelSwapped.pick, 'Yes');
+    assert.equal(leg.modelSwapped.price, 1.5);
+    assert.equal(leg.modelSwapped.fair, 63.4);
+    assert.equal(leg.modelSwapped.model.disputed, true);
+    assert.match(leg.modelSwapped.note, /short by/i);
+    assert.equal(data.reachedTarget, true);
+    assert.equal(data.combined, 1.8);
+    assert.deepEqual(minted, [{ eventId: 'sr:match:82001', marketId: '18', specifier: 'total=2.5', outcomeId: '13' }]);
+    assert.match(data.note, /goals model strongly disputed 1 picked leg/i);
+  } finally {
+    globalThis.fetch = original;
+  }
+});

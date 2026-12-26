@@ -52,6 +52,25 @@ function storedBuild(value) {
         oddsUpdated: limitedText(pick.oddsUpdated, 40),
         slipShare: Number.isFinite(Number(pick.slipShare)) ? Number(pick.slipShare) : null,
         slipSample: Number.isFinite(Number(pick.slipSample)) ? Number(pick.slipSample) : null,
+        model:
+          pick.model && typeof pick.model === 'object'
+            ? {
+                label: limitedText(pick.model.label, 60),
+                probability: Number.isFinite(Number(pick.model.probability)) ? Number(pick.model.probability) : null,
+                edge: Number.isFinite(Number(pick.model.edge)) ? Number(pick.model.edge) : null,
+                disputed: Boolean(pick.model.disputed),
+              }
+            : null,
+        modelNote: limitedText(pick.modelNote, 260) || null,
+        modelSwapped:
+          pick.modelSwapped && typeof pick.modelSwapped === 'object'
+            ? {
+                market: limitedText(pick.modelSwapped.market, 80),
+                pick: limitedText(pick.modelSwapped.pick, 80),
+                price: Number.isFinite(Number(pick.modelSwapped.price)) ? Number(pick.modelSwapped.price) : null,
+                note: limitedText(pick.modelSwapped.note, 260) || null,
+              }
+            : null,
       }))
     : [];
   return {
