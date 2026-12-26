@@ -8511,7 +8511,7 @@ function coverPick(leg, tree) {
 /** The most likely priced pick across the mainstream market families, used when
  * the current pick is already the favoured side and there is nothing to cover.
  * Exotic trees also hold near-certain outcomes; a slip of those is not safer. */
-function mostLikelyPick(tree) {
+function mostLikelyPick(tree, leg) {
   const SAFE_MARKET =
     /^(1x2|match result|full time result|double chance|draw no bet|over\/under|asian over\/under|both teams to score|total)/i;
   let best = null;
@@ -8534,6 +8534,7 @@ function mostLikelyPick(tree) {
   return {
     ...best,
     sourceSelection: {
+      eventId: String(leg?.eventId || ''),
       marketId: String(best.market.id),
       specifier: best.market.specifier ?? null,
       outcomeId: String(best.outcome.id),
@@ -8790,9 +8791,9 @@ async function handleTrim(request) {
     );
   }
 
-  // Re-price a safer option for every fixture whose pick the book leans against.
-  // The riskiest fixtures are checked first, one market tree each, capped, so a
-  // 40-leg slip does not fan out into forty fetches.
+  // Re-price a safer option for every leg on the slip: the safer market when the
+  // book leans against the pick, otherwise the fixture's most likely mainstream
+  // pick. One market tree per fixture, capped at the share-code limit.
   const swapStartedAt = Date.now();
   const riskiest = new Map();
   for (const leg of legs) {
@@ -8802,7 +8803,7 @@ async function handleTrim(request) {
   }
   const eventIds = [...riskiest.entries()]
     .sort((a, b) => a[1] - b[1])
-    .slice(0, 12)
+    .slice(0, MAX_SHARE_SELECTIONS)
     .map(([eventId]) => eventId);
   const trees = new Map();
   await mapLimit(eventIds, 4, async (eventId) => {
@@ -8820,12 +8821,19 @@ async function handleTrim(request) {
       if (!tree) return leg;
       let option;
       try {
-        option = saferPick(leg, tree);
+        option = saferPick(leg, tree, { mode: 'mostLikely' });
       } catch {
         option = null;
       }
       const optionOdds = Number(option?.outcome?.odds);
-      if (!option || !Number.isFinite(optionOdds) || optionOdds <= 1 || optionOdds === leg.odds) return leg;
+      // The most likely mainstream pick can be the leg's own pick, which is not a swap.
+      const samePick =
+        option &&
+        leg.sourceSelection &&
+        String(option.sourceSelection.marketId) === String(leg.sourceSelection.marketId) &&
+        String(option.sourceSelection.outcomeId) === String(leg.sourceSelection.outcomeId) &&
+        String(option.sourceSelection.specifier ?? '') === String(leg.sourceSelection.specifier ?? '');
+      if (!option || samePick || !Number.isFinite(optionOdds) || optionOdds <= 1 || optionOdds === leg.odds) return leg;
       return {
         ...leg,
         market: option.market.desc,
@@ -8920,8 +8928,8 @@ async function handleTrim(request) {
     dropped: dropped.length,
     avoid: weakest,
     note: cap
-      ? "Legs are kept safest-first by implied probability while the combined price stays at or under the limit; a leg that would push it over is skipped. Where a pick is the side SportyBet's own de-vig leans against, the safer market on the same fixture is substituted from its live market tree."
-      : "Legs are kept safest-first by implied probability until the target is met. Where a pick is the side SportyBet's own de-vig leans against, the safer market on the same fixture is substituted from its live market tree — those prices and swaps are listed separately from the legs that were cut.",
+      ? "Legs are kept safest-first by implied probability while the combined price stays at or under the limit; a leg that would push it over is skipped. Where a pick is the side SportyBet's own de-vig leans against, the safer market on the same fixture is substituted from its live market tree; otherwise the fixture's most likely mainstream pick on the same de-vig is offered as a swap."
+      : "Legs are kept safest-first by implied probability until the target is met. Where a pick is the side SportyBet's own de-vig leans against, the safer market on the same fixture is substituted from its live market tree; otherwise the fixture's most likely mainstream pick on the same de-vig is offered as a swap — those prices and swaps are listed separately from the legs that were cut.",
   });
 }
 

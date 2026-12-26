@@ -783,6 +783,153 @@ test('trim creates a new code from the exact kept SportyBet selection', async ()
   }
 });
 
+test('trim keeps a slip above 20 legs and still creates a SportyBet code under the 40-leg limit', async () => {
+  const originalFetch = globalThis.fetch;
+  const selections = Array.from({ length: 24 }, (_, index) => ({
+    eventId: `sr:match:${80001 + index}`,
+    marketId: '1',
+    specifier: null,
+    outcomeId: '1',
+  }));
+  const markets = [
+    {
+      id: '1',
+      desc: '1X2',
+      outcomes: [
+        { id: '1', desc: 'home', odds: '1.50' },
+        { id: '2', desc: 'draw', odds: '4.00' },
+        { id: '3', desc: 'away', odds: '6.00' },
+      ],
+    },
+  ];
+  let mintedSelections = null;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.pathname.endsWith('/orders/share/TRIM40')) {
+      return jsonResponse({
+        bizCode: 10000,
+        data: {
+          ticket: { selections },
+          outcomes: selections.map((selection) => ({
+            eventId: selection.eventId,
+            homeTeamName: `Home ${selection.eventId.slice(-3)}`,
+            awayTeamName: `Away ${selection.eventId.slice(-3)}`,
+            estimateStartTime: Date.now() + 86_400_000,
+            markets,
+          })),
+        },
+      });
+    }
+    if (url.pathname.endsWith('/event')) return jsonResponse({ data: { markets } });
+    if (url.pathname.endsWith('/orders/share')) {
+      mintedSelections = JSON.parse(init.body).selections;
+      return jsonResponse({
+        bizCode: 10000,
+        isAvailable: true,
+        data: { shareCode: 'TRIM40B', ticket: { selections: mintedSelections } },
+      });
+    }
+    return jsonResponse({});
+  };
+
+  try {
+    const response = await worker.fetch(
+      new Request('https://sport-analyst.example/api/trim', {
+        method: 'POST',
+        headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
+        body: JSON.stringify({ code: 'TRIM40', target: 12000 }),
+      }),
+      {},
+    );
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.kept.length, 24);
+    assert.ok(data.kept.length > 20 && data.kept.length <= 40);
+    assert.equal(data.bookingCode.code, 'TRIM40B');
+    assert.deepEqual(mintedSelections, selections);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('trim offers the fixture most likely mainstream pick when the leg has no cover swap', async () => {
+  const originalFetch = globalThis.fetch;
+  const selection = { eventId: 'sr:match:90001', marketId: '18', specifier: 'total=2.5', outcomeId: '12' };
+  const markets = [
+    {
+      id: '1',
+      desc: '1X2',
+      outcomes: [
+        { id: '1', desc: 'Home', odds: '1.50' },
+        { id: '2', desc: 'Draw', odds: '4.00' },
+        { id: '3', desc: 'Away', odds: '6.00' },
+      ],
+    },
+    {
+      id: '18',
+      desc: 'Over/Under',
+      specifier: 'total=2.5',
+      outcomes: [
+        { id: '12', desc: 'Over 2.5', odds: '1.55' },
+        { id: '13', desc: 'Under 2.5', odds: '2.40' },
+      ],
+    },
+  ];
+  let mintedSelections = null;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.pathname.endsWith('/orders/share/TRIMML')) {
+      return jsonResponse({
+        bizCode: 10000,
+        data: {
+          ticket: { selections: [selection] },
+          outcomes: [
+            {
+              eventId: selection.eventId,
+              homeTeamName: 'Alpha',
+              awayTeamName: 'Beta',
+              estimateStartTime: Date.now() + 86_400_000,
+              markets,
+            },
+          ],
+        },
+      });
+    }
+    if (url.pathname.endsWith('/event')) return jsonResponse({ data: { markets } });
+    if (url.pathname.endsWith('/orders/share')) {
+      mintedSelections = JSON.parse(init.body).selections;
+      return jsonResponse({
+        bizCode: 10000,
+        isAvailable: true,
+        data: { shareCode: 'TRIMSW', ticket: { selections: mintedSelections } },
+      });
+    }
+    return jsonResponse({});
+  };
+
+  try {
+    const response = await worker.fetch(
+      new Request('https://sport-analyst.example/api/trim', {
+        method: 'POST',
+        headers: { origin: 'https://sport-analyst.example', 'content-type': 'application/json' },
+        body: JSON.stringify({ code: 'TRIMML', target: 1.2 }),
+      }),
+      {},
+    );
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.swapped.length, 1);
+    assert.equal(data.swapped[0].from.selection, 'Over 2.5');
+    assert.equal(data.swapped[0].to.market, '1X2');
+    assert.equal(data.swapped[0].to.selection, 'Home');
+    assert.equal(data.swapped[0].to.odds, 1.5);
+    assert.match(data.swapped[0].why, /de-vig/);
+    assert.deepEqual(mintedSelections, [{ eventId: 'sr:match:90001', marketId: '1', specifier: null, outcomeId: '1' }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('a leg the destination cannot carry gets closest real swaps and can be rebuilt', async () => {
   const originalFetch = globalThis.fetch;
   // The source leg names its market but has no outcome id, so it cannot carry over.
