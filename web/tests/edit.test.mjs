@@ -100,6 +100,41 @@ test('a swap must beat the old pick at similar odds, on an open half line', () =
   assert.equal(currentPick(legOn('18', '12', 'total=3.5'), tree), null, 'a suspended pick is gone');
 });
 
+test('likely picks only replaces an unlikely pick, and a likely pick never becomes unlikely', () => {
+  const goals = (line, over, under) =>
+    market('18', `total=${line}`, 'Over/Under', [
+      ['12', 'Over', over],
+      ['13', 'Under', under],
+    ]);
+  const tree = [result, goals('2.5', 1.6, 2.4), goals('1.5', 1.17, 5.2)];
+  const unlikely = legOn('18', '13', 'total=2.5');
+  const original = currentPick(unlikely, tree);
+  assert.ok(original.fair < 0.5);
+  const options = swapOptions(unlikely, original, tree, { likely: true });
+  assert.deepEqual(
+    options.map((option) => option.pick),
+    ['Over'],
+    'the 1.17 pick is likely too, but pays too little',
+  );
+  const [swapped] = choosePicks([{ leg: unlikely, original, options }], { likely: true });
+  assert.match(swapped.why, /old pick had about a 40% chance\. This one has about 60%/);
+  assert.deepEqual(
+    swapOptions(legOn('1', '3'), currentPick(legOn('1', '3'), [result]), [result], { likely: true }),
+    [],
+  );
+
+  // 1.90 at 50.3% must not move to a better-value pick that lands less than half the time.
+  const even = goals('3.5', 1.9, 1.92);
+  const cheap = market('16', 'hcp=-0.5', 'Handicap', [
+    ['1714', 'Home (-0.5)', 2.08],
+    ['1715', 'Away (+0.5)', 1.92],
+  ]);
+  const leg = legOn('18', '12', 'total=3.5');
+  const start = currentPick(leg, [even, cheap]);
+  assert.ok(start.fair >= 0.5);
+  assert.ok(swapOptions(leg, start, [even, cheap]).every((option) => option.fair >= 0.5));
+});
+
 test('a mixed slip does not drift into all overs and unders', () => {
   const goals = pick(1.5, 0.64, 'goals');
   const other = pick(1.5, 0.63, 'handicap');
@@ -330,6 +365,10 @@ test('POST /api/edit mints an edited code, retries without a refused pick and re
     assert.equal(score.mine.length, 1);
     assert.equal(score.mine[0].original.legs, 3, 'the refused match is on neither side');
     assert.equal(score.mine[0].editedCode, 'EDITED');
+
+    const none = await post({ code: 'ORIG77', target: 4, likely: true });
+    assert.equal(none.status, 422);
+    assert.match((await none.json()).error, /None of these matches has a likely pick/);
 
     assert.equal((await post({ code: 'ORIG77', target: 1 })).status, 400);
     assert.equal((await post({ code: '' })).status, 400);

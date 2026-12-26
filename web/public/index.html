@@ -149,7 +149,13 @@
         <div class="convert-card">
           <form id="edit-form">
             <label class="field" for="edit-code"><span class="label">SportyBet code or link</span></label>
-            <input class="input" id="edit-code" placeholder="Paste code or link" autocomplete="off" spellcheck="false" />
+            <input
+              class="input"
+              id="edit-code"
+              placeholder="Paste code or link"
+              autocomplete="off"
+              spellcheck="false"
+            />
             <fieldset class="edit-targets">
               <legend class="label">Total odds</legend>
               <label><input type="radio" name="edit-target" value="1000" checked /><span>1,000</span></label>
@@ -159,8 +165,21 @@
             </fieldset>
             <label class="field" id="edit-custom-field" hidden
               ><span class="label">Your total odds</span>
-              <input class="input" id="edit-custom" type="number" min="2" max="100000" step="any" placeholder="e.g. 500" />
+              <input
+                class="input"
+                id="edit-custom"
+                type="number"
+                min="2"
+                max="100000"
+                step="any"
+                placeholder="e.g. 500"
+              />
             </label>
+            <label class="edit-check"
+              ><input type="checkbox" id="edit-likely" /><span
+                >Likely picks only (55% chance or better, going by SportyBet's prices)</span
+              ></label
+            >
             <label class="edit-check"
               ><input type="checkbox" id="edit-same-kind" /><span
                 >Same kind of bet only (a handicap stays a handicap)</span

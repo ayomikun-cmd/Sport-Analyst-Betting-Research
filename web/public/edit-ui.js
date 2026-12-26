@@ -92,7 +92,7 @@ function resultHtml(data) {
   const headline = data.target
     ? data.reached
       ? `${plural(data.legs.length, 'match', 'matches')}, ${plural(data.swaps, 'pick')} swapped.`
-      : `These matches only reach ${odds(data.combined)}, so your target of ${odds(data.target)} is out of range. Every match left is on this code.`
+      : `These matches only reach ${odds(data.combined)}, so your target of ${odds(data.target)} is out of range. Every match left is on this code.${data.likely ? ' Likely picks pay less, so untick "Likely picks only" to get closer.' : ''}`
     : `${plural(data.legs.length, 'match', 'matches')}, ${plural(data.swaps, 'pick')} swapped.`;
   const guessed = data.estimated
     ? ` ${plural(data.estimated, 'pick')} had no clear chance in the prices, so ${data.estimated === 1 ? 'it was' : 'they were'} estimated.`
@@ -210,7 +210,7 @@ async function runEdit(event) {
     const data = await api('/api/edit', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code, target, sameKind: $('#edit-same-kind').checked }),
+      body: JSON.stringify({ code, target, sameKind: $('#edit-same-kind').checked, likely: $('#edit-likely').checked }),
     });
     out.innerHTML = resultHtml(data);
     if (data.id) {

@@ -28,6 +28,7 @@ import {
   choosePicks,
   createEditScorecard,
   currentPick,
+  isLikely,
   legsForTarget,
   slipNumbers,
   swapOptions,
@@ -8583,6 +8584,7 @@ async function handleEdit(request, env) {
     return json({ error: `Choose total odds between ${minTarget} and ${maxTarget.toLocaleString('en')}.` }, 400);
   }
   const sameKind = body.sameKind === true;
+  const likely = body.likely === true;
 
   let resolved;
   try {
@@ -8620,14 +8622,22 @@ async function handleEdit(request, env) {
         leave(leg, tree ? 'This pick is no longer offered.' : 'SportyBet returned no markets for this match.');
         return null;
       }
-      return { leg, original, options: swapOptions(leg, original, tree, { sameKind }) };
+      const options = swapOptions(leg, original, tree, { sameKind, likely });
+      if (likely && !options.length && !isLikely(original)) {
+        leave(leg, 'No likely pick on this match.');
+        return null;
+      }
+      return { leg, original, options };
     })
   ).filter(Boolean);
   if (!priced.length) {
-    return json({ error: 'SportyBet is not offering any of these picks right now. Try again shortly.', left }, 422);
+    const error = left.some((row) => row.reason === 'No likely pick on this match.')
+      ? 'None of these matches has a likely pick. Untick "Likely picks only" to edit this code.'
+      : 'SportyBet is not offering any of these picks right now. Try again shortly.';
+    return json({ error, left }, 422);
   }
 
-  const rows = choosePicks(priced, { sameKind });
+  const rows = choosePicks(priced, { sameKind, likely });
   let pool = rows;
   let chosen = legsForTarget(pool, target, EDIT_MAX_LEGS);
   let bookingCode = null;
@@ -8667,7 +8677,7 @@ async function handleEdit(request, env) {
   const id = [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
   const saved = scorecard
     ? await scorecard
-        .record({ id, code, editedCode: bookingCode.code, target, sameKind, rows: pool, kept })
+        .record({ id, code, editedCode: bookingCode.code, target, sameKind, likely, rows: pool, kept })
         .catch((error) => {
           logError('Edit scorecard write failed:', error);
           return null;
@@ -8685,6 +8695,7 @@ async function handleEdit(request, env) {
     id: saved ? id : null,
     code,
     target,
+    likely,
     reached: chosen.reached,
     bookingCode,
     combined: after.combined,
