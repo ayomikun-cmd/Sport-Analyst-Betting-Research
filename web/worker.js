@@ -559,24 +559,49 @@ async function fetchSportyFootballRange(startDay, endDay = startDay) {
 }
 
 const CARD_MARKET_ID = '800508';
+const SHOTS_MARKET_ID = '900394';
+const SHOTS_ON_TARGET_MARKET_ID = '900393';
 /** One counted-market build can name any SportyBet market that the upcoming
  * feed carries per fixture, so a slip is built from that exact option only. */
 const COUNTED_MARKETS = {
-  'both-teams-card': { id: CARD_MARKET_ID, family: 'cards', note: 'Whether both teams receive at least one card.' },
+  'both-teams-card': {
+    id: CARD_MARKET_ID,
+    family: 'cards',
+    side: 'yes',
+    label: 'Both Teams to Receive a Card',
+    note: 'Whether both teams receive at least one card.',
+  },
   'each-keeper-save': {
     id: '800829',
     family: 'goalkeeper-saves',
+    side: 'yes',
+    label: 'Each Goalkeeper 1+ Save in Each Half',
     note: 'Whether each goalkeeper makes at least one save in each half. Line-ups decide if the first-choice keeper starts, so treat it as a price-only read.',
+  },
+  'shots-over': {
+    id: SHOTS_MARKET_ID,
+    family: 'shots',
+    side: 'over',
+    label: 'Shots Over/Under · Over',
+    note: 'Over on total match shots (regular time only). Each leg takes the safest Over line that still pays at least 1.20; the chance is the book de-vig for that line.',
+  },
+  'shots-on-target-over': {
+    id: SHOTS_ON_TARGET_MARKET_ID,
+    family: 'shots-on-target',
+    side: 'over',
+    label: 'Shots on Target Over/Under · Over',
+    note: 'Over on total shots on target (regular time only). Each leg takes the safest Over line that still pays at least 1.20; the chance is the book de-vig for that line.',
   },
 };
 
 /** Football fixtures SportyBet prices for one market, carrying that market's own
  * odds. The feed already returns the market per event, so a card slip needs no
- * per-fixture market lookup. */
-async function fetchSportyMarketRange(startDay, endDay = startDay, marketId = CARD_MARKET_ID) {
+ * per-fixture market lookup. Over/Under counted markets return every Over line
+ * the feed carries; the builder picks one line per game. */
+async function fetchSportyMarketRange(startDay, endDay = startDay, marketId = CARD_MARKET_ID, side = 'yes') {
   const start = startDay || lagosDay();
   const end = endDay || start;
-  const cacheKey = `sporty-market:${marketId}:${start}:${end}`;
+  const cacheKey = `sporty-market:${marketId}:${side}:${start}:${end}`;
   const cached = memoGet(cacheKey);
   if (cached) return cached;
   const dayEnd = Date.parse(`${end}T00:00:00Z`) - LAGOS_OFFSET_MS + 86_400_000;
@@ -590,33 +615,40 @@ async function fetchSportyMarketRange(startDay, endDay = startDay, marketId = CA
     timeline: String(Math.min(hours, 24 * 7)),
   });
   for (const raw of raws) {
-    const market = (raw.markets || []).find((row) => String(row.id) === String(marketId));
-    const yes = (market?.outcomes || []).find((row) => outcomeKey(row.desc) === 'yes');
     const kickoff = Number(raw.estimateStartTime);
-    if (!yes || !Number.isFinite(kickoff)) continue;
+    if (!Number.isFinite(kickoff)) continue;
     const day = lagosDay(kickoff);
     if (day < start || day > end) continue;
-    const odds = toDecimal(yes.odds);
-    if (!(odds > 1)) continue;
-    // SportyBet's own probabilities for this market sum to about 1, so they
-    // are the de-vigged chance; fall back to odds only if one is missing.
-    const outs = market.outcomes || [];
-    const implied = outs.reduce((sum, row) => sum + 1 / (toDecimal(row.odds) || Infinity), 0);
-    const probability = Number(yes.probability);
-    const fair = probability > 0 && probability < 1 ? probability : implied > 0 ? 1 / odds / implied : null;
     const category = raw.sport?.category;
     const label = [category?.name, category?.tournament?.name].filter(Boolean).join(' · ') || 'Football';
-    rows.push({
-      id: `sporty:${raw.eventId}`,
-      name: `${raw.homeTeamName || 'Home'} vs ${raw.awayTeamName || 'Away'}`,
-      start: new Date(kickoff).toISOString(),
-      leagueLabel: label,
-      price: odds,
-      fair: fair ? Number((fair * 100).toFixed(1)) : null,
-      outcomeId: String(yes.id),
-      marketId: String(market.id),
-      marketLabel: String(market.desc || 'Both Teams to Receive a Card'),
-    });
+    const markets = (raw.markets || []).filter((row) => String(row.id) === String(marketId));
+    for (const market of markets) {
+      const outs = market.outcomes || [];
+      const wanted = outs.find((row) =>
+        side === 'over' ? /^over\b/.test(outcomeKey(row.desc)) : outcomeKey(row.desc) === 'yes',
+      );
+      if (!wanted) continue;
+      const odds = toDecimal(wanted.odds);
+      if (!(odds > 1)) continue;
+      // SportyBet's own probabilities for this market sum to about 1, so they
+      // are the de-vigged chance; fall back to de-vigging the odds if missing.
+      const implied = outs.reduce((sum, row) => sum + 1 / (toDecimal(row.odds) || Infinity), 0);
+      const probability = Number(wanted.probability);
+      const fair = probability > 0 && probability < 1 ? probability : implied > 0 ? 1 / odds / implied : null;
+      rows.push({
+        id: `sporty:${raw.eventId}`,
+        name: `${raw.homeTeamName || 'Home'} vs ${raw.awayTeamName || 'Away'}`,
+        start: new Date(kickoff).toISOString(),
+        leagueLabel: label,
+        price: odds,
+        fair: fair ? Number((fair * 100).toFixed(1)) : null,
+        outcomeId: String(wanted.id),
+        outcomeName: String(wanted.desc || (side === 'over' ? '' : 'Yes')),
+        specifier: market.specifier ?? null,
+        marketId: String(market.id),
+        marketLabel: String(market.desc || 'Both Teams to Receive a Card'),
+      });
+    }
   }
   memoSet(cacheKey, rows, 120 * 1000);
   return rows;
@@ -1948,6 +1980,13 @@ export function parseAskBuildRequest(question, { now = Date.now() } = {}) {
     /\bcard legs?\b/i.test(text) ||
     /\bbookings? legs?\b/i.test(text);
   const keeperAsk = /(goalkeeper|keeper|goalie).*(save|saves)/i.test(text) && /\bsaves?\b/i.test(text);
+  // "over shots", "shots on target over", "a shots on target slip". Under asks
+  // stay out of the counted Over preferences until an Under choice exists.
+  const shotsTargetAsk = /\bshots?\s+on\s+target\b/i.test(text);
+  const wantsUnder = /\bunder\b/i.test(text);
+  const shotsAsk = /\bshots?\b/i.test(text) && /\bover\b/i.test(text) && !shotsTargetAsk;
+  const shotsMarket = wantsUnder ? null : shotsTargetAsk ? 'shots-on-target-over' : shotsAsk ? 'shots-over' : null;
+  const allGamesAsk = /\ball\s+(?:the\s+)?(?:upcoming\s+)?(?:games?|matches?|fixtures?)\b/i.test(text);
   const askedLegs = Number((text.match(/\b(\d{1,2})\s*(?:games?|legs?|matches?|fold)\b/i) || [])[1]);
   const askedChance = askMinChance(text);
   // "today and tomorrow" is one window of two days.
@@ -1955,20 +1994,24 @@ export function parseAskBuildRequest(question, { now = Date.now() } = {}) {
   const cardRange = bothDays
     ? { startDay: lagosDay(now), endDay: lagosDay(now + 86_400_000) }
     : askBuildDateRange(text, now) || {};
-  if (hasVerb && (cardAsk || keeperAsk) && askedLegs >= 2 && askedLegs <= MAX_CARD_LEGS) {
+  if (
+    hasVerb &&
+    (cardAsk || keeperAsk || shotsMarket) &&
+    ((askedLegs >= 2 && askedLegs <= MAX_COUNTED_LEGS) || allGamesAsk)
+  ) {
     return {
       target: 1.2,
-      legs: askedLegs,
-      marketPreference: keeperAsk ? 'each-keeper-save' : 'both-teams-card',
+      legs: allGamesAsk && !askedLegs ? MAX_COUNTED_LEGS : askedLegs,
+      marketPreference: keeperAsk ? 'each-keeper-save' : shotsMarket || 'both-teams-card',
       ...(askedChance ? { minChance: askedChance } : {}),
       ...cardRange,
     };
   }
   // "card legs at 65% and up": the chance floor picks the legs, so no leg count.
-  if ((hasVerb || cardRange.startDay) && cardAsk && askedChance && !keeperAsk) {
+  if ((hasVerb || cardRange.startDay) && (cardAsk || shotsMarket) && askedChance && !keeperAsk) {
     return {
       target: 1.2,
-      marketPreference: 'both-teams-card',
+      marketPreference: shotsMarket || 'both-teams-card',
       minChance: askedChance,
       ...cardRange,
     };
@@ -2228,17 +2271,21 @@ function askBuildAnswer(build, buildSport) {
   const modelText = modelSwaps
     ? ` The goals model strongly disputed ${modelSwaps} picked leg(s); each was swapped for another priced leg on the same fixture.`
     : '';
+  const splitCodes = (build.bookingCodes || []).filter((entry) => entry.code).length;
   const codeStatus = build.bookingCode
-    ? 'A verified SportyBet booking code is ready to review; no bet was placed.'
+    ? splitCodes > 1
+      ? `The slip was split into ${splitCodes} verified SportyBet booking codes (one code holds ${MAX_SHARE_SELECTIONS} legs); no bet was placed.`
+      : 'A verified SportyBet booking code is ready to review; no bet was placed.'
     : build.bookingCodeMessage || 'No verified bookmaker booking code was created.';
   if (build.legsRequested) {
     const got = picks.length;
     const marketName = build.marketLabel || 'Both Teams to Receive a Card';
+    const pickWord = got && picks.every((pick) => /^yes$/i.test(pick.pick || '')) ? 'Yes' : 'Over';
     const floor =
       Number(build.minChance) >= 1
         ? ` Each leg has at least a ${build.minChance}% market chance${build.minChanceRequested ? `; I took every game at ${build.minChance}% or higher, with no leg count` : ''}.`
         : '';
-    return `I built a ${got}-game football slip of ${marketName} — Yes ${dateRange} at ${result} combined odds. Each leg is that exact SportyBet market, one game per leg.${floor}${got < build.legsRequested ? ` Only ${got} games priced that market in this window, so the slip is ${got} legs, not ${build.legsRequested}.` : ''}${spread} ${codeStatus} Check every leg and current price before placing anything.`;
+    return `I built a ${got}-game football slip of ${marketName} — ${pickWord} ${dateRange} at ${result} combined odds. Each leg is that exact SportyBet market, one game per leg.${floor}${got < build.legsRequested ? ` Only ${got} games priced that market in this window, so the slip is ${got} legs, not ${build.legsRequested}.` : ''}${spread} ${codeStatus} Check every leg and current price before placing anything.`;
   }
   return `I built a ${selectionLabel} shortlist ${dateRange} at ${result} combined odds; your ${build.target} target: ${targetStatus}.${spread}${missingText}${accuracyText}${riskyText}${modelText} ${codeStatus} Check every leg and current price before placing anything.`;
 }
@@ -2426,11 +2473,19 @@ async function handleAsk(request, env) {
   }
   if (buildRequest && uiChanceOk) buildRequest = { ...buildRequest, minChance: uiChanceRaw };
   if (
-    buildRequest &&
-    buildRequest.marketPreference === 'both-teams-card' &&
-    buildRequest.minChance &&
-    !buildRequest.legs
+    !buildRequest &&
+    uiMarketOk &&
+    COUNTED_MARKETS[uiMarket] &&
+    /\ball\s+(?:the\s+)?(?:games?|matches?|fixtures?)\b/i.test(question)
   ) {
+    buildRequest = {
+      target: 1.2,
+      legs: MAX_COUNTED_LEGS,
+      marketPreference: uiMarket,
+      ...(askBuildDateRange(question) || {}),
+    };
+  }
+  if (buildRequest && COUNTED_MARKETS[buildRequest.marketPreference] && buildRequest.minChance && !buildRequest.legs) {
     buildRequest = { ...buildRequest, target: 1.2 };
   }
   const teamQuery = askTeamQuery(question);
@@ -2484,8 +2539,8 @@ async function handleAsk(request, env) {
       // Ask builds lead with the market's own probability: the punter asked for a
       // slip they can live with, not the longest shot the feed will carry.
       profile: buildRequest.profile || 'accuracy',
-      // Card legs are a football market, whatever the search scope says.
-      sport: buildRequest.marketPreference === 'both-teams-card' ? 'football' : buildSport,
+      // Counted markets are football markets, whatever the search scope says.
+      sport: COUNTED_MARKETS[buildRequest.marketPreference] ? 'football' : buildSport,
       day:
         buildRequest.startDay ||
         (/\btomorrow\b/i.test(question)
@@ -5992,9 +6047,13 @@ const BUILD_MARKET_PREFERENCES = new Set([
   'three-in-a-row-no',
   'both-teams-card',
   'each-keeper-save',
+  'shots-over',
+  'shots-on-target-over',
 ]);
 /** A counted-market slip is asked for by leg count, so it may run past the odds target cap. */
 const MAX_CARD_LEGS = 50;
+/** A counted slip may cover a whole day of fixtures; codes are minted in 40-leg parts. */
+const MAX_COUNTED_LEGS = 200;
 const BUILD_CARD_TREE_BUDGET = 60;
 /** Legs have to be worth placing: no near-certainties padding the slip. */
 const BUILD_MIN_LEG_PRICE = 1.2;
@@ -6896,11 +6955,12 @@ async function handleBuild(request, env) {
     return json({ error: 'Give a minimum chance between 1% and 99%' }, 400);
   }
   const minChance = minChanceGiven ? minChanceRaw : null;
-  const askedLegs = Math.min(Math.max(Math.floor(Number(body.legs) || 0), 0), MAX_CARD_LEGS);
+  const countedPreference = COUNTED_MARKETS[marketPreference] || null;
+  const askedLegs = Math.min(Math.max(Math.floor(Number(body.legs) || 0), 0), MAX_COUNTED_LEGS);
   const legs = askedLegs >= 2 ? askedLegs : 0;
-  // A minimum-chance card build takes every card leg at or above the floor
+  // A minimum-chance counted build takes every leg at or above the floor
   // instead of guessing a leg count, so it has no odds target either.
-  const chanceCard = Boolean(minChance && marketPreference === 'both-teams-card' && !legs);
+  const chanceCard = Boolean(minChance && countedPreference && !legs);
   // A leg-count ask has no odds target: every leg is the market asked for.
   const target = legs || chanceCard ? 1.2 : Number(body.target);
   if (!(target >= 1.2 && target <= 5000)) {
@@ -7144,13 +7204,13 @@ async function buildFootballSlip({
   let candidates = eventChoices.flat();
   let countedNote = '';
   if (counted) {
-    const cardRows = await fetchSportyMarketRange(startDay, endDay, counted.id).catch((error) => {
+    const countedRows = await fetchSportyMarketRange(startDay, endDay, counted.id, counted.side).catch((error) => {
       logError('SportyBet counted market feed failed:', error);
       countedNote = ` The market feed could not be read: ${String(error?.message || error).slice(0, 120)}.`;
       return [];
     });
     const soon = Date.now() + 5 * 60 * 1000;
-    candidates = cardRows
+    candidates = countedRows
       .filter(
         (row) =>
           Number.isFinite(row.fair) &&
@@ -7166,7 +7226,7 @@ async function buildFootballSlip({
         league: row.leagueLabel,
         kickoff: row.start,
         market: row.marketLabel,
-        pick: 'Yes',
+        pick: counted.side === 'over' ? row.outcomeName : 'Yes',
         price: row.price,
         fair: row.fair,
         probabilityType: 'de-vigged probability',
@@ -7177,59 +7237,80 @@ async function buildFootballSlip({
         sportySelection: {
           eventId: row.id.slice('sporty:'.length),
           marketId: row.marketId,
-          specifier: null,
+          specifier: row.specifier ?? null,
           outcomeId: row.outcomeId,
         },
       }));
     // The market feed sometimes lists fixtures without the market block, which
     // depends on the caller's network. The per-fixture market tree is the
-    // reliable source, so use it when the wide feed gives nothing.
-    if (!candidates.length) {
-      const soon = Date.now() + 5 * 60 * 1000;
+    // reliable source for those fixtures.
+    const fromTree = async (event) => {
+      const nativeId =
+        event.source === 'sportybet' && /^sporty:sr:match:\d+$/.test(event.id)
+          ? event.id.slice('sporty:'.length)
+          : null;
+      if (!nativeId) return [];
+      const tree = await sportyEventTree(nativeId).catch(() => null);
+      if (!tree) return [];
+      return tree
+        .filter((market) => String(market.id) === String(counted.id))
+        .map((market) => {
+          const outcomes = market.outcomes || [];
+          const index = outcomes.findIndex((outcome) =>
+            counted.side === 'over' ? /^over\b/.test(outcomeKey(outcome.desc)) : outcomeKey(outcome.desc) === 'yes',
+          );
+          const outcome = outcomes[index];
+          if (!outcome || !(outcome.odds > 1)) return null;
+          const fair = marketFair(market)?.[index];
+          if (!Number.isFinite(fair)) return null;
+          if (!(event.start && Date.parse(event.start) > soon)) return null;
+          return {
+            event: event.name,
+            eventId: event.id,
+            oddsUpdated: event.oddsUpdated || null,
+            league: event.leagueLabel,
+            kickoff: event.start,
+            market: market.desc,
+            pick: outcome.desc,
+            price: outcome.odds,
+            fair: Number((fair * 100).toFixed(1)),
+            probabilityType: 'de-vigged probability',
+            marketRole: 'situational',
+            marketFamily: counted.family,
+            marketNote: counted.note,
+            source: 'sportybet',
+            sportySelection: {
+              eventId: nativeId,
+              marketId: String(market.id),
+              specifier: market.specifier ?? null,
+              outcomeId: String(outcome.id),
+            },
+          };
+        })
+        .filter(Boolean);
+    };
+    if (counted.side === 'over') {
+      // Over/Under lines are only worth a leg at 1.20 or more, and the safest
+      // such line on each game is the one the builder takes first.
+      candidates = candidates.filter((row) => row.price >= BUILD_MIN_LEG_PRICE);
+      const priced = new Set(candidates.map((row) => row.eventId));
+      const missing = [...pool]
+        .filter((event) => !priced.has(event.id) && event.start && Date.parse(event.start) > soon)
+        .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
+        .slice(0, 200);
+      if (missing.length) {
+        const extra = await mapLimit(missing, 10, (event) => fromTree(event));
+        candidates = candidates.concat(extra.flat().filter((row) => row.price >= BUILD_MIN_LEG_PRICE));
+      }
+    } else if (!candidates.length) {
       const byKickoff = [...pool].sort((a, b) => Date.parse(a.start || 0) - Date.parse(b.start || 0));
-      const fromTrees = await mapLimit(byKickoff.slice(0, 200), 10, async (event) => {
-        const nativeId =
-          event.source === 'sportybet' && /^sporty:sr:match:\d+$/.test(event.id)
-            ? event.id.slice('sporty:'.length)
-            : null;
-        if (!nativeId) return null;
-        const tree = await sportyEventTree(nativeId).catch(() => null);
-        const market = tree?.find((row) => String(row.id) === String(counted.id));
-        const index = market ? market.outcomes.findIndex((row) => outcomeKey(row.desc) === 'yes') : -1;
-        if (index < 0) return null;
-        const fair = marketFair(market)?.[index];
-        const outcome = market.outcomes[index];
-        if (!Number.isFinite(fair) || !(outcome.odds > 1)) return null;
-        if (!(event.start && Date.parse(event.start) > soon)) return null;
-        return {
-          event: event.name,
-          eventId: event.id,
-          oddsUpdated: event.oddsUpdated || null,
-          league: event.leagueLabel,
-          kickoff: event.start,
-          market: market.desc,
-          pick: outcome.desc,
-          price: outcome.odds,
-          fair: Number((fair * 100).toFixed(1)),
-          probabilityType: 'de-vigged probability',
-          marketRole: 'situational',
-          marketFamily: counted.family,
-          marketNote: counted.note,
-          source: 'sportybet',
-          sportySelection: {
-            eventId: nativeId,
-            marketId: String(market.id),
-            specifier: null,
-            outcomeId: String(outcome.id),
-          },
-        };
-      });
-      candidates = fromTrees.filter(
-        (row) => row && !excludedEventIds.has(row.eventId) && leagueMatches({ ...row, league: null }),
-      );
+      const extra = await mapLimit(byKickoff.slice(0, 200), 10, (event) => fromTree(event));
+      candidates = extra
+        .flat()
+        .filter((row) => !excludedEventIds.has(row.eventId) && leagueMatches({ ...row, league: null }));
     }
     if (!candidates.length && !countedNote) {
-      countedNote = ` The market feed listed ${cardRows.length} fixture(s) with this option and no market tree priced it in this window.`;
+      countedNote = ` The market feed listed ${countedRows.length} fixture(s) with this option and no market tree priced it in this window.`;
     }
   }
 
@@ -7241,7 +7322,7 @@ async function buildFootballSlip({
   // the floor (one leg per game, strongest first), up to the card-slip cap.
   const chanceMode = Boolean(counted && minChance && !legs);
   if (chanceMode && !candidates.length) {
-    const label = marketPreference === 'both-teams-card' ? 'both teams to receive a card' : 'counted market';
+    const label = counted.label ? counted.label.toLowerCase() : 'counted market';
     return {
       status: 404,
       body: {
@@ -7428,6 +7509,7 @@ async function buildFootballSlip({
   }));
 
   let bookingCode = null;
+  let bookingCodes = [];
   let bookingCodeMessage;
   const unsupportedBooks = ['Bet9ja', 'BetKing', 'GokaBet', '1xBet'];
   const nativeEligible = picked.length > 0 && picked.every((row) => row.sportySelection);
@@ -7435,12 +7517,58 @@ async function buildFootballSlip({
     const unsupported = picked.filter((row) => !row.sportySelection).length;
     bookingCodeMessage = `SportyBet code not created: ${unsupported} selected leg(s) do not have a verified SportyBet event and outcome mapping. ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
   } else {
-    try {
-      bookingCode = await createSportyBetBookingCode(picked.map((row) => row.sportySelection));
-      bookingCodeMessage = `Native SportyBet booking code created. ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
-    } catch (error) {
-      logError('SportyBet booking code creation failed:', error);
-      bookingCodeMessage = `${String(error?.message || 'SportyBet could not create the booking code.')} ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
+    // A SportyBet share code holds up to MAX_SHARE_SELECTIONS legs here, so a
+    // longer slip is split into several codes in kickoff order. A leg the book
+    // refuses is left out of its code and named, rather than failing the lot.
+    const timed = picked
+      .map((row, index) => ({ row, index, at: Date.parse(row.kickoff || '') }))
+      .sort((a, b) => (Number.isFinite(a.at) && Number.isFinite(b.at) ? a.at - b.at : 0) || a.index - b.index)
+      .map((entry) => entry.row);
+    for (let start = 0; start < timed.length; start += MAX_SHARE_SELECTIONS) {
+      let rows = timed.slice(start, start + MAX_SHARE_SELECTIONS);
+      let dropped = [];
+      let code = null;
+      let errorText = null;
+      for (let attempt = 0; attempt < 2 && rows.length; attempt += 1) {
+        try {
+          code = await createSportyBetBookingCode(rows.map((row) => row.sportySelection));
+          errorText = null;
+          break;
+        } catch (error) {
+          const rejected = Array.isArray(error?.rejectedIndexes) ? error.rejectedIndexes : [];
+          if (attempt === 0 && rejected.length && rejected.length < rows.length) {
+            const dropSet = new Set(rejected);
+            dropped = dropped.concat(rows.filter((_, index) => dropSet.has(index)));
+            rows = rows.filter((_, index) => !dropSet.has(index));
+            continue;
+          }
+          errorText = String(error?.message || 'SportyBet could not create this code.').slice(0, 200);
+          break;
+        }
+      }
+      const kickoffs = rows.map((row) => Date.parse(row.kickoff || '')).filter(Number.isFinite);
+      bookingCodes.push({
+        code: code?.code || null,
+        url: code?.url || null,
+        legs: rows.length,
+        combined: Number(rows.reduce((product, row) => product * row.price, 1).toFixed(2)),
+        from: kickoffs.length ? new Date(Math.min(...kickoffs)).toISOString() : null,
+        to: kickoffs.length ? new Date(Math.max(...kickoffs)).toISOString() : null,
+        dropped: dropped.map((row) => ({ event: row.event, market: row.market, pick: row.pick })),
+        ...(errorText ? { error: errorText } : {}),
+      });
+    }
+    const madeCode = bookingCodes.find((entry) => entry.code);
+    bookingCode = madeCode ? { code: madeCode.code, url: madeCode.url } : null;
+    if (bookingCode) {
+      const made = bookingCodes.filter((entry) => entry.code).length;
+      const droppedCount = bookingCodes.reduce((sum, entry) => sum + entry.dropped.length, 0);
+      const failed = bookingCodes.find((entry) => entry.error);
+      bookingCodeMessage = `${made > 1 ? `${made} SportyBet booking codes created (split because one code holds ${MAX_SHARE_SELECTIONS} legs).` : 'Native SportyBet booking code created.'}${droppedCount ? ` SportyBet refused ${droppedCount} leg(s); they were left out of the codes.` : ''}${failed ? ` One code failed: ${failed.error}` : ''} ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
+    } else {
+      const failed = bookingCodes.find((entry) => entry.error);
+      if (failed) logError('SportyBet booking code creation failed:', failed.error);
+      bookingCodeMessage = `${failed?.error || 'SportyBet could not create the booking code.'} ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
     }
   }
 
@@ -7471,7 +7599,7 @@ async function buildFootballSlip({
 
   const body = {
     target: legs || chanceMode ? Number(combined.toFixed(2)) : target,
-    legsRequested: legs || (chanceMode ? picked.length : 0) || null,
+    legsRequested: legs && legs < MAX_COUNTED_LEGS ? legs : (chanceMode || legs ? picked.length : 0) || null,
     minChance: counted && minChance ? minChance : null,
     minChanceRequested: chanceMode,
     marketLabel: legs || chanceMode ? picked[0]?.market || null : null,
@@ -7492,8 +7620,9 @@ async function buildFootballSlip({
     leagues: leagueTokens,
     requestedLeagues: leagueTokens,
     bookingCode,
+    bookingCodes,
     bookingCodeMessage,
-    note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested, and the exact "both teams to receive a card" or "each goalkeeper 1+ save in each half" market only when that market is asked for. Probabilities are bookmaker-derived and are not guarantees.${riskyFallback ? ` The safer legs could not reach ${target} odds, so this slip uses longer prices to hit your target; legs marked risky have under a 40% chance or are priced above 4.00, and the slip's chance at the book's prices is about ${(winChance * 100).toFixed(winChance < 0.01 ? 2 : 1)}%.` : ''}${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${goalModelSwaps.length ? ` The goals model strongly disputed ${goalModelSwaps.length} picked leg(s); each was swapped for another priced leg on the same fixture (${goalModelSwaps.map((row) => `${row.event}: was ${row.modelSwapped.market} ${row.modelSwapped.pick}`).join('; ')}).` : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}${countedNote}`,
+    note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested, and the exact "both teams to receive a card", "each goalkeeper 1+ save in each half", "Shots Over/Under" or "Shots on Target Over/Under" Over market only when that market is asked for. Probabilities are bookmaker-derived and are not guarantees.${bookingCodes.length > 1 ? ` The ${picked.length}-leg slip was split into ${bookingCodes.filter((entry) => entry.code).length} SportyBet code(s) of up to ${MAX_SHARE_SELECTIONS} legs each.` : ''}${riskyFallback ? ` The safer legs could not reach ${target} odds, so this slip uses longer prices to hit your target; legs marked risky have under a 40% chance or are priced above 4.00, and the slip's chance at the book's prices is about ${(winChance * 100).toFixed(winChance < 0.01 ? 2 : 1)}%.` : ''}${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${goalModelSwaps.length ? ` The goals model strongly disputed ${goalModelSwaps.length} picked leg(s); each was swapped for another priced leg on the same fixture (${goalModelSwaps.map((row) => `${row.event}: was ${row.modelSwapped.market} ${row.modelSwapped.pick}`).join('; ')}).` : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}${countedNote}`,
   };
   return { status: 200, body };
 }

@@ -134,6 +134,20 @@ test('Ask builds card legs from a minimum chance without a leg count', async () 
   }
 });
 
+test('Ask parses shots and shots on target Over slips, including all games', () => {
+  const now = Date.parse('2026-12-12T10:00:00Z');
+  const shots = parseAskBuildRequest('build a 10 game slip of over shots tomorrow', { now });
+  assert.equal(shots.marketPreference, 'shots-over');
+  assert.equal(shots.legs, 10);
+  assert.equal(shots.startDay, '2026-12-13');
+  const all = parseAskBuildRequest('build over shots on target for all games tomorrow', { now });
+  assert.equal(all.marketPreference, 'shots-on-target-over');
+  assert.ok(all.legs >= 100, `expected an all-games cap, got ${all.legs}`);
+  assert.equal(all.startDay, '2026-12-13');
+  // An Under ask is not turned into an Over slip.
+  assert.equal(parseAskBuildRequest('build 10 games of under shots on target', { now }), null);
+});
+
 test('a goalkeeper-save slip spans today and tomorrow when asked', () => {
   const parsed = parseAskBuildRequest(
     'generate a 50 game slip of each goalkeeper 1+ save in each half today and tomorrow',

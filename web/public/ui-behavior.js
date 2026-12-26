@@ -32,11 +32,27 @@ function storedCardResults(value) {
   );
 }
 
+function storedBookingCodes(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .slice(0, 10)
+    .map((entry) => {
+      const stored = storedBookingCode(entry);
+      if (!stored) return null;
+      return {
+        ...stored,
+        legs: Number.isFinite(Number(entry.legs)) ? Number(entry.legs) : null,
+        combined: Number.isFinite(Number(entry.combined)) ? Number(entry.combined) : null,
+      };
+    })
+    .filter(Boolean);
+}
+
 function storedBuild(value) {
   if (!value || typeof value !== 'object') return null;
   const picks = Array.isArray(value.picks)
-    ? // A card slip can carry 50 legs, so a reload keeps them all.
-      value.picks.slice(0, 50).map((pick) => ({
+    ? // A counted slip (cards, shots) can carry a whole day of legs, so a reload keeps them all.
+      value.picks.slice(0, 200).map((pick) => ({
         eventId: limitedText(pick.eventId, 64),
         event: limitedText(pick.event, 120),
         league: limitedText(pick.league, 80),
@@ -98,6 +114,7 @@ function storedBuild(value) {
     sportLabel: limitedText(value.sportLabel, 60),
     note: limitedText(value.note, 500),
     bookingCode: storedBookingCode(value.bookingCode),
+    bookingCodes: storedBookingCodes(value.bookingCodes),
     bookingCodeMessage: limitedText(value.bookingCodeMessage, 300),
     picks,
   };

@@ -1081,7 +1081,21 @@ function renderAskThread() {
       ${build.shared && build.picks?.length ? '<div class="build-actions"><span class="hint">Shared slip — a read-only snapshot of the prices when it was shared, not live odds.</span></div>' : ''}
       ${build.picks?.length && !build.shared ? `<div class="build-actions"><button class="btn btn-ghost btn-sm" type="button" data-edit-build="${messageIndex}">${build.editing ? 'Hide editor' : 'Edit manually'}</button><button class="btn btn-ghost btn-sm" type="button" data-share-build="${messageIndex}">Share</button><span class="hint">Remove a leg, or swap in another priced pick on the same game.</span></div>` : ''}
       ${build.editing ? buildEditorHtml(build, messageIndex) : ''}
-      ${build.bookingCode ? `<div class="booking-result"><div><span class="booking-label">Verified SportyBet booking code</span><strong class="booking-code">${escapeHtml(build.bookingCode.code)}</strong></div><div class="row"><button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(build.bookingCode.code)}">Copy code</button><a class="btn btn-red btn-sm" href="${escapeHtml(build.bookingCode.url)}" target="_blank" rel="noopener noreferrer">Open on SportyBet ↗</a></div></div>` : ''}
+      ${
+        (build.bookingCodes || []).filter((entry) => entry.code).length > 1
+          ? `<div class="booking-result"><div><span class="booking-label">Verified SportyBet booking codes · ${(build.bookingCodes || []).filter((entry) => entry.code).length} slips</span>${(
+              build.bookingCodes || []
+            )
+              .filter((entry) => entry.code)
+              .map(
+                (entry) =>
+                  `<div class="row" style="margin-top:6px"><strong class="booking-code">${escapeHtml(entry.code)}</strong><span class="hint">${Number(entry.legs) || 0} legs${entry.combined ? ` · ${price(entry.combined)}` : ''}</span><button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(entry.code)}">Copy code</button><a class="btn btn-red btn-sm" href="${escapeHtml(entry.url)}" target="_blank" rel="noopener noreferrer">Open ↗</a></div>`,
+              )
+              .join('')}</div></div>`
+          : build.bookingCode
+            ? `<div class="booking-result"><div><span class="booking-label">Verified SportyBet booking code</span><strong class="booking-code">${escapeHtml(build.bookingCode.code)}</strong></div><div class="row"><button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(build.bookingCode.code)}">Copy code</button><a class="btn btn-red btn-sm" href="${escapeHtml(build.bookingCode.url)}" target="_blank" rel="noopener noreferrer">Open on SportyBet ↗</a></div></div>`
+            : ''
+      }
       ${build.bookingCodeMessage ? `<p class="booking-note">${escapeHtml(build.bookingCodeMessage)}</p>` : ''}
       ${build.note ? `<p class="hint">${escapeHtml(build.note)}</p>` : ''}`
             : '';
