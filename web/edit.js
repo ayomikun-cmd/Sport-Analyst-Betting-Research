@@ -19,6 +19,10 @@ export const EDIT_LIMITS = {
   minPrice: 1.15,
   priceBelow: 0.85,
   priceAbove: 1.25,
+  // "Likely picks only": nothing below this chance goes on the new code. An
+  // unlikely pick is replaced by one between the two, so the odds stay useful.
+  likelyChance: 0.55,
+  likelyCeiling: 0.7,
 };
 
 /** Assumed value of a pick whose market cannot be de-vigged. */
@@ -116,12 +120,21 @@ export function currentPick(leg, tree) {
   return outcome ? pickFrom(leg, market, outcome, tree) : null;
 }
 
-/** Better-value picks on the same match at similar odds, best first. */
-export function swapOptions(leg, original, tree, { sameKind = false } = {}) {
+export const isLikely = (pick) => pick.fair !== null && pick.fair >= EDIT_LIMITS.likelyChance;
+
+/**
+ * Better-value picks on the same match at similar odds, best first. A pick that
+ * should land more often than not is never swapped for one that should not. With
+ * `likely`, an unlikely pick is replaced by a likely one whatever its odds.
+ */
+export function swapOptions(leg, original, tree, { sameKind = false, likely = false } = {}) {
   if (sameKind && original.family === 'other') return [];
-  const low = Math.max(EDIT_LIMITS.minPrice, original.price * EDIT_LIMITS.priceBelow);
-  const high = original.price * EDIT_LIMITS.priceAbove;
-  const floor = original.value === null ? 0 : original.value + EDIT_LIMITS.minGain;
+  const replace = likely && !isLikely(original);
+  const low = replace ? EDIT_LIMITS.minPrice : Math.max(EDIT_LIMITS.minPrice, original.price * EDIT_LIMITS.priceBelow);
+  const high = replace ? Infinity : original.price * EDIT_LIMITS.priceAbove;
+  const floor = replace || original.value === null ? 0 : original.value + EDIT_LIMITS.minGain;
+  const leastChance = likely ? EDIT_LIMITS.likelyChance : original.fair >= 0.5 ? 0.5 : 0;
+  const mostChance = replace ? EDIT_LIMITS.likelyCeiling : 1;
   const options = [];
   for (const market of tree) {
     if (market.active === false || !SWAP_IDS.has(market.id)) continue;
@@ -130,7 +143,8 @@ export function swapOptions(leg, original, tree, { sameKind = false } = {}) {
     for (const outcome of market.outcomes) {
       if (outcome.odds < low || outcome.odds > high) continue;
       const option = pickFrom(leg, market, outcome, tree);
-      if (option.value !== null && option.value >= floor) options.push(option);
+      if (option.value === null || option.value < floor) continue;
+      if (option.fair >= leastChance && option.fair <= mostChance) options.push(option);
     }
   }
   return options.sort((a, b) => b.value - a.value);
@@ -138,7 +152,16 @@ export function swapOptions(leg, original, tree, { sameKind = false } = {}) {
 
 const cut = (value) => `${Math.max(0, (1 - value) * 100).toFixed(0)}%`;
 
-function swapReason(original, option) {
+const asPercent = (chance) => `${Math.round(chance * 100)}%`;
+
+function swapReason(original, option, likely) {
+  if (likely && !isLikely(original)) {
+    const old =
+      original.fair === null
+        ? "The old pick's chance cannot be worked out from its prices."
+        : `The old pick had about a ${asPercent(original.fair)} chance.`;
+    return `${old} This one has about ${asPercent(option.fair)}.`;
+  }
   return original.value === null
     ? `The old pick's chance cannot be worked out from its prices. SportyBet keeps about ${cut(option.value)} on this one.`
     : `SportyBet keeps about ${cut(original.value)} on the old pick and ${cut(option.value)} on this one.`;
@@ -150,7 +173,7 @@ function swapReason(original, option) {
  * all goals; when they pass half the slip, the cheapest ones to change go back
  * to the next best kind of bet.
  */
-export function choosePicks(rows, { sameKind = false } = {}) {
+export function choosePicks(rows, { sameKind = false, likely = false } = {}) {
   const chosen = rows.map((row) => ({ ...row, pick: row.options[0] || row.original }));
   if (!sameKind) {
     const isGoals = (row) => row.pick.family === 'goals';
@@ -160,7 +183,7 @@ export function choosePicks(rows, { sameKind = false } = {}) {
       .map((row) => {
         const next =
           row.options.find((option) => option.family !== 'goals') ||
-          (row.original.family !== 'goals' ? row.original : null);
+          (row.original.family !== 'goals' && (!likely || isLikely(row.original)) ? row.original : null);
         return { row, next, loss: next ? row.pick.value - (next.value ?? UNPRICED_VALUE) : Infinity };
       })
       .filter((entry) => entry.next)
@@ -173,7 +196,7 @@ export function choosePicks(rows, { sameKind = false } = {}) {
   }
   return chosen.map((row) => {
     const swapped = row.pick !== row.original;
-    return { ...row, swapped, why: swapped ? swapReason(row.original, row.pick) : null };
+    return { ...row, swapped, why: swapped ? swapReason(row.original, row.pick, likely) : null };
   });
 }
 
@@ -261,7 +284,7 @@ const storedPick = (pick) => ({
 });
 
 /** rows: every playable match on the original; kept: the rows on the edit. */
-export function editEntry({ id, code, editedCode, target, sameKind, rows, kept, now }) {
+export function editEntry({ id, code, editedCode, target, sameKind, likely, rows, kept, now }) {
   const onEdit = new Set(kept);
   return {
     id,
@@ -269,6 +292,7 @@ export function editEntry({ id, code, editedCode, target, sameKind, rows, kept, 
     editedCode,
     target: target || null,
     sameKind: Boolean(sameKind),
+    likely: Boolean(likely),
     createdAt: new Date(now).toISOString(),
     lastKickoff: new Date(Math.max(...rows.map((row) => Date.parse(row.leg.kickoff) || now))).toISOString(),
     legs: rows.map((row) => ({
