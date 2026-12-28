@@ -12,6 +12,7 @@
  */
 
 import { settleFromScore } from './ledger.js';
+import { isStreakMarket, streakHappened } from './streak.js';
 
 /* ------------------------------------------------------------ live state */
 
@@ -144,6 +145,8 @@ function decided(selection, score, result) {
   if (market === '29') return bothScored;
   if (market === '33') return score.away > 0;
   if (market === '34') return score.home > 0;
+  // Once a run of three has happened it cannot be undone.
+  if (isStreakMarket(market)) return streakHappened(market, score) === true;
   return false;
 }
 
@@ -160,6 +163,7 @@ export function pickStatus(leg, state, stats = null) {
   let result = settleFromScore(leg.selection, score);
   let detail = null;
   let locked = result !== null && decided(leg.selection, score, result);
+  if (locked && isStreakMarket(leg.selection.marketId)) detail = '3 in a row scored';
   if (result === null) {
     const corners = cornersResult(leg, stats);
     if (corners) {

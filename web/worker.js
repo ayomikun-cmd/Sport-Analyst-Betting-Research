@@ -48,7 +48,7 @@ import {
   slipStatus,
 } from './live.js';
 import { createPushHub } from './push.js';
-import { STREAK_LIMITS, formSide, isOpenBigMatch, streakRead } from './streak.js';
+import { STREAK_LIMITS, formSide, goalOrderFromEspn, isOpenBigMatch, isStreakMarket, streakRead } from './streak.js';
 
 const ESPN_BASE = 'https://site.api.espn.com/apis/site/v2/sports';
 const ODDS_BASE = 'https://api.the-odds-api.com/v4';
@@ -2864,7 +2864,7 @@ async function handleTipsters(request, env, pathname) {
     // The same daily cron settles the prediction ledger.
     const ledger = ledgerService(env);
     const ledgerSettled = ledger
-      ? await ledger.settle({ days: 10, forms: 40, cards: 60 }).catch((error) => {
+      ? await ledger.settle({ days: 10, forms: 40, cards: 60, goals: 60 }).catch((error) => {
           logError('Ledger settle failed:', error);
           return null;
         })
@@ -3230,7 +3230,8 @@ async function handleLiveSlip(url, env) {
         state: null,
         picks: [{ ...pick, status: 'unknown' }],
       };
-    const { state, markets } = await liveMatch(eventId, leg.kickoff);
+    const { state: found, markets } = await liveMatch(eventId, leg.kickoff);
+    const state = await withGoalOrder(found, [pick], leg);
     let stats = null;
     const cardLeg = String(leg.sourceSelection?.marketId) === CARD_MARKET_ID;
     if (
@@ -3486,8 +3487,9 @@ function pushHub(env) {
       });
     },
     snapshot: async (eventId, picks, previous) => {
-      const { state, markets } = await liveMatch(eventId, previous?.state?.kickoff || null);
-      if (!state) return null;
+      const { state: found, markets } = await liveMatch(eventId, previous?.state?.kickoff || null);
+      if (!found) return null;
+      const state = await withGoalOrder(found, picks);
       let stats = null;
       let events = [];
       if (apiFootballConfigured(env) && ['live', 'ht', 'ended'].includes(state.status)) {
@@ -3766,6 +3768,77 @@ async function ledgerCardsFor(env, fixture, options = {}) {
   return espnCardsFor(fixture, options).catch(() => null);
 }
 
+/** Every match ESPN covers on one day, with the goals in order. */
+async function espnAllMatches(dates, { fresh = false } = {}) {
+  const cacheKey = `espnall:${dates}${fresh ? ':fresh' : ''}`;
+  const cached = memoGet(cacheKey);
+  if (cached) return cached;
+  const res = await fetchWithTimeout(`${ESPN_BASE}/soccer/all/scoreboard?dates=${dates}&limit=500`, {
+    headers: { accept: 'application/json' },
+  });
+  if (!res.ok) throw new Error(`ESPN scoreboard ${res.status}`);
+  const events = (await res.json().catch(() => null))?.events || [];
+  memoSet(cacheKey, events, fresh ? 60_000 : 30 * 60_000);
+  return events;
+}
+
+/**
+ * The order the goals went in ("HHA"), for a three-in-a-row leg the score
+ * alone cannot settle. The match has to agree on kickoff, both teams and the
+ * score; anything less returns null and the leg stays unscored.
+ */
+export async function goalOrderFor(fixture, score, options = {}) {
+  const kickoff = Date.parse(fixture?.kickoff);
+  if (!Number.isFinite(kickoff) || !fixture.home || !fixture.away) return null;
+  // ESPN files a match under its American day, so a late game can sit under
+  // the day before.
+  for (const dates of [espnDay(kickoff), espnDay(kickoff - 86_400_000)]) {
+    const found = (await espnAllMatches(dates, options)).filter((event) => {
+      const comp = event.competitions?.[0];
+      const name = (role) => (comp?.competitors || []).find((side) => side.homeAway === role)?.team?.displayName;
+      return (
+        Math.abs(Date.parse(comp?.date || event.date) - kickoff) <= 3 * 3_600_000 &&
+        teamScore(name('home'), fixture.home) >= 2 &&
+        teamScore(name('away'), fixture.away) >= 2
+      );
+    });
+    const orders = found
+      .map(goalOrderFromEspn)
+      .filter(
+        (order) =>
+          order !== null &&
+          order.split('H').length - 1 === Number(score.home) &&
+          order.split('A').length - 1 === Number(score.away),
+      );
+    // Two matches that both fit (a men's and a women's game) prove nothing.
+    if (orders.length === 1) return orders[0];
+    if (found.length) return null;
+  }
+  return null;
+}
+
+/** Adds the goal order to a live state when a pick needs it. */
+async function withGoalOrder(state, picks, fixture = {}) {
+  if (!state?.regulation || !['live', 'ht', 'ended'].includes(state.status)) return state;
+  const needed = picks.some(
+    (pick) => isStreakMarket(pick?.selection?.marketId) && settleFromScore(pick.selection, state.regulation) === null,
+  );
+  if (!needed) return state;
+  const goals = await goalOrderFor(
+    {
+      kickoff: state.kickoff || fixture.kickoff,
+      home: state.home || fixture.home,
+      away: state.away || fixture.away,
+    },
+    state.regulation,
+    { fresh: true },
+  ).catch((error) => {
+    logError('Goal order lookup failed:', error);
+    return null;
+  });
+  return goals ? { ...state, regulation: { ...state.regulation, goals } } : state;
+}
+
 /** Won/lost for the card legs on a slip card, looked up only once the match
  * could have finished. Uses the same card-count source as the ledger. */
 async function handleCardResults(request, env) {
@@ -3827,6 +3900,7 @@ function ledgerService(env) {
     fetchResults: fetchSportyResults,
     fetchForm: ledgerFormAsOf,
     fetchCards: (fixture) => ledgerCardsFor(env, fixture),
+    fetchGoals: goalOrderFor,
   });
 }
 
@@ -6301,19 +6375,13 @@ function buildMarketOptions(event, tree, preference = 'any', profile = 'standard
       }
 
       // Only legs the track record and live tracker can settle from the score.
-      // "Three in a row" is the one exception, and only when asked for by name.
       const selection = {
         eventId: event.id.slice('sporty:'.length),
         marketId: market.id,
         specifier: market.specifier,
         outcomeId: outcome.id,
       };
-      if (
-        kind !== 'three-in-a-row' &&
-        kind !== 'both-teams-card' &&
-        settleFromScore(selection, { home: 0, away: 0 }) === null
-      )
-        continue;
+      if (kind !== 'both-teams-card' && settleFromScore(selection, { home: 0, away: 0 }) === null) continue;
 
       choices.push({
         event: event.name,

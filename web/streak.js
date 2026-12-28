@@ -88,3 +88,55 @@ export function streakRead(event, context = null) {
   }
   return { points: 0, note: null };
 }
+
+/* ------------------------------------------------------ settling a streak */
+
+/** SportyBet's streak markets: which side has to score three in a row. */
+const STREAK_SIDES = { 60020: ['H', 'A'], 60021: ['H'], 60022: ['A'] };
+
+export const isStreakMarket = (marketId) => Object.hasOwn(STREAK_SIDES, String(marketId));
+
+/** Did one side score three in a row? Null when only the goal order can tell. */
+function sideRun(side, score) {
+  const own = side === 'H' ? score.home : score.away;
+  const other = side === 'H' ? score.away : score.home;
+  if (own < 3) return false;
+  // The other side's goals split this side's goals into at most other + 1
+  // runs, so past two a run a three is certain whatever the order was.
+  if (own > 2 * (other + 1)) return true;
+  const order = String(score.goals || '');
+  const count = (letter) => order.split(letter).length - 1;
+  if (count('H') !== score.home || count('A') !== score.away) return null;
+  return order.includes(side.repeat(3));
+}
+
+/**
+ * Whether the run in a streak market happened, from a 90-minute score and,
+ * when it is needed, the goal order as letters ("HHA" is home, home, away).
+ * An order that does not add up to the score is ignored.
+ */
+export function streakHappened(marketId, score) {
+  const sides = STREAK_SIDES[String(marketId)];
+  if (!sides) return null;
+  const runs = sides.map((side) => sideRun(side, score));
+  if (runs.includes(true)) return true;
+  return runs.includes(null) ? null : false;
+}
+
+/** Goal order in regulation time from an ESPN scoreboard event. Null when the
+ * goals listed do not add up to ESPN's own score. */
+export function goalOrderFromEspn(event) {
+  const comp = event?.competitions?.[0];
+  const side = (role) => (comp?.competitors || []).find((row) => row.homeAway === role);
+  const home = side('home');
+  const away = side('away');
+  if (!home?.team?.id || !away?.team?.id) return null;
+  const letters = { [String(home.team.id)]: 'H', [String(away.team.id)]: 'A' };
+  // ESPN credits an own goal to the team it counts for.
+  const goals = (comp.details || []).filter((row) => row.scoringPlay && !row.shootout);
+  const order = goals.map((row) => letters[String(row.team?.id)] || '?');
+  const total = (letter) => order.filter((value) => value === letter).length;
+  if (total('H') !== Number(home.score) || total('A') !== Number(away.score)) return null;
+  // Added time at the end of 90 minutes is stamped 5400; extra time is later.
+  return order.filter((_, index) => Number(goals[index].clock?.value) <= 5400).join('');
+}

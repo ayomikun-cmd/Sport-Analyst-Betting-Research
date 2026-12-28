@@ -23,6 +23,7 @@
  */
 
 import { marketKey, marketLabel } from './public/market-name.js';
+import { isStreakMarket, streakHappened } from './streak.js';
 
 const KEY_PREFIX = 'sport-analyst:ledger';
 const DAYS_KEY = `${KEY_PREFIX}:days`;
@@ -60,7 +61,8 @@ function specifierNumber(specifier, name) {
 /**
  * Settles one SportyBet selection from a 90-minute score. Returns 'won',
  * 'lost', 'void' (a push or a draw-no-bet draw) or null for a market this
- * cannot settle from the score alone.
+ * cannot settle from the score alone. A streak market may also need the goal
+ * order, passed as score.goals.
  */
 export function settleFromScore(selection, score) {
   if (!selection || !score) return null;
@@ -104,6 +106,12 @@ export function settleFromScore(selection, score) {
       return asResult(yes(home > away && away === 0));
     case '34':
       return asResult(yes(away > home && home === 0));
+    case '60020':
+    case '60021':
+    case '60022': {
+      const happened = streakHappened(selection.marketId, { home, away, goals: score.goals });
+      return happened === null ? null : asResult(yes(happened));
+    }
     default:
       return null;
   }
@@ -404,7 +412,14 @@ export function marketRecord(rows, limit = 40) {
     .slice(0, limit);
 }
 
-export function createLedger({ store, fetchResults, fetchForm = null, fetchCards = null, now = () => Date.now() }) {
+export function createLedger({
+  store,
+  fetchResults,
+  fetchForm = null,
+  fetchCards = null,
+  fetchGoals = null,
+  now = () => Date.now(),
+}) {
   async function days() {
     return (await store.members(DAYS_KEY)).sort();
   }
@@ -468,13 +483,14 @@ export function createLedger({ store, fetchResults, fetchForm = null, fetchCards
      * Fetches results for finished days and form for logged fixtures.
      * days caps result-list lookups; forms caps form lookups.
      */
-    async settle({ days: dayBudget = 4, forms: formBudget = 0, cards: cardBudget = 4 } = {}) {
+    async settle({ days: dayBudget = 4, forms: formBudget = 0, cards: cardBudget = 4, goals: goalBudget = 10 } = {}) {
       const today = ledgerDay(now());
       const recent = (await days()).filter((day) => Date.parse(today) - Date.parse(day) <= LOOKBACK_DAYS * DAY_MS);
       let lookups = 0;
       let settled = 0;
       let formLookups = 0;
       let cardLookups = 0;
+      let goalLookups = 0;
       for (const day of recent) {
         const { entries, results } = await loadDay(day);
         let changed = false;
@@ -483,6 +499,8 @@ export function createLedger({ store, fetchResults, fetchForm = null, fetchCards
         // Card legs cannot settle from the score, so they wait for card counts,
         // whether the result list gives the score now or gave it earlier.
         const cardIds = new Set();
+        // A three-in-a-row leg may need the order the goals went in.
+        const streakLegs = new Map();
         for (const entry of entries) {
           for (const leg of entry.legs) {
             const id = leg.selection.eventId;
@@ -490,6 +508,9 @@ export function createLedger({ store, fetchResults, fetchForm = null, fetchCards
             const late = Date.parse(leg.kickoff) + SETTLE_AFTER_MS <= now();
             if (!results.events[id] && late) due.add(id);
             if (late && String(leg.selection.marketId) === '800508') cardIds.add(id);
+            if (late && isStreakMarket(leg.selection.marketId)) {
+              streakLegs.set(id, [...(streakLegs.get(id) || []), leg.selection]);
+            }
           }
         }
         if (due.size && lookups < dayBudget) {
@@ -523,6 +544,24 @@ export function createLedger({ store, fetchResults, fetchForm = null, fetchCards
             }
           }
         }
+        if (fetchGoals) {
+          for (const [id, selections] of streakLegs) {
+            const event = results.events[id];
+            if (!event || event.status === 'void' || event.goals) continue;
+            if (selections.every((selection) => settleFromScore(selection, event) !== null)) continue;
+            if (goalLookups >= goalBudget) break;
+            goalLookups += 1;
+            try {
+              const goals = await fetchGoals(fixtures.get(id), event);
+              if (goals) {
+                results.events[id] = { ...event, goals };
+                changed = true;
+              }
+            } catch {
+              // Source hiccup: try again on the next run.
+            }
+          }
+        }
         if (fetchForm) {
           for (const [id, fixture] of fixtures) {
             if (formLookups >= formBudget) break;
@@ -538,7 +577,7 @@ export function createLedger({ store, fetchResults, fetchForm = null, fetchCards
         }
         if (changed) await store.setJson(resultsKey(day), results);
       }
-      return { lookups, settled, formLookups, cardLookups };
+      return { lookups, settled, formLookups, cardLookups, goalLookups };
     },
 
     async rows() {
