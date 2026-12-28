@@ -24,6 +24,7 @@
  * probabilities, prices or edges. That is what keeps the research honest.
  */
 
+import { Buffer } from 'node:buffer';
 import { createTipsterService, monthStart, storeFromEnv } from './tipsters.js';
 import {
   EDIT_ID,
@@ -477,42 +478,61 @@ export const isVirtualGame = (event) => VIRTUAL_GAME.test(`${event?.leagueLabel 
 const isVirtualRow = (raw, league) =>
   isVirtualGame({ leagueLabel: league, name: `${raw.homeTeamName} vs ${raw.awayTeamName}` });
 
-/** Waits before asking SportyBet again for a list it did not really answer. */
-export const LIST_RETRY = { waits: [400, 1200, 2500] };
+/** Wait before asking SportyBet once more for a list that came back empty. */
+export const LIST_RETRY = { waits: [1200] };
+const RATE_LIMITED = 19411;
+const RATE_PAUSE_MS = 30_000;
+let pausedUntil = 0;
+
+/** SportyBet has asked for fewer requests. Every list waits it out. */
+class SportyLimitError extends Error {
+  constructor() {
+    super('SportyBet is limiting requests');
+    this.limited = true;
+  }
+}
+
+/** What to tell someone when a SportyBet list could not be read. */
+const listErrorText = (error) =>
+  error?.limited
+    ? 'SportyBet is limiting requests right now. Try again in a minute.'
+    : 'SportyBet could not be reached. Try again shortly.';
 
 /**
- * SportyBet sometimes answers a server with success and no list at all. Left
- * alone, that reads as "no games today". A refused or missing list is asked
- * for again and then fails; an empty one is asked for again, and fails only
- * when `expect` says there must be something on it.
+ * Reads one SportyBet list. Success with no list on it is not "no games": a
+ * limit is reported as one and never retried, and an empty list is asked for
+ * once more, then fails when `expect` says there must be something on it.
  */
-export async function readSportyList(request, { expect = false, waits = LIST_RETRY.waits } = {}) {
-  let problem;
-  for (let attempt = 0; ; attempt += 1) {
-    let empty = null;
-    try {
-      const res = await request();
-      if (!res.ok) throw new Error(`SportyBet ${res.status}`);
-      const payload = await res.json().catch(() => null);
-      const code = payload?.bizCode;
-      if (!payload?.data || (code !== undefined && Number(code) !== 10000)) {
-        throw new Error(
-          `SportyBet sent no list (code ${code ?? 'none'}, ${String(payload?.message || '').slice(0, 60)})`,
-        );
-      }
-      const { data } = payload;
-      if (Array.isArray(data) ? data.length : data.tournaments?.length) return data;
-      empty = data;
-      problem = new Error(`SportyBet sent an empty list (total ${data.totalNum ?? 'none'})`);
-    } catch (error) {
-      problem = error;
+export async function readSportyList(request, { expect = false } = {}) {
+  let empty = null;
+  for (let attempt = 0; attempt <= LIST_RETRY.waits.length; attempt += 1) {
+    if (attempt) await new Promise((resolve) => setTimeout(resolve, LIST_RETRY.waits[attempt - 1]));
+    if (Date.now() < pausedUntil) throw new SportyLimitError();
+    const res = await request();
+    if (!res.ok) throw new Error(`SportyBet ${res.status}`);
+    const payload = await res.json().catch(() => null);
+    const code = payload?.bizCode;
+    if (Number(code) === RATE_LIMITED) {
+      pausedUntil = Date.now() + RATE_PAUSE_MS;
+      throw new SportyLimitError();
     }
-    if (attempt >= waits.length || (empty && !expect && attempt >= 1)) {
-      if (empty && !expect) return empty;
-      throw problem;
+    if (!payload?.data || (code !== undefined && Number(code) !== 10000)) {
+      throw new Error(
+        `SportyBet sent no list (code ${code ?? 'none'}, ${String(payload?.message || '').slice(0, 60)})`,
+      );
     }
-    await new Promise((resolve) => setTimeout(resolve, waits[attempt]));
+    const { data } = payload;
+    if (Array.isArray(data) ? data.length : data.tournaments?.length) return data;
+    empty = data;
   }
+  if (expect) throw new Error(`SportyBet sent an empty list (total ${empty.totalNum ?? 'none'})`);
+  return empty;
+}
+
+/** Lets tests start without a pause or a saved list from the one before. */
+export function forgetSportyLists() {
+  pausedUntil = 0;
+  sharedLists.clear();
 }
 
 const UPCOMING_PAGE = 100;
@@ -527,8 +547,9 @@ const COMPETITIONS_PER_REQUEST = 20;
  * per-competition list, which is complete. That list ignores the time window,
  * so callers filter by kickoff. The first page must load; a later request that
  * fails is logged and skipped. `expect` marks a query that always has games,
- * so an empty answer is an error and not "no games". */
-export async function fetchSportyUpcoming(params, { expect = false } = {}) {
+ * so an empty answer is an error and not "no games". `onSkip` is called when part
+ * of the list could not be read. */
+export async function fetchSportyUpcoming(params, { expect = false, onSkip = null } = {}) {
   const read = (url, init = {}, options = {}) =>
     readSportyList(
       () => fetchWithTimeout(url, { ...init, headers: { ...SPORTYBET_HEADERS, ...init.headers } }),
@@ -537,6 +558,7 @@ export async function fetchSportyUpcoming(params, { expect = false } = {}) {
   const optional = (request) =>
     request.catch((error) => {
       logError('SportyBet match list request failed:', error);
+      onSkip?.();
       return null;
     });
   const readPage = (pageNum) => {
@@ -582,6 +604,109 @@ export async function fetchSportyUpcoming(params, { expect = false } = {}) {
   return [...matches.values()];
 }
 
+/* One saved list serves the planner, the draw finder and the NBA pages on every
+ * server, so a busy minute costs SportyBet one read and not one per visitor. */
+const SHARED_LISTS = {
+  football: { params: { marketId: PLAN_MARKETS.join(','), timeline: '168' }, keep: () => true },
+  nba: {
+    params: { sportId: 'sr:sport:2', marketId: '219,223', timeline: '168' },
+    keep: (raw) => raw.sport?.category?.tournament?.name === 'NBA',
+  },
+};
+const LIST_FRESH_MS = 5 * 60_000;
+/** An older list still beats none: codes are checked by SportyBet when made. */
+const LIST_USABLE_MS = 45 * 60_000;
+const sharedLists = new Map();
+
+const slimMatch = (raw) => {
+  const category = raw.sport?.category;
+  return {
+    eventId: raw.eventId,
+    estimateStartTime: raw.estimateStartTime,
+    homeTeamName: raw.homeTeamName,
+    awayTeamName: raw.awayTeamName,
+    status: raw.status,
+    matchStatus: raw.matchStatus,
+    sport: {
+      id: raw.sport?.id,
+      category: {
+        name: category?.name,
+        tournament: { id: category?.tournament?.id, name: category?.tournament?.name },
+      },
+    },
+    markets: (raw.markets || []).map((market) => ({
+      id: market.id,
+      status: market.status,
+      specifier: market.specifier,
+      desc: market.desc,
+      outcomes: (market.outcomes || []).map(({ id, odds, probability, isActive, desc }) => ({
+        id,
+        odds,
+        probability,
+        isActive,
+        desc,
+      })),
+    })),
+  };
+};
+
+const squeeze = async (value, Stream) =>
+  new Response(new Blob([value]).stream().pipeThrough(new Stream('gzip'))).arrayBuffer();
+const packList = async (raws) => Buffer.from(await squeeze(JSON.stringify(raws), CompressionStream)).toString('base64');
+const unpackList = async (packed) =>
+  JSON.parse(Buffer.from(await squeeze(Buffer.from(packed, 'base64'), DecompressionStream)).toString('utf8'));
+
+/** { at, raws } for the next seven days. Throws when there is nothing usable. */
+async function sportyList(env, name) {
+  const age = (list) => (list ? Date.now() - list.at : Infinity);
+  const held = sharedLists.get(name);
+  if (held?.loading) return held.loading;
+  if (age(held) < LIST_FRESH_MS) return held;
+  const loading = (async () => {
+    const store = storeFromEnv(env);
+    const storeKey = `sport-analyst:cache:list:v1:${name}`;
+    let best = held?.raws ? held : null;
+    const saved = store?.getJson ? await store.getJson(storeKey).catch(() => null) : null;
+    if (saved?.packed && age(saved) < age(best)) {
+      const raws = await unpackList(saved.packed).catch(() => null);
+      if (raws) best = { at: saved.at, raws };
+    }
+    if (age(best) < LIST_FRESH_MS) return best;
+    const { params, keep } = SHARED_LISTS[name];
+    let partial = false;
+    try {
+      const raws = (await fetchSportyUpcoming(params, { expect: true, onSkip: () => (partial = true) }))
+        .filter(keep)
+        .map(slimMatch);
+      const list = { at: Date.now(), raws };
+      if (partial) {
+        // Part of the list is worse than a slightly older whole one, and is
+        // never passed on to other servers.
+        if (age(best) < LIST_USABLE_MS) return best;
+        return { ...list, at: list.at - LIST_FRESH_MS + 30_000 };
+      }
+      if (store?.setJsonEx) {
+        await store
+          .setJsonEx(storeKey, { at: list.at, packed: await packList(raws) }, LIST_USABLE_MS / 1000)
+          .catch((error) => logError('Match list cache write failed:', error));
+      }
+      return list;
+    } catch (error) {
+      if (age(best) < LIST_USABLE_MS) return best;
+      throw error;
+    }
+  })();
+  sharedLists.set(name, { ...held, loading });
+  try {
+    const list = await loading;
+    sharedLists.set(name, list);
+    return list;
+  } catch (error) {
+    sharedLists.delete(name);
+    throw error;
+  }
+}
+
 async function fetchSportyBet(env, key) {
   const league = LEAGUES[key];
   if (!league || !league.sporty) return null;
@@ -606,7 +731,7 @@ export function lagosDay(ms = Date.now()) {
 /** Every priced football match SportyBet lists for one Lagos day, across all
  * competitions, not just the tracked leagues. A Tuesday can have one fixture
  * in the tracked leagues and well over a hundred on SportyBet. */
-async function fetchSportyFootballRange(startDay, endDay = startDay) {
+async function fetchSportyFootballRange(env, startDay, endDay = startDay) {
   const today = lagosDay();
   const start = startDay || today;
   const end = endDay || start;
@@ -624,7 +749,15 @@ async function fetchSportyFootballRange(startDay, endDay = startDay) {
   const window =
     start === today && end === today ? { todayGames: 'true' } : { timeline: String(Math.min(hours, 24 * 7)) };
   const events = [];
-  for (const raw of await fetchSportyUpcoming({ marketId: '1', ...window }, { expect: hours >= SURE_HOURS })) {
+  const raws = await fetchSportyUpcoming({ marketId: '1', ...window }, { expect: hours >= SURE_HOURS }).catch(
+    async (error) => {
+      // The list the planner saved minutes ago still has these games.
+      const saved = await sportyList(env, 'football').catch(() => null);
+      if (!saved) throw error;
+      return saved.raws;
+    },
+  );
+  for (const raw of raws) {
     const category = raw.sport?.category;
     const label = [category?.name, category?.tournament?.name].filter(Boolean).join(' · ') || null;
     const event = normaliseSportyEvent(raw, null, label);
@@ -3012,7 +3145,14 @@ async function handleTipsters(request, env, pathname) {
           return null;
         })
       : null;
-    return json({ ...(await service.refreshAll()), ledger: ledgerSettled, edits: editsSettled, draws: drawsLogged });
+    const refreshed = await service.refreshAll();
+    return json({
+      ...refreshed,
+      ledger: ledgerSettled,
+      edits: editsSettled,
+      draws: drawsLogged,
+      resultDays: await collectMissingResults(env),
+    });
   }
   if (request.method === 'GET' && !rest) return json({ tipsters: await service.list(), monthStart: monthStart() });
   if (request.method === 'GET') {
@@ -3704,9 +3844,7 @@ export async function fetchSportyResults(startMs, endMs, wanted = new Set()) {
     url.searchParams.set('sportId', 'sr:sport:1');
     url.searchParams.set('startTime', String(startMs));
     url.searchParams.set('endTime', String(endMs));
-    const data = await readSportyList(() => fetchWithTimeout(url.toString(), { headers: SPORTYBET_HEADERS }), {
-      waits: LIST_RETRY.waits.slice(0, 1),
-    });
+    const data = await readSportyList(() => fetchWithTimeout(url.toString(), { headers: SPORTYBET_HEADERS }));
     const events = (data.tournaments || []).flatMap((tournament) => tournament.events || []);
     for (const event of events) {
       found.push(event);
@@ -6928,7 +7066,7 @@ async function buildAcrossSports({
   let candidates = primary.candidates;
   if (allSports) {
     // SportyBet's own NBA prices can go on a code; ESPN's cannot.
-    const native = await nbaCandidates(startDay, endDay).catch(() => null);
+    const native = await nbaCandidates(env, startDay, endDay).catch(() => null);
     if (native?.rows.length) {
       candidates = [...candidates.filter((row) => !String(row.eventId).startsWith('espn:nba:')), ...native.rows];
     }
@@ -7345,7 +7483,7 @@ async function handleBuild(request, env) {
       return json({ error: `Unsupported build sport "${requestedSport}"` }, 400);
     }
     if (buildSport === 'nba') {
-      const nba = await buildNbaSlip({ startDay, endDay, target, legs, excludedEventIds });
+      const nba = await buildNbaSlip({ env, startDay, endDay, target, legs, excludedEventIds });
       if (nba) return json(nba.body, nba.status);
     }
     return buildAcrossSports({
@@ -7421,19 +7559,10 @@ async function nbaSchedule(startDay, endDay) {
   return { games: loaded.flatMap((payload) => readNbaGames(payload)), complete: loaded.every(Boolean) };
 }
 
-/** NBA games SportyBet has on sale now. */
-async function sportyNbaGames(hours) {
-  const raws = await fetchSportyUpcoming(
-    {
-      sportId: 'sr:sport:2',
-      marketId: '219,223',
-      timeline: String(Math.min(Math.max(hours, 1), 168)),
-    },
-    { expect: hours >= SURE_HOURS },
-  );
-  return raws.filter(
-    (raw) => raw.sport?.category?.tournament?.name === 'NBA' && Number(raw.estimateStartTime) > Date.now() + 5 * 60_000,
-  );
+/** NBA games SportyBet has on sale now, and when the list was read. */
+async function sportyNbaGames(env) {
+  const { at, raws } = await sportyList(env, 'nba');
+  return { at, raws: raws.filter((raw) => Number(raw.estimateStartTime) > Date.now() + 5 * 60_000) };
 }
 
 const NBA_MORNING_MS = 8 * 60 * 60_000;
@@ -7441,11 +7570,11 @@ const lagosMidnight = (day) => Date.parse(`${day}T00:00:00Z`) - LAGOS_OFFSET_MS;
 
 /** Checked picks for every NBA game on sale. "Tonight" in Lagos runs into the
  * next morning, so a day's games are those before 8am the day after. */
-async function nbaCandidates(startDay, endDay) {
+async function nbaCandidates(env, startDay, endDay) {
   const from = startDay === lagosDay() ? Date.now() : lagosMidnight(startDay) + NBA_MORNING_MS;
   const to = lagosMidnight(endDay) + 86_400_000 + NBA_MORNING_MS;
-  const [raws, schedule, injuries] = await Promise.all([
-    sportyNbaGames(Math.ceil((to - Date.now()) / 3_600_000)),
+  const [{ at, raws }, schedule, injuries] = await Promise.all([
+    sportyNbaGames(env),
     nbaSchedule(startDay, addIsoDays(endDay, 1)),
     espnNba('injuries', 15 * 60_000)
       .then(readNbaInjuries)
@@ -7479,7 +7608,7 @@ async function nbaCandidates(startDay, endDay) {
       market: option.market,
       pick: option.pick,
       price: option.odds,
-      oddsUpdated: new Date().toISOString(),
+      oddsUpdated: new Date(at).toISOString(),
       fair: Number((option.chance * 100).toFixed(1)),
       probabilityType: second ? `lowest of SportyBet and ${second.book}` : 'SportyBet price only',
       marketRole: 'core',
@@ -7503,10 +7632,10 @@ async function nbaCandidates(startDay, endDay) {
 
 /** An NBA slip with its own SportyBet code. Null when SportyBet has no NBA
  * game open, so the caller can fall back to other bookmakers' prices. */
-async function buildNbaSlip({ startDay, endDay, target, legs, excludedEventIds }) {
+async function buildNbaSlip({ env, startDay, endDay, target, legs, excludedEventIds }) {
   let found;
   try {
-    found = await nbaCandidates(startDay, endDay);
+    found = await nbaCandidates(env, startDay, endDay);
   } catch (error) {
     logError('NBA prices failed:', error);
     return null;
@@ -7585,11 +7714,11 @@ async function buildNbaSlip({ startDay, endDay, target, legs, excludedEventIds }
 }
 
 /** Which scheduled NBA games SportyBet has opened. */
-async function handleGamesOpen() {
+async function handleGamesOpen(env) {
   const startDay = lagosDay();
   const endDay = addIsoDays(startDay, 2);
   try {
-    const [raws, schedule] = await Promise.all([sportyNbaGames(80), nbaSchedule(startDay, endDay)]);
+    const [{ raws }, schedule] = await Promise.all([sportyNbaGames(env), nbaSchedule(startDay, endDay)]);
     const open = raws.map((raw) => ({
       home: raw.homeTeamName,
       away: raw.awayTeamName,
@@ -7606,7 +7735,7 @@ async function handleGamesOpen() {
     return json({ sport: 'NBA', games, open: games.filter((game) => game.open).length, complete: schedule.complete });
   } catch (error) {
     logError('Games-open check failed:', error);
-    return json({ error: 'The NBA schedule could not be checked. Try again shortly.' }, 502);
+    return json({ error: listErrorText(error) }, 502);
   }
 }
 
@@ -7615,58 +7744,66 @@ async function handleGamesOpen() {
 const RESULT_DAYS = 28;
 const RESULT_TTL_SECONDS = 40 * 86_400;
 
-/** Every finished match on one Lagos day, from SportyBet's own results. */
-async function resultsForDay(env, day) {
+const resultsKey = (day) => `sport-analyst:cache:results:v1:${day}`;
+
+/** Saved results for one Lagos day, or null when they were never collected. */
+async function savedResults(env, day) {
   const cacheKey = `results:${day}`;
   const held = memoGet(cacheKey);
   if (held) return held;
   const store = storeFromEnv(env);
-  const storeKey = `sport-analyst:cache:results:v1:${day}`;
-  const shared = store?.getJson ? await store.getJson(storeKey).catch(() => null) : null;
-  if (Array.isArray(shared)) {
-    memoSet(cacheKey, shared, 6 * 60 * 60_000);
-    return shared;
-  }
+  const rows = store?.getJson ? await store.getJson(resultsKey(day)).catch(() => null) : null;
+  if (!Array.isArray(rows)) return null;
+  memoSet(cacheKey, rows, 6 * 60 * 60_000);
+  return rows;
+}
+
+/** Collects one day of finished matches from SportyBet's own results. */
+async function collectResults(env, day) {
   const start = Date.parse(`${day}T00:00:00Z`) - LAGOS_OFFSET_MS;
   const events = await fetchSportyResults(start, start + 86_400_000);
   const rows = resultRows(events).filter((row) => !THIN_COMPETITION.test(row[4]));
   if (!rows.length) throw new Error(`SportyBet sent no results for ${day}`);
-  memoSet(cacheKey, rows, 6 * 60 * 60_000);
-  // Late games can finish and be entered hours after midnight, so a day is
-  // only kept for good once it is well past.
-  const settled = Date.now() - (start + 86_400_000) > 12 * 60 * 60_000;
-  if (store?.setJsonEx && rows.length) {
-    await store
-      .setJsonEx(storeKey, rows, settled ? RESULT_TTL_SECONDS : 3 * 60 * 60)
-      .catch((error) => logError('Results cache write failed:', error));
-  }
-  return rows;
+  memoSet(`results:${day}`, rows, 6 * 60 * 60_000);
+  const store = storeFromEnv(env);
+  if (store?.setJsonEx) await store.setJsonEx(resultsKey(day), rows, RESULT_TTL_SECONDS);
 }
 
-/** Recent form for every league SportyBet covers, however small. */
-async function recentFormBook(env) {
+const formDays = () => {
   const today = lagosDay();
-  const days = Array.from({ length: RESULT_DAYS }, (_, index) => addIsoDays(today, -(index + 1)));
-  let failed = 0;
-  const rows = await mapLimit(days, 6, (day) =>
-    resultsForDay(env, day).catch((error) => {
-      failed += 1;
-      if (failed === 1) logError('Past results failed:', error);
-      return [];
-    }),
-  );
-  return { book: formBook(rows), matches: rows.flat().length, failed };
+  return Array.from({ length: RESULT_DAYS }, (_, index) => addIsoDays(today, -(index + 1)));
+};
+
+/** The daily job collects a few missing days, slowly. Reading four weeks at
+ * once takes over 90 requests, which is what made SportyBet limit the site. */
+const RESULT_DAYS_A_RUN = 6;
+async function collectMissingResults(env, pauseMs = 3000) {
+  let collected = 0;
+  for (const day of formDays()) {
+    if (collected >= RESULT_DAYS_A_RUN) break;
+    if (await savedResults(env, day)) continue;
+    if (collected) await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    try {
+      await collectResults(env, day);
+      collected += 1;
+    } catch (error) {
+      logError('Past results failed:', error);
+      break;
+    }
+  }
+  return collected;
+}
+
+/** Recent form for every league SportyBet covers, from the days collected so
+ * far. Background only, so nobody waits for it. */
+async function recentFormBook(env) {
+  const rows = (await mapLimit(formDays(), 6, (day) => savedResults(env, day))).filter(Boolean);
+  return { book: formBook(rows), matches: rows.flat().length, days: rows.length };
 }
 
 /** Every draw on sale from startDay to endDay, likeliest first. */
-async function drawPool(startDay, endDay) {
-  const dayEnd = Date.parse(`${endDay}T00:00:00Z`) - LAGOS_OFFSET_MS + 86_400_000;
-  const hours = Math.ceil((dayEnd - Date.now()) / 3_600_000);
-  if (!(hours > 0)) return [];
-  const raws = await fetchSportyUpcoming(
-    { marketId: '1,18', timeline: String(Math.min(hours, 168)) },
-    { expect: hours >= SURE_HOURS },
-  );
+async function drawPool(env, startDay, endDay) {
+  const { at, raws } = await sportyList(env, 'football');
   const soon = Date.now() + 5 * 60_000;
   const options = [];
   for (const raw of raws) {
@@ -7677,7 +7814,7 @@ async function drawPool(startDay, endDay) {
     // Small leagues stay in: that is where draws are priced likeliest.
     if (THIN_COMPETITION.test(league) || isVirtualRow(raw, league)) continue;
     const option = drawOption(raw, league);
-    if (option) options.push(option);
+    if (option) options.push({ ...option, at });
   }
   return rankDraws(options);
 }
@@ -7694,7 +7831,7 @@ const drawPick = (option, extra = {}) => ({
   market: '1X2',
   pick: 'Draw',
   price: option.odds,
-  oddsUpdated: new Date().toISOString(),
+  oddsUpdated: new Date(option.at).toISOString(),
   fair: Number((option.chance * 100).toFixed(1)),
   probabilityType: 'de-vigged probability',
   sportySelection: { eventId: option.eventId, marketId: '1', specifier: null, outcomeId: '2' },
@@ -7723,10 +7860,10 @@ const DRAWS_LOGGED = 20;
 async function buildDrawSlip({ env, startDay, endDay, legs, target, minChance, excludedEventIds }) {
   let pool;
   try {
-    pool = await drawPool(startDay, endDay);
+    pool = await drawPool(env, startDay, endDay);
   } catch (error) {
     logError('Draw prices failed:', error);
-    return { status: 502, body: { error: 'SportyBet could not be reached. Try again shortly.' } };
+    return { status: 502, body: { error: listErrorText(error) } };
   }
   const excluded = new Set([...excludedEventIds].map((id) => id.replace(/^sporty:/, '')));
   const options = pool.filter(
@@ -7810,8 +7947,8 @@ async function buildDrawSlip({ env, startDay, endDay, legs, target, minChance, e
   const average = picks.reduce((total, pick) => total + pick.fair, 0) / picks.length;
   const reachedTarget = legs ? chosen.length >= Math.min(legs, DRAW_LIMITS.maxLegs) : worth.odds >= target;
   const formNote = form.matches
-    ? `Recent results come from ${form.matches.toLocaleString('en')} matches in the last ${RESULT_DAYS} days and are background only: in a test on 38,733 past matches, picking teams that had been drawing did no better than chance, while the bookmaker's draw price held up.`
-    : 'Recent results could not be read, so only the prices are shown.';
+    ? `Recent results come from ${form.matches.toLocaleString('en')} matches on ${form.days} of the last ${RESULT_DAYS} days and are background only: in a test on 38,733 past matches, picking teams that had been drawing did no better than chance, while the bookmaker's draw price held up.`
+    : 'Recent results have not been collected yet, so only the prices are shown. They are background only: in a test on 38,733 past matches they did not improve the picks.';
   return {
     status: 200,
     body: {
@@ -7848,7 +7985,7 @@ async function buildDrawSlip({ env, startDay, endDay, legs, target, minChance, e
  * the finder is judged on every day and not only the days it was used. */
 async function logDailyDraws(env) {
   const day = lagosDay();
-  const options = (await drawPool(day, day)).slice(0, DRAWS_LOGGED);
+  const options = (await drawPool(env, day, day)).slice(0, DRAWS_LOGGED);
   if (!options.length) return 0;
   await recordToLedger(env, {
     source: 'draws-daily',
@@ -7942,16 +8079,10 @@ const PLAN_MIN_COVERED = 30;
 
 /** Every usable pick in the window, with the team news already read. */
 async function planPool(env, startDay, endDay) {
-  const cacheKey = `plan:${startDay}:${endDay}`;
+  const { at, raws } = await sportyList(env, 'football');
+  const cacheKey = `plan:${at}:${startDay}:${endDay}`;
   const cached = memoGet(cacheKey);
   if (cached) return cached;
-  const dayEnd = Date.parse(`${endDay}T00:00:00Z`) - LAGOS_OFFSET_MS + 86_400_000;
-  const hours = Math.ceil((dayEnd - Date.now()) / 3_600_000);
-  if (!(hours > 0)) return { games: 0, options: [], covered: false };
-  const raws = await fetchSportyUpcoming(
-    { marketId: PLAN_MARKETS.join(','), timeline: String(Math.min(hours, 168)) },
-    { expect: hours >= SURE_HOURS },
-  );
   const soon = Date.now() + 10 * 60_000;
   const games = [];
   for (const raw of raws) {
@@ -8074,7 +8205,7 @@ async function handlePlan(request, env) {
     pool = await planPool(env, startDay, endDay);
   } catch (error) {
     logError('Plan prices failed:', error);
-    return json({ error: 'SportyBet could not be reached. Try again shortly.' }, 502);
+    return json({ error: listErrorText(error) }, 502);
   }
   const options = pool.options.filter((row) => !excluded.has(row.sportySelection.eventId));
   const search = (wanted, minChance) => fewestGames(slipsForPayout(options, wanted, { plan, minChance }));
@@ -8289,7 +8420,7 @@ async function buildFootballSlip({
   let wide = [];
   let wideFailed = false;
   try {
-    wide = (await fetchSportyFootballRange(startDay, endDay)).filter(bookable);
+    wide = (await fetchSportyFootballRange(env, startDay, endDay)).filter(bookable);
   } catch (error) {
     wideFailed = true;
     logError('SportyBet wide football feed failed:', error);
@@ -11123,7 +11254,7 @@ async function route(request, env) {
   if (pathname === '/api/build' && request.method === 'POST') return handleBuild(request, env);
   if (pathname === '/api/plan' && request.method === 'POST') return handlePlan(request, env);
   if (pathname === '/api/plan/code' && request.method === 'POST') return handlePlanCode(request, env);
-  if (pathname === '/api/games-open' && request.method === 'GET') return handleGamesOpen();
+  if (pathname === '/api/games-open' && request.method === 'GET') return handleGamesOpen(env);
   if (pathname === '/api/slips/check' && request.method === 'POST') return handleSlipsCheck(request, env);
   if (pathname === '/api/card-results' && request.method === 'POST') return handleCardResults(request, env);
   if (pathname === '/api/rebuild' && request.method === 'POST') return handleRebuild(request);

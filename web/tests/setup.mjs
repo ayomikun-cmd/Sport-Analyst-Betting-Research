@@ -2,4 +2,4 @@
 // seconds in the app and nothing here.
 import { LIST_RETRY } from '../worker.js';
 
-LIST_RETRY.waits = [0, 0, 0];
+LIST_RETRY.waits = [0];
