@@ -9694,6 +9694,39 @@ async function handlePublicConvert(request, fromRaw, toRaw, codeRaw, wantsJson, 
 async function handleDebugSporty(url) {
   const id = url.searchParams.get('eventId') || 'sr:match:72897482';
   const target = `${SPORTYBET_BASE}/event?productId=3&eventId=${encodeURIComponent(id)}`;
+  if (url.searchParams.get('mode') === 'rate') {
+    const count = Math.min(20, Number(url.searchParams.get('count')) || 6);
+    const gap = Number(url.searchParams.get('gap')) || 0;
+    const results = [];
+    for (let i = 0; i < count; i += 1) {
+      const started = Date.now();
+      try {
+        const res = await fetch(target, {
+          headers: { ...SPORTYBET_HEADERS },
+          signal: AbortSignal.timeout(12_000),
+        });
+        const text = await res.text();
+        let parsed = null;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          parsed = null;
+        }
+        results.push({
+          i,
+          status: res.status,
+          ms: Date.now() - started,
+          bizCode: parsed?.bizCode ?? null,
+          markets: Array.isArray(parsed?.data?.markets) ? parsed.data.markets.length : null,
+          message: (parsed?.message || '').slice(0, 60),
+        });
+      } catch (error) {
+        results.push({ i, error: String(error?.message || error) });
+      }
+      if (gap) await new Promise((resolve) => setTimeout(resolve, gap));
+    }
+    return json({ id, count, gap, results });
+  }
   const variants = [
     ['current', { ...SPORTYBET_HEADERS }],
     [
