@@ -477,6 +477,44 @@ export const isVirtualGame = (event) => VIRTUAL_GAME.test(`${event?.leagueLabel 
 const isVirtualRow = (raw, league) =>
   isVirtualGame({ leagueLabel: league, name: `${raw.homeTeamName} vs ${raw.awayTeamName}` });
 
+/** Waits before asking SportyBet again for a list it did not really answer. */
+export const LIST_RETRY = { waits: [400, 1200, 2500] };
+
+/**
+ * SportyBet sometimes answers a server with success and no list at all. Left
+ * alone, that reads as "no games today". A refused or missing list is asked
+ * for again and then fails; an empty one is asked for again, and fails only
+ * when `expect` says there must be something on it.
+ */
+export async function readSportyList(request, { expect = false, waits = LIST_RETRY.waits } = {}) {
+  let problem;
+  for (let attempt = 0; ; attempt += 1) {
+    let empty = null;
+    try {
+      const res = await request();
+      if (!res.ok) throw new Error(`SportyBet ${res.status}`);
+      const payload = await res.json().catch(() => null);
+      const code = payload?.bizCode;
+      if (!payload?.data || (code !== undefined && Number(code) !== 10000)) {
+        throw new Error(
+          `SportyBet sent no list (code ${code ?? 'none'}, ${String(payload?.message || '').slice(0, 60)})`,
+        );
+      }
+      const { data } = payload;
+      if (Array.isArray(data) ? data.length : data.tournaments?.length) return data;
+      empty = data;
+      problem = new Error(`SportyBet sent an empty list (total ${data.totalNum ?? 'none'})`);
+    } catch (error) {
+      problem = error;
+    }
+    if (attempt >= waits.length || (empty && !expect && attempt >= 1)) {
+      if (empty && !expect) return empty;
+      throw problem;
+    }
+    await new Promise((resolve) => setTimeout(resolve, waits[attempt]));
+  }
+}
+
 const UPCOMING_PAGE = 100;
 const UPCOMING_MAX_PAGES = 8;
 const COMPETITIONS_PER_REQUEST = 20;
@@ -488,13 +526,14 @@ const COMPETITIONS_PER_REQUEST = 20;
  * matches are missing every competition on it is read again from the
  * per-competition list, which is complete. That list ignores the time window,
  * so callers filter by kickoff. The first page must load; a later request that
- * fails is logged and skipped. */
-export async function fetchSportyUpcoming(params) {
-  const read = async (url, init = {}) => {
-    const res = await fetchWithTimeout(url, { ...init, headers: { ...SPORTYBET_HEADERS, ...init.headers } });
-    if (!res.ok) throw new Error(`SportyBet ${res.status}`);
-    return (await res.json())?.data;
-  };
+ * fails is logged and skipped. `expect` marks a query that always has games,
+ * so an empty answer is an error and not "no games". */
+export async function fetchSportyUpcoming(params, { expect = false } = {}) {
+  const read = (url, init = {}, options = {}) =>
+    readSportyList(
+      () => fetchWithTimeout(url, { ...init, headers: { ...SPORTYBET_HEADERS, ...init.headers } }),
+      options,
+    );
   const optional = (request) =>
     request.catch((error) => {
       logError('SportyBet match list request failed:', error);
@@ -504,7 +543,7 @@ export async function fetchSportyUpcoming(params) {
     const url = new URL(`${SPORTYBET_BASE}/pcUpcomingEvents`);
     const query = { sportId: 'sr:sport:1', option: '1', ...params, pageSize: UPCOMING_PAGE, pageNum };
     for (const [name, value] of Object.entries(query)) url.searchParams.set(name, String(value));
-    return read(url.toString());
+    return read(url.toString(), {}, { expect: pageNum === 1 && expect });
   };
   const readCompetitions = (ids) =>
     read(`${SPORTYBET_BASE}/pcEvents`, {
@@ -558,6 +597,8 @@ async function fetchSportyBet(env, key) {
 
 // Nigerian punters mean Lagos time (UTC+1, no daylight saving) by "today".
 const LAGOS_OFFSET_MS = 60 * 60 * 1000;
+/** SportyBet has never had a window this long with no football in it. */
+const SURE_HOURS = 6;
 export function lagosDay(ms = Date.now()) {
   return new Date(ms + LAGOS_OFFSET_MS).toISOString().slice(0, 10);
 }
@@ -583,7 +624,7 @@ async function fetchSportyFootballRange(startDay, endDay = startDay) {
   const window =
     start === today && end === today ? { todayGames: 'true' } : { timeline: String(Math.min(hours, 24 * 7)) };
   const events = [];
-  for (const raw of await fetchSportyUpcoming({ marketId: '1', ...window })) {
+  for (const raw of await fetchSportyUpcoming({ marketId: '1', ...window }, { expect: hours >= SURE_HOURS })) {
     const category = raw.sport?.category;
     const label = [category?.name, category?.tournament?.name].filter(Boolean).join(' · ') || null;
     const event = normaliseSportyEvent(raw, null, label);
@@ -3663,9 +3704,9 @@ export async function fetchSportyResults(startMs, endMs, wanted = new Set()) {
     url.searchParams.set('sportId', 'sr:sport:1');
     url.searchParams.set('startTime', String(startMs));
     url.searchParams.set('endTime', String(endMs));
-    const res = await fetchWithTimeout(url.toString(), { headers: SPORTYBET_HEADERS });
-    if (!res.ok) throw new Error(`SportyBet results ${res.status}`);
-    const data = (await res.json().catch(() => null))?.data || {};
+    const data = await readSportyList(() => fetchWithTimeout(url.toString(), { headers: SPORTYBET_HEADERS }), {
+      waits: LIST_RETRY.waits.slice(0, 1),
+    });
     const events = (data.tournaments || []).flatMap((tournament) => tournament.events || []);
     for (const event of events) {
       found.push(event);
@@ -7382,11 +7423,14 @@ async function nbaSchedule(startDay, endDay) {
 
 /** NBA games SportyBet has on sale now. */
 async function sportyNbaGames(hours) {
-  const raws = await fetchSportyUpcoming({
-    sportId: 'sr:sport:2',
-    marketId: '219,223',
-    timeline: String(Math.min(Math.max(hours, 1), 168)),
-  });
+  const raws = await fetchSportyUpcoming(
+    {
+      sportId: 'sr:sport:2',
+      marketId: '219,223',
+      timeline: String(Math.min(Math.max(hours, 1), 168)),
+    },
+    { expect: hours >= SURE_HOURS },
+  );
   return raws.filter(
     (raw) => raw.sport?.category?.tournament?.name === 'NBA' && Number(raw.estimateStartTime) > Date.now() + 5 * 60_000,
   );
@@ -7586,6 +7630,7 @@ async function resultsForDay(env, day) {
   const start = Date.parse(`${day}T00:00:00Z`) - LAGOS_OFFSET_MS;
   const events = await fetchSportyResults(start, start + 86_400_000);
   const rows = resultRows(events).filter((row) => !THIN_COMPETITION.test(row[4]));
+  if (!rows.length) throw new Error(`SportyBet sent no results for ${day}`);
   memoSet(cacheKey, rows, 6 * 60 * 60_000);
   // Late games can finish and be entered hours after midnight, so a day is
   // only kept for good once it is well past.
@@ -7618,7 +7663,10 @@ async function drawPool(startDay, endDay) {
   const dayEnd = Date.parse(`${endDay}T00:00:00Z`) - LAGOS_OFFSET_MS + 86_400_000;
   const hours = Math.ceil((dayEnd - Date.now()) / 3_600_000);
   if (!(hours > 0)) return [];
-  const raws = await fetchSportyUpcoming({ marketId: '1,18', timeline: String(Math.min(hours, 168)) });
+  const raws = await fetchSportyUpcoming(
+    { marketId: '1,18', timeline: String(Math.min(hours, 168)) },
+    { expect: hours >= SURE_HOURS },
+  );
   const soon = Date.now() + 5 * 60_000;
   const options = [];
   for (const raw of raws) {
@@ -7900,7 +7948,10 @@ async function planPool(env, startDay, endDay) {
   const dayEnd = Date.parse(`${endDay}T00:00:00Z`) - LAGOS_OFFSET_MS + 86_400_000;
   const hours = Math.ceil((dayEnd - Date.now()) / 3_600_000);
   if (!(hours > 0)) return { games: 0, options: [], covered: false };
-  const raws = await fetchSportyUpcoming({ marketId: PLAN_MARKETS.join(','), timeline: String(Math.min(hours, 168)) });
+  const raws = await fetchSportyUpcoming(
+    { marketId: PLAN_MARKETS.join(','), timeline: String(Math.min(hours, 168)) },
+    { expect: hours >= SURE_HOURS },
+  );
   const soon = Date.now() + 10 * 60_000;
   const games = [];
   for (const raw of raws) {
@@ -8236,9 +8287,11 @@ async function buildFootballSlip({
 }) {
   // The wide SportyBet feed covers the complete date window in one bounded scan.
   let wide = [];
+  let wideFailed = false;
   try {
     wide = (await fetchSportyFootballRange(startDay, endDay)).filter(bookable);
   } catch (error) {
+    wideFailed = true;
     logError('SportyBet wide football feed failed:', error);
   }
   let tracked = [];
@@ -8278,6 +8331,12 @@ async function buildFootballSlip({
   if (!pool.length) {
     const when = startDay === endDay ? startDay : `${startDay} through ${endDay}`;
     const scope = leagueTokens.length ? ` in ${leagueTokens.join(', ')}` : '';
+    if (wideFailed) {
+      return {
+        status: 502,
+        body: { error: `SportyBet did not send its match list${scope} from ${when}. Try again in a moment.` },
+      };
+    }
     return {
       status: 404,
       body: { error: `No football fixtures left to book${scope} from ${when}. Try a later date.` },
