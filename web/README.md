@@ -227,7 +227,8 @@ public/style.css       red/black theme, motion, layout
 public/app.js          client logic: feed, days, research, slip, build
 public/img/logo.svg    the shield mark
 migrations/            SQL schema for the planned manual tipster feed
-scripts/               Node dev server, Groq key checks and setup helpers
+scripts/               Node dev server, Groq key checks, slip-history import and setup helpers
+slip-history.json      codes added to the builder track record by scripts/import-slip-history.mjs
 vercel-proxy.js        Vercel routing adapter for the API routes
 vercel-rate-limit.js   Upstash Redis rate limiters
 web/                   the Worker build published from this repo
