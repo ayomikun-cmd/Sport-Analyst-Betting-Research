@@ -158,6 +158,12 @@ other statistics markets are never picked: SportyBet's results carry only
 scores. The one exception is "three in a row", used only when asked for by
 name; it shows as unknown in the tracker.
 
+**3 goals in a row: No** takes the any-team market first, reads the closest
+games before one-sided ones, and leaves out two big clubs meeting. Smaller clubs
+meeting in La Liga or Serie A, and big clubs averaging 1.2 goals or fewer, move
+up the list; big clubs averaging 2.2 or more move down. The chance shown is
+always the book's. The reasons are in `docs/research/betting-notes.md`.
+
 ### Live tracker
 
 The **Live** section follows a booking code in play: score, minute, each pick
@@ -215,6 +221,7 @@ Vercel's environment variables, not in GitHub.
 ```
 worker.js              Worker routes, feed adapters, calculations, prompts
 edit.js                Edit my code: value swaps, likely picks only, target odds, old-vs-new scorecard
+streak.js              rules for choosing "3 goals in a row: No" games
 public/index.html      the app shell
 public/style.css       red/black theme, motion, layout
 public/app.js          client logic: feed, days, research, slip, build
