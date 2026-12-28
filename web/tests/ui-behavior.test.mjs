@@ -171,3 +171,78 @@ test('Ask conversations retain slip context locally without provider selection d
   assert.equal(conversation.messages[1].split.groups[0].bookingCode.url, '/go/sportybet/SPLIT123');
   assert.equal(askConversationTitle(conversation.messages), 'Build a mixed-sport slip');
 });
+
+test('saved Ask conversations keep a multi-code slip that matches its codes', () => {
+  const picks = Array.from({ length: 41 }, (_, index) => ({
+    eventId: `sporty:sr:match:${9000 + index}`,
+    event: `Game ${index + 1} Home vs Game ${index + 1} Away`,
+    league: 'Test League',
+    market: 'Any Team To Score 3 or More Goals in a Row',
+    pick: 'No',
+    price: 1.15,
+    fair: 82.6,
+    sportySelection: { eventId: `sr:match:${9000 + index}`, marketId: '60020', outcomeId: '76' },
+  }));
+  const saved = serializeAskConversations([
+    {
+      id: 'chat-split-slip',
+      title: '50 game streak slip',
+      updatedAt: '2026-12-28T20:00:00.000Z',
+      sport: 'football',
+      marketPreference: 'three-in-a-row-no',
+      messages: [
+        { role: 'user', content: 'Build a 50 game slip, any team to score 3 goals in a row No' },
+        {
+          role: 'assistant',
+          content: 'I built a 40-game football slip.',
+          build: {
+            target: 269.93,
+            legsRequested: 50,
+            marketLabel: 'Any Team To Score 3 or More Goals in a Row',
+            marketPreference: 'three-in-a-row-no',
+            startDay: '2026-12-28',
+            endDay: '2026-12-31',
+            combined: 269.93,
+            winChance: 0.04,
+            reachedTarget: true,
+            bookingCode: { code: 'SPLIT1' },
+            bookingCodes: [
+              { code: 'SPLIT1', url: 'https://unsafe.example/', legs: 40, combined: 269.93 },
+              { code: 'SPLIT2', url: 'https://unsafe.example/', legs: 1, combined: 1.15 },
+            ],
+            bookingCodeMessage:
+              '2 SportyBet booking codes created (split because one code holds 40 legs). SportyBet refused 1 leg(s); they were left out of the codes and the slip.',
+            picks,
+          },
+        },
+      ],
+    },
+  ]);
+  const [conversation] = parseAskConversations(saved);
+  const build = conversation.messages[1].build;
+
+  assert.equal(build.bookingCode.code, 'SPLIT1');
+  assert.deepEqual(
+    build.bookingCodes.map((entry) => ({ code: entry.code, url: entry.url, legs: entry.legs })),
+    [
+      { code: 'SPLIT1', url: '/go/sportybet/SPLIT1', legs: 40 },
+      { code: 'SPLIT2', url: '/go/sportybet/SPLIT2', legs: 1 },
+    ],
+  );
+  assert.equal(build.picks.length, 41);
+  assert.equal(
+    build.bookingCodes.reduce((sum, entry) => sum + entry.legs, 0),
+    build.picks.length,
+    'the saved slip still matches the saved codes',
+  );
+  assert.equal(build.combined, 269.93);
+  assert.equal(build.winChance, 0.04);
+  assert.equal(build.reachedTarget, true);
+  assert.equal(build.target, 269.93);
+  assert.equal(build.legsRequested, 50);
+  assert.equal('sportySelection' in build.picks[0], false);
+  assert.deepEqual(
+    build.bookingCodes.map((entry) => entry.combined),
+    [269.93, 1.15],
+  );
+});

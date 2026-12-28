@@ -385,6 +385,15 @@ test('build chooses the highest-probability priced market, mints it, and refuses
                 { id: 'no', desc: 'No', odds: '1.10' },
               ],
             },
+            {
+              // Shorter home-only No: allowed only when the any-team market is absent.
+              id: '8821',
+              desc: 'Home Team To Score 3 or More Goals in a Row',
+              outcomes: [
+                { id: 'yes', desc: 'Yes', odds: '12.00' },
+                { id: 'no', desc: 'No', odds: '1.04' },
+              ],
+            },
           ],
         },
       });

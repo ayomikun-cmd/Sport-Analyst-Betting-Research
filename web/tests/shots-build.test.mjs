@@ -36,16 +36,27 @@ const fixture = (id, name, markets) => ({
   markets,
 });
 
-function setup({ feedEvents, pools, trees, codes }) {
+function setup({ feedEvents, pools, trees, codes, reject = () => null }) {
   let shareCalls = 0;
+  let madeCalls = 0;
   const batches = [];
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url);
     if (url.pathname.endsWith('/orders/share')) {
       const selections = JSON.parse(init.body || '{}').selections || [];
       batches.push(selections);
-      const shareCode = codes[Math.min(shareCalls, codes.length - 1)];
+      const refused = reject(selections, shareCalls);
+      if (refused && refused.length) {
+        shareCalls += 1;
+        return jsonResponse({
+          bizCode: 10000,
+          isAvailable: false,
+          data: { unavailableOutcomes: refused },
+        });
+      }
+      const shareCode = codes[Math.min(madeCalls, codes.length - 1)];
       shareCalls += 1;
+      madeCalls += 1;
       return jsonResponse({
         bizCode: 10000,
         isAvailable: true,
@@ -201,6 +212,128 @@ test('a shots slip past 40 legs is split into separate SportyBet codes', async (
     assert.match(data.bookingCodeMessage, /2 SportyBet booking codes created/);
     assert.match(data.note, /split into 2 SportyBet code/);
     assert.equal(data.legsRequested, 41, 'the all-games ask reports the legs it actually found');
+  } finally {
+    delete globalThis.fetch;
+  }
+});
+
+test('a refused leg is removed from a single-code slip and the numbers are recomputed', async () => {
+  const events = [
+    fixture(301, 'Alpha', [line('8.5', '1.42', '2.60', '900394')]),
+    fixture(302, 'Beta', [line('8.5', '1.42', '2.60', '900394')]),
+    fixture(303, 'Gamma', [line('8.5', '1.42', '2.60', '900394')]),
+  ];
+  const { batches } = setup({
+    feedEvents: events,
+    pools: events.map((event) => ({ ...event, markets: resultMarket })),
+    trees: {},
+    codes: ['SINGLE1'],
+    reject: (selections, call) => (call === 0 ? selections.filter((row) => row.eventId === 'sr:match:302') : null),
+  });
+  try {
+    const { default: worker } = await import('../worker.js?shots-build-refuse-single');
+    const response = await worker.fetch(
+      new Request('https://sa.test/api/build', {
+        method: 'POST',
+        headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          target: 1.2,
+          startDay: day,
+          endDay: day,
+          legs: 5,
+          marketPreference: 'shots-over',
+        }),
+      }),
+      {},
+    );
+    const data = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(data));
+    assert.equal(data.picks.length, 2, 'the refused leg is gone from the slip');
+    assert.ok(data.picks.every((pick) => pick.eventId !== 'sporty:sr:match:302'));
+    assert.deepEqual(
+      batches.map((batch) => batch.length),
+      [3, 2],
+      'the code was retried without the refused leg',
+    );
+    const kept = data.picks;
+    const expectedCombined = Number(kept.reduce((product, pick) => product * pick.price, 1).toFixed(2));
+    const expectedChance = Number((kept.reduce((chance, pick) => chance * (pick.fair / 100), 1) * 100).toFixed(2));
+    assert.equal(data.combined, expectedCombined);
+    assert.equal(data.target, expectedCombined, 'the leg-count slip target follows the kept picks');
+    assert.equal(data.winChance, expectedChance);
+    assert.equal(data.reachedTarget, true);
+    assert.equal(data.bookingCode.code, 'SINGLE1');
+    assert.equal(data.bookingCodes.length, 1);
+    assert.equal(data.bookingCodes[0].legs, 2);
+    assert.equal(data.bookingCodes[0].combined, expectedCombined);
+    assert.equal(data.bookingCodes[0].dropped.length, 1);
+    assert.match(data.bookingCodeMessage, /refused 1 leg\(s\); they were left out of the codes and the slip/);
+  } finally {
+    delete globalThis.fetch;
+  }
+});
+
+test('a refused leg is removed from a split slip so the slip matches its codes', async () => {
+  const events = Array.from({ length: 41 }, (_, index) =>
+    fixture(401 + index, `Split${index + 1}`, [line('8.5', '1.42', '2.60', '900394')]),
+  );
+  const { batches } = setup({
+    feedEvents: events,
+    pools: events.map((event) => ({ ...event, markets: resultMarket })),
+    trees: {},
+    codes: ['SPLIT1', 'SPLIT2'],
+    reject: (selections, call) => (call === 0 ? [selections[0]] : null),
+  });
+  try {
+    const { default: worker } = await import('../worker.js?shots-build-refuse-split');
+    const response = await worker.fetch(
+      new Request('https://sa.test/api/build', {
+        method: 'POST',
+        headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          target: 1.2,
+          startDay: day,
+          endDay: day,
+          legs: 200,
+          marketPreference: 'shots-over',
+        }),
+      }),
+      {},
+    );
+    const data = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(data));
+    assert.equal(data.picks.length, 40, 'the refused leg is gone from the slip');
+    const refusedEvent = batches[0][0].eventId;
+    assert.ok(data.picks.every((pick) => pick.sportySelection.eventId !== refusedEvent));
+    assert.deepEqual(
+      batches.map((batch) => batch.length),
+      [40, 39, 1],
+      'the first code was retried without the refused leg, then the second code was made',
+    );
+    assert.deepEqual(
+      data.bookingCodes.map((entry) => ({ code: entry.code, legs: entry.legs })),
+      [
+        { code: 'SPLIT1', legs: 39 },
+        { code: 'SPLIT2', legs: 1 },
+      ],
+    );
+    assert.equal(
+      data.bookingCodes.reduce((sum, entry) => sum + entry.legs, 0),
+      data.picks.length,
+      'every pick sits in exactly one code',
+    );
+    assert.equal(data.bookingCodes[0].dropped.length, 1);
+    const kept = data.picks;
+    const expectedCombined = Number(kept.reduce((product, pick) => product * pick.price, 1).toFixed(2));
+    const expectedChance = Number((kept.reduce((chance, pick) => chance * (pick.fair / 100), 1) * 100).toFixed(2));
+    assert.equal(data.combined, expectedCombined);
+    assert.equal(data.target, expectedCombined);
+    assert.equal(data.winChance, expectedChance);
+    assert.equal(data.reachedTarget, true);
+    assert.equal(data.bookingCodes[0].combined, Number((1.42 ** 39).toFixed(2)));
+    assert.equal(data.bookingCodes[1].combined, 1.42);
+    assert.match(data.bookingCodeMessage, /2 SportyBet booking codes created/);
+    assert.match(data.bookingCodeMessage, /refused 1 leg\(s\); they were left out of the codes and the slip/);
   } finally {
     delete globalThis.fetch;
   }

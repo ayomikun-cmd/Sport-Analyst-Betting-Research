@@ -2280,7 +2280,12 @@ function askBuildAnswer(build, buildSport) {
   if (build.legsRequested) {
     const got = picks.length;
     const marketName = build.marketLabel || 'Both Teams to Receive a Card';
-    const pickWord = got && picks.every((pick) => /^yes$/i.test(pick.pick || '')) ? 'Yes' : 'Over';
+    const pickWord =
+      got && picks.every((pick) => /^yes$/i.test(pick.pick || ''))
+        ? 'Yes'
+        : got && picks.every((pick) => /^no$/i.test(pick.pick || ''))
+          ? 'No'
+          : 'Over';
     const floor =
       Number(build.minChance) >= 1
         ? ` Each leg has at least a ${build.minChance}% market chance${build.minChanceRequested ? `; I took every game at ${build.minChance}% or higher, with no leg count` : ''}.`
@@ -6326,8 +6331,15 @@ function buildMarketOptions(event, tree, preference = 'any', profile = 'standard
   // Core markets win close calls; situational ones are only used when they
   // genuinely price better on that fixture.
   const scored = (choice) => choice.fair + (choice.marketRole === 'core' ? 1 : 0);
+  // "Any team to score 3 goals in a row" is the market asked for by name. A
+  // home-only or away-only No is a different, shorter bet, so it is kept only
+  // on a fixture that does not price the any-team market.
+  const marketChoices =
+    preference === 'three-in-a-row-no' && choices.some((choice) => /any team/i.test(choice.market || ''))
+      ? choices.filter((choice) => /any team/i.test(choice.market || ''))
+      : choices;
   const perMarket = new Map();
-  for (const choice of choices) {
+  for (const choice of marketChoices) {
     // A risky build wants the longer outcomes of a market too (the away win,
     // not only the favourite), so it keeps every line and outcome.
     const key = risky
@@ -7123,6 +7135,14 @@ async function buildFootballSlip({
   // market-tree budget on fixtures it would not use.
   const counted = legs || minChance ? COUNTED_MARKETS[marketPreference] || null : null;
   const cardMode = Boolean(counted);
+  // A leg-count slip on the streak market needs one market-tree read per game
+  // it can use, so the budget grows with the count asked for.
+  const treeBudget =
+    legs && marketPreference === 'three-in-a-row-no'
+      ? Math.min(pool.length, Math.max(BUILD_TREE_BUDGET, legs * 2))
+      : marketPreference === 'both-teams-card'
+        ? BUILD_CARD_TREE_BUDGET
+        : BUILD_TREE_BUDGET;
   const eventChoices = cardMode
     ? []
     : await mapLimit(
@@ -7131,7 +7151,7 @@ async function buildFootballSlip({
         pool
           .slice()
           .sort((a, b) => favouriteStrength(b) - favouriteStrength(a))
-          .slice(0, marketPreference === 'both-teams-card' ? BUILD_CARD_TREE_BUDGET : BUILD_TREE_BUDGET),
+          .slice(0, treeBudget),
         6,
         async (event) => {
           const nativeEventId =
@@ -7467,8 +7487,8 @@ async function buildFootballSlip({
   for (const row of picked) row.risky = row.fair < 40 || row.price > BUILD_MAX_LEG_PRICE;
   // Only call it a risky slip when a leg actually is one.
   riskyFallback = riskyFallback && picked.some((row) => row.risky);
-  const winChance = picked.length ? picked.reduce((chance, row) => chance * (row.fair / 100), 1) : 0;
-  const reachedTarget = combined >= target;
+  let winChance = picked.length ? picked.reduce((chance, row) => chance * (row.fair / 100), 1) : 0;
+  let reachedTarget = combined >= target;
 
   // A leg can be swapped for another priced outcome on the same fixture, so the
   // manual editor never has to guess what the book is offering.
@@ -7498,19 +7518,24 @@ async function buildFootballSlip({
       }));
   };
   const shares = await recordSlipShare(env, picked);
-  const picks = picked.map((row, index) => ({
-    ...row,
-    sport: row.sport || 'football',
-    alternatives: alternativeFor(row),
-    // How many slips built on this site carried this leg; null until the
-    // sample is big enough to say anything.
-    slipShare: shares ? shares.percents[index] : null,
-    slipSample: shares ? shares.total : null,
-  }));
+  // Share stats are keyed by the row itself so they survive legs being dropped
+  // from the slip after SportyBet refuses them.
+  const shareStats = new Map(
+    picked.map((row, index) => [
+      row,
+      {
+        // How many slips built on this site carried this leg; null until the
+        // sample is big enough to say anything.
+        slipShare: shares ? shares.percents[index] : null,
+        slipSample: shares ? shares.total : null,
+      },
+    ]),
+  );
 
   let bookingCode = null;
   let bookingCodes = [];
   let bookingCodeMessage;
+  const droppedPicks = [];
   const unsupportedBooks = ['Bet9ja', 'BetKing', 'GokaBet', '1xBet'];
   const nativeEligible = picked.length > 0 && picked.every((row) => row.sportySelection);
   if (!nativeEligible) {
@@ -7529,16 +7554,18 @@ async function buildFootballSlip({
       let dropped = [];
       let code = null;
       let errorText = null;
-      for (let attempt = 0; attempt < 2 && rows.length; attempt += 1) {
+      for (let attempt = 0; attempt < 6 && rows.length; attempt += 1) {
         try {
           code = await createSportyBetBookingCode(rows.map((row) => row.sportySelection));
           errorText = null;
           break;
         } catch (error) {
           const rejected = Array.isArray(error?.rejectedIndexes) ? error.rejectedIndexes : [];
-          if (attempt === 0 && rejected.length && rejected.length < rows.length) {
+          if (rejected.length && rejected.length < rows.length) {
             const dropSet = new Set(rejected);
-            dropped = dropped.concat(rows.filter((_, index) => dropSet.has(index)));
+            const bounced = rows.filter((_, index) => dropSet.has(index));
+            dropped = dropped.concat(bounced);
+            droppedPicks.push(...bounced);
             rows = rows.filter((_, index) => !dropSet.has(index));
             continue;
           }
@@ -7546,6 +7573,7 @@ async function buildFootballSlip({
           break;
         }
       }
+      if (!code && !errorText) errorText = 'SportyBet refused too many legs to retry this code.';
       const kickoffs = rows.map((row) => Date.parse(row.kickoff || '')).filter(Number.isFinite);
       bookingCodes.push({
         code: code?.code || null,
@@ -7564,13 +7592,30 @@ async function buildFootballSlip({
       const made = bookingCodes.filter((entry) => entry.code).length;
       const droppedCount = bookingCodes.reduce((sum, entry) => sum + entry.dropped.length, 0);
       const failed = bookingCodes.find((entry) => entry.error);
-      bookingCodeMessage = `${made > 1 ? `${made} SportyBet booking codes created (split because one code holds ${MAX_SHARE_SELECTIONS} legs).` : 'Native SportyBet booking code created.'}${droppedCount ? ` SportyBet refused ${droppedCount} leg(s); they were left out of the codes.` : ''}${failed ? ` One code failed: ${failed.error}` : ''} ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
+      bookingCodeMessage = `${made > 1 ? `${made} SportyBet booking codes created (split because one code holds ${MAX_SHARE_SELECTIONS} legs).` : 'Native SportyBet booking code created.'}${droppedCount ? ` SportyBet refused ${droppedCount} leg(s); they were left out of the codes and the slip.` : ''}${failed ? ` One code failed: ${failed.error}` : ''} ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
     } else {
       const failed = bookingCodes.find((entry) => entry.error);
       if (failed) logError('SportyBet booking code creation failed:', failed.error);
       bookingCodeMessage = `${failed?.error || 'SportyBet could not create the booking code.'} ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
     }
   }
+
+  // A leg SportyBet refused while minting a code is gone from the slip too, so
+  // the picks and the numbers shown with them match the codes above.
+  if (droppedPicks.length) {
+    const droppedSet = new Set(droppedPicks);
+    picked = picked.filter((row) => !droppedSet.has(row));
+    combined = picked.reduce((product, row) => product * row.price, 1);
+    winChance = picked.length ? picked.reduce((chance, row) => chance * (row.fair / 100), 1) : 0;
+    reachedTarget = combined >= target;
+    riskyFallback = riskyFallback && picked.some((row) => row.risky);
+  }
+  const picks = picked.map((row) => ({
+    ...row,
+    sport: row.sport || 'football',
+    alternatives: alternativeFor(row),
+    ...(shareStats.get(row) || { slipShare: null, slipSample: null }),
+  }));
 
   // Every priced option goes to the ledger, picked or not, with its fixture's
   // wider market. Fixtures priced only from the feed get feed-level context.
