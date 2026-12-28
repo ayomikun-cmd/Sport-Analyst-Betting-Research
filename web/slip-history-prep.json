@@ -3616,5 +3616,1814 @@
         }
       }
     ]
+  },
+  "UTCDGF": {
+    "code": "UTCDGF",
+    "target": 1.2,
+    "marketPreference": "three-in-a-row-no",
+    "picks": [
+      {
+        "event": "Melbourne Victory FC vs Wellington Phoenix FC",
+        "eventId": "sporty:sr:match:72897482",
+        "league": "Australia · A-League",
+        "kickoff": "2026-12-29T08:45:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.22,
+        "fair": 78.2,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72897482",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Al-Okhdood Club vs Al-Orobah",
+        "eventId": "sporty:sr:match:77648440",
+        "league": "Saudi Arabia · Division 1",
+        "kickoff": "2026-12-29T12:45:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.19,
+        "fair": 79.9,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:77648440",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "El Bayadh vs ES Mostaganem",
+        "eventId": "sporty:sr:match:77973584",
+        "league": "Algeria · Ligue 2",
+        "kickoff": "2026-12-29T13:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.11,
+        "fair": 85.5,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:77973584",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Talaea El Gaish vs Ceramica Cleopatra",
+        "eventId": "sporty:sr:match:73463812",
+        "league": "Egypt · Premier League",
+        "kickoff": "2026-12-29T15:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.11,
+        "fair": 85.7,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:73463812",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Kagera Sugar vs Pamba Jiji SC",
+        "eventId": "sporty:sr:match:73019710",
+        "league": "Tanzania · Premier League",
+        "kickoff": "2026-12-29T15:30:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.12,
+        "fair": 85.1,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:73019710",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Hapoel Ironi Kiryat Shmona FC vs Hapoel Jerusalem FC",
+        "eventId": "sporty:sr:match:72225504",
+        "league": "Israel · Premier League",
+        "kickoff": "2026-12-29T17:30:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.18,
+        "fair": 80.9,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72225504",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Zed FC vs Smouha SC",
+        "eventId": "sporty:sr:match:73463804",
+        "league": "Egypt · Premier League",
+        "kickoff": "2026-12-29T18:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.09,
+        "fair": 87.7,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:73463804",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Modern Sport FC vs Al-Masry",
+        "eventId": "sporty:sr:match:73463800",
+        "league": "Egypt · Premier League",
+        "kickoff": "2026-12-29T18:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.11,
+        "fair": 85.5,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:73463800",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "FC Penafiel vs Amarante FC",
+        "eventId": "sporty:sr:match:72531768",
+        "league": "Portugal · Liga Portugal 2",
+        "kickoff": "2026-12-29T18:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.18,
+        "fair": 80.8,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72531768",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Casa Pia Lisbon vs FC Famalicao",
+        "eventId": "sporty:sr:match:72531090",
+        "league": "Portugal · Liga Portugal",
+        "kickoff": "2026-12-29T18:45:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.17,
+        "fair": 81.6,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72531090",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Tottenham vs Brighton",
+        "eventId": "sporty:sr:match:72221554",
+        "league": "England · Premier League",
+        "kickoff": "2026-12-29T19:30:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.21,
+        "fair": 78.5,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72221554",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Bristol City vs Stoke City",
+        "eventId": "sporty:sr:match:72340226",
+        "league": "England · Championship",
+        "kickoff": "2026-12-29T19:45:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.17,
+        "fair": 81.6,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72340226",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Wigan Athletic vs Notts County",
+        "eventId": "sporty:sr:match:72341544",
+        "league": "England · League One",
+        "kickoff": "2026-12-29T19:45:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.17,
+        "fair": 81.5,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72341544",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Swindon Town vs Exeter City",
+        "eventId": "sporty:sr:match:72342544",
+        "league": "England · League Two",
+        "kickoff": "2026-12-29T19:45:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.18,
+        "fair": 80.8,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72342544",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Derby County vs Sheffield United",
+        "eventId": "sporty:sr:match:72340230",
+        "league": "England · Championship",
+        "kickoff": "2026-12-29T19:45:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.18,
+        "fair": 80.5,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72340230",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Burnley vs Lincoln City",
+        "eventId": "sporty:sr:match:72340228",
+        "league": "England · Championship",
+        "kickoff": "2026-12-29T19:45:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.19,
+        "fair": 79.8,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72340228",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Crewe Alexandra vs Tranmere Rovers FC",
+        "eventId": "sporty:sr:match:72342530",
+        "league": "England · League Two",
+        "kickoff": "2026-12-29T19:45:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.22,
+        "fair": 77.9,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72342530",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Damac FC vs Al-Jabalain",
+        "eventId": "sporty:sr:match:77648436",
+        "league": "Saudi Arabia · Division 1",
+        "kickoff": "2026-12-30T12:40:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.17,
+        "fair": 81.4,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:77648436",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Al Baqaa vs Shabab AL Ordun",
+        "eventId": "sporty:sr:match:76638442",
+        "league": "Jordan · Jordan League",
+        "kickoff": "2026-12-30T13:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.15,
+        "fair": 82.6,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:76638442",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Estoril Praia vs Alverca Futebol",
+        "eventId": "sporty:sr:match:72531092",
+        "league": "Portugal · Liga Portugal",
+        "kickoff": "2026-12-30T20:15:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.2,
+        "fair": 79.2,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72531092",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Abha Club vs Al-Fateh SC",
+        "eventId": "sporty:sr:match:76638990",
+        "league": "Saudi Arabia · Saudi Pro League",
+        "kickoff": "2027-01-01T12:50:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.2,
+        "fair": 79.3,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:76638990",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Wigan Athletic vs Bradford City FC",
+        "eventId": "sporty:sr:match:72341570",
+        "league": "England · League One",
+        "kickoff": "2027-01-01T15:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.18,
+        "fair": 80.8,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72341570",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Crewe Alexandra vs Oldham Athletic",
+        "eventId": "sporty:sr:match:72342554",
+        "league": "England · League Two",
+        "kickoff": "2027-01-01T15:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.18,
+        "fair": 80.5,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72342554",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Newport County vs Barnet FC",
+        "eventId": "sporty:sr:match:72342560",
+        "league": "England · League Two",
+        "kickoff": "2027-01-01T15:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.2,
+        "fair": 79.2,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72342560",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Leyton Orient London vs Oxford United",
+        "eventId": "sporty:sr:match:72341560",
+        "league": "England · League One",
+        "kickoff": "2027-01-01T15:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.21,
+        "fair": 78.7,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72341560",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "AFC Wimbledon vs Peterborough United",
+        "eventId": "sporty:sr:match:72341550",
+        "league": "England · League One",
+        "kickoff": "2027-01-01T15:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.21,
+        "fair": 78.5,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72341550",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Blackpool FC vs Doncaster Rovers",
+        "eventId": "sporty:sr:match:72341554",
+        "league": "England · League One",
+        "kickoff": "2027-01-01T15:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.22,
+        "fair": 77.9,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72341554",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Burnley vs Sheffield United",
+        "eventId": "sporty:sr:match:72340252",
+        "league": "England · Championship",
+        "kickoff": "2027-01-01T17:30:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.19,
+        "fair": 79.8,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72340252",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Canberra United FC vs Melbourne Victory",
+        "eventId": "sporty:sr:match:73928230",
+        "league": "Australia · A-League, Women",
+        "kickoff": "2027-01-02T06:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.17,
+        "fair": 81.4,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:73928230",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Cagliari vs Genoa",
+        "eventId": "sporty:sr:match:71945510",
+        "league": "Italy · Serie A",
+        "kickoff": "2027-01-02T11:30:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.12,
+        "fair": 85.3,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:71945510",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Torino vs Venezia FC",
+        "eventId": "sporty:sr:match:71945524",
+        "league": "Italy · Serie A",
+        "kickoff": "2027-01-02T14:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.18,
+        "fair": 80.7,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:71945524",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Northampton Town vs Bristol Rovers",
+        "eventId": "sporty:sr:match:72342562",
+        "league": "England · League Two",
+        "kickoff": "2027-01-02T15:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.15,
+        "fair": 82.5,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72342562",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Inverness Caledonian Thistle FC vs Dunfermline Athletic FC",
+        "eventId": "sporty:sr:match:72202792",
+        "league": "Scotland · Championship",
+        "kickoff": "2027-01-02T15:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.17,
+        "fair": 81.3,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72202792",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Cambridge United vs Mansfield Town",
+        "eventId": "sporty:sr:match:72341558",
+        "league": "England · League One",
+        "kickoff": "2027-01-02T15:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.18,
+        "fair": 80.7,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72341558",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "AFC Hornchurch vs Hartlepool United",
+        "eventId": "sporty:sr:match:72741018",
+        "league": "England · National League",
+        "kickoff": "2027-01-02T15:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.18,
+        "fair": 80.6,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72741018",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Gillingham FC vs Exeter City",
+        "eventId": "sporty:sr:match:72342556",
+        "league": "England · League Two",
+        "kickoff": "2027-01-02T15:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.18,
+        "fair": 80.6,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72342556",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Sutton United vs Harrogate Town",
+        "eventId": "sporty:sr:match:72741020",
+        "league": "England · National League",
+        "kickoff": "2027-01-02T15:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.2,
+        "fair": 79.5,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72741020",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Falkirk FC vs Hibernian FC",
+        "eventId": "sporty:sr:match:72201816",
+        "league": "Scotland · Premiership",
+        "kickoff": "2027-01-02T15:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.21,
+        "fair": 78.6,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72201816",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Levante vs Valencia",
+        "eventId": "sporty:sr:match:72478812",
+        "league": "Spain · LaLiga",
+        "kickoff": "2027-01-02T15:15:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.19,
+        "fair": 80.1,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72478812",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Pafos FC vs AEK Larnaca",
+        "eventId": "sporty:sr:match:73160564",
+        "league": "Cyprus · 1st Division",
+        "kickoff": "2027-01-02T16:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.19,
+        "fair": 80.2,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:73160564",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Nea Salamina Famagusta vs AEL Limassol",
+        "eventId": "sporty:sr:match:73160566",
+        "league": "Cyprus · 1st Division",
+        "kickoff": "2027-01-02T17:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.21,
+        "fair": 78.8,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:73160566",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Grenoble Foot vs Sochaux-Montbeliard",
+        "eventId": "sporty:sr:match:72037514",
+        "league": "France · Ligue 2",
+        "kickoff": "2027-01-02T18:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.13,
+        "fair": 84.5,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72037514",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Clermont Foot vs Pau FC",
+        "eventId": "sporty:sr:match:72037508",
+        "league": "France · Ligue 2",
+        "kickoff": "2027-01-02T18:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.17,
+        "fair": 81.4,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72037508",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Dijon vs Nantes",
+        "eventId": "sporty:sr:match:72037510",
+        "league": "France · Ligue 2",
+        "kickoff": "2027-01-02T18:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.19,
+        "fair": 80,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72037510",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "USL Dunkerque vs US Boulogne",
+        "eventId": "sporty:sr:match:72037512",
+        "league": "France · Ligue 2",
+        "kickoff": "2027-01-02T18:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.21,
+        "fair": 78.8,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72037512",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Granada vs Almeria",
+        "eventId": "sporty:sr:match:72477724",
+        "league": "Spain · LaLiga 2",
+        "kickoff": "2027-01-02T20:00:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.18,
+        "fair": 80.5,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72477724",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Cadiz vs Albacete Balompie",
+        "eventId": "sporty:sr:match:72477714",
+        "league": "Spain · LaLiga 2",
+        "kickoff": "2027-01-03T15:15:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.2,
+        "fair": 79.4,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72477714",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Moreirense FC vs Academico de Viseu FC",
+        "eventId": "sporty:sr:match:72531098",
+        "league": "Portugal · Liga Portugal",
+        "kickoff": "2027-01-03T15:30:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.16,
+        "fair": 82,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72531098",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Las Palmas vs Tenerife CD",
+        "eventId": "sporty:sr:match:72477728",
+        "league": "Spain · LaLiga 2",
+        "kickoff": "2027-01-03T17:30:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.16,
+        "fair": 81.8,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72477728",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      },
+      {
+        "event": "Malaga CF vs Elche CF",
+        "eventId": "sporty:sr:match:72478814",
+        "league": "Spain · LaLiga",
+        "kickoff": "2027-01-03T17:30:00.000Z",
+        "market": "Any Team To Score 3 or More Goals in a Row",
+        "pick": "No",
+        "price": 1.23,
+        "fair": 77.3,
+        "marketFamily": "three-in-a-row",
+        "marketRole": "request-only",
+        "probabilityType": "de-vigged probability",
+        "source": "sportybet",
+        "sportySelection": {
+          "eventId": "sr:match:72478814",
+          "marketId": "60020",
+          "specifier": null,
+          "outcomeId": "76"
+        }
+      }
+    ],
+    "fixtures": [
+      {
+        "eventId": "sr:match:72897482",
+        "event": "Melbourne Victory FC vs Wellington Phoenix FC",
+        "home": "Melbourne Victory FC",
+        "away": "Wellington Phoenix FC",
+        "league": "Australia · A-League",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T08:45:00.000Z",
+        "market": {
+          "home": 0.4029,
+          "draw": 0.2705,
+          "away": 0.3265,
+          "over25": 0.5291,
+          "btts": 0.5729
+        }
+      },
+      {
+        "eventId": "sr:match:77648440",
+        "event": "Al-Okhdood Club vs Al-Orobah",
+        "home": "Al-Okhdood Club",
+        "away": "Al-Orobah",
+        "league": "Saudi Arabia · Division 1",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T12:45:00.000Z",
+        "market": {
+          "home": 0.3328,
+          "draw": 0.286,
+          "away": 0.3813,
+          "over25": 0.4959,
+          "btts": 0.5482
+        }
+      },
+      {
+        "eventId": "sr:match:77973584",
+        "event": "El Bayadh vs ES Mostaganem",
+        "home": "El Bayadh",
+        "away": "ES Mostaganem",
+        "league": "Algeria · Ligue 2",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T13:00:00.000Z",
+        "market": {
+          "home": 0.329,
+          "draw": 0.3016,
+          "away": 0.3693,
+          "over25": 0.3814,
+          "btts": 0.449
+        }
+      },
+      {
+        "eventId": "sr:match:73463812",
+        "event": "Talaea El Gaish vs Ceramica Cleopatra",
+        "home": "Talaea El Gaish",
+        "away": "Ceramica Cleopatra",
+        "league": "Egypt · Premier League",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T15:00:00.000Z",
+        "market": {
+          "home": 0.258,
+          "draw": 0.308,
+          "away": 0.434,
+          "over25": 0.3552,
+          "btts": 0.4241
+        }
+      },
+      {
+        "eventId": "sr:match:73019710",
+        "event": "Kagera Sugar vs Pamba Jiji SC",
+        "home": "Kagera Sugar",
+        "away": "Pamba Jiji SC",
+        "league": "Tanzania · Premier League",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T15:30:00.000Z",
+        "market": {
+          "home": 0.3935,
+          "draw": 0.3082,
+          "away": 0.2983,
+          "over25": 0.3813,
+          "btts": 0.4521
+        }
+      },
+      {
+        "eventId": "sr:match:72225504",
+        "event": "Hapoel Ironi Kiryat Shmona FC vs Hapoel Jerusalem FC",
+        "home": "Hapoel Ironi Kiryat Shmona FC",
+        "away": "Hapoel Jerusalem FC",
+        "league": "Israel · Premier League",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T17:30:00.000Z",
+        "market": {
+          "home": 0.4394,
+          "draw": 0.2699,
+          "away": 0.2907,
+          "over25": 0.4709,
+          "btts": 0.5108
+        }
+      },
+      {
+        "eventId": "sr:match:73463804",
+        "event": "Zed FC vs Smouha SC",
+        "home": "Zed FC",
+        "away": "Smouha SC",
+        "league": "Egypt · Premier League",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T18:00:00.000Z",
+        "market": {
+          "home": 0.4172,
+          "draw": 0.3367,
+          "away": 0.2461,
+          "over25": 0.3034,
+          "btts": 0.3797
+        }
+      },
+      {
+        "eventId": "sr:match:73463800",
+        "event": "Modern Sport FC vs Al-Masry",
+        "home": "Modern Sport FC",
+        "away": "Al-Masry",
+        "league": "Egypt · Premier League",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T18:00:00.000Z",
+        "market": {
+          "home": 0.2797,
+          "draw": 0.3068,
+          "away": 0.4135,
+          "over25": 0.3643,
+          "btts": 0.4342
+        }
+      },
+      {
+        "eventId": "sr:match:72531768",
+        "event": "FC Penafiel vs Amarante FC",
+        "home": "FC Penafiel",
+        "away": "Amarante FC",
+        "league": "Portugal · Liga Portugal 2",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T18:00:00.000Z",
+        "market": {
+          "home": 0.4135,
+          "draw": 0.2863,
+          "away": 0.3002,
+          "over25": 0.4723,
+          "btts": 0.5259
+        }
+      },
+      {
+        "eventId": "sr:match:72531090",
+        "event": "Casa Pia Lisbon vs FC Famalicao",
+        "home": "Casa Pia Lisbon",
+        "away": "FC Famalicao",
+        "league": "Portugal · Liga Portugal",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T18:45:00.000Z",
+        "market": {
+          "home": 0.3346,
+          "draw": 0.2879,
+          "away": 0.3775,
+          "over25": 0.4588,
+          "btts": 0.5183
+        }
+      },
+      {
+        "eventId": "sr:match:72221554",
+        "event": "Tottenham vs Brighton",
+        "home": "Tottenham",
+        "away": "Brighton",
+        "league": "England · Premier League",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T19:30:00.000Z",
+        "market": {
+          "home": 0.3356,
+          "draw": 0.2832,
+          "away": 0.3813,
+          "over25": 0.5311,
+          "btts": 0.5754
+        }
+      },
+      {
+        "eventId": "sr:match:72340226",
+        "event": "Bristol City vs Stoke City",
+        "home": "Bristol City",
+        "away": "Stoke City",
+        "league": "England · Championship",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T19:45:00.000Z",
+        "market": {
+          "home": 0.3104,
+          "draw": 0.2832,
+          "away": 0.4064,
+          "over25": 0.4574,
+          "btts": 0.5118
+        }
+      },
+      {
+        "eventId": "sr:match:72341544",
+        "event": "Wigan Athletic vs Notts County",
+        "home": "Wigan Athletic",
+        "away": "Notts County",
+        "league": "England · League One",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T19:45:00.000Z",
+        "market": {
+          "home": 0.3095,
+          "draw": 0.2822,
+          "away": 0.4083,
+          "over25": 0.4619,
+          "btts": 0.5147
+        }
+      },
+      {
+        "eventId": "sr:match:72342544",
+        "event": "Swindon Town vs Exeter City",
+        "home": "Swindon Town",
+        "away": "Exeter City",
+        "league": "England · League Two",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T19:45:00.000Z",
+        "market": {
+          "home": 0.3687,
+          "draw": 0.2765,
+          "away": 0.3548,
+          "over25": 0.4828,
+          "btts": 0.5323
+        }
+      },
+      {
+        "eventId": "sr:match:72340230",
+        "event": "Derby County vs Sheffield United",
+        "home": "Derby County",
+        "away": "Sheffield United",
+        "league": "England · Championship",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T19:45:00.000Z",
+        "market": {
+          "home": 0.2952,
+          "draw": 0.2807,
+          "away": 0.4241,
+          "over25": 0.4805,
+          "btts": 0.5263
+        }
+      },
+      {
+        "eventId": "sr:match:72340228",
+        "event": "Burnley vs Lincoln City",
+        "home": "Burnley",
+        "away": "Lincoln City",
+        "league": "England · Championship",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T19:45:00.000Z",
+        "market": {
+          "home": 0.4163,
+          "draw": 0.2787,
+          "away": 0.305,
+          "over25": 0.4948,
+          "btts": 0.5455
+        }
+      },
+      {
+        "eventId": "sr:match:72342530",
+        "event": "Crewe Alexandra vs Tranmere Rovers FC",
+        "home": "Crewe Alexandra",
+        "away": "Tranmere Rovers FC",
+        "league": "England · League Two",
+        "leagueKey": null,
+        "kickoff": "2026-12-29T19:45:00.000Z",
+        "market": {
+          "home": 0.3791,
+          "draw": 0.2633,
+          "away": 0.3576,
+          "over25": 0.5409,
+          "btts": 0.5774
+        }
+      },
+      {
+        "eventId": "sr:match:77648436",
+        "event": "Damac FC vs Al-Jabalain",
+        "home": "Damac FC",
+        "away": "Al-Jabalain",
+        "league": "Saudi Arabia · Division 1",
+        "leagueKey": null,
+        "kickoff": "2026-12-30T12:40:00.000Z",
+        "market": {
+          "home": 0.2719,
+          "draw": 0.3069,
+          "away": 0.4211,
+          "over25": 0.4504,
+          "btts": 0.5139
+        }
+      },
+      {
+        "eventId": "sr:match:76638442",
+        "event": "Al Baqaa vs Shabab AL Ordun",
+        "home": "Al Baqaa",
+        "away": "Shabab AL Ordun",
+        "league": "Jordan · Jordan League",
+        "leagueKey": null,
+        "kickoff": "2026-12-30T13:00:00.000Z",
+        "market": {
+          "home": 0.366,
+          "draw": 0.2951,
+          "away": 0.3389,
+          "over25": 0.4415,
+          "btts": 0.5055
+        }
+      },
+      {
+        "eventId": "sr:match:72531092",
+        "event": "Estoril Praia vs Alverca Futebol",
+        "home": "Estoril Praia",
+        "away": "Alverca Futebol",
+        "league": "Portugal · Liga Portugal",
+        "leagueKey": null,
+        "kickoff": "2026-12-30T20:15:00.000Z",
+        "market": {
+          "home": 0.3687,
+          "draw": 0.2787,
+          "away": 0.3526,
+          "over25": 0.5143,
+          "btts": 0.5656
+        }
+      },
+      {
+        "eventId": "sr:match:76638990",
+        "event": "Abha Club vs Al-Fateh SC",
+        "home": "Abha Club",
+        "away": "Al-Fateh SC",
+        "league": "Saudi Arabia · Saudi Pro League",
+        "leagueKey": null,
+        "kickoff": "2027-01-01T12:50:00.000Z",
+        "market": {
+          "home": 0.3956,
+          "draw": 0.2713,
+          "away": 0.3331,
+          "over25": 0.5107,
+          "btts": 0.5556
+        }
+      },
+      {
+        "eventId": "sr:match:72341570",
+        "event": "Wigan Athletic vs Bradford City FC",
+        "home": "Wigan Athletic",
+        "away": "Bradford City FC",
+        "league": "England · League One",
+        "leagueKey": null,
+        "kickoff": "2027-01-01T15:00:00.000Z",
+        "market": {
+          "home": 0.3022,
+          "draw": 0.2814,
+          "away": 0.4164,
+          "over25": 0.4747,
+          "btts": 0.5227
+        }
+      },
+      {
+        "eventId": "sr:match:72342554",
+        "event": "Crewe Alexandra vs Oldham Athletic",
+        "home": "Crewe Alexandra",
+        "away": "Oldham Athletic",
+        "league": "England · League Two",
+        "leagueKey": null,
+        "kickoff": "2027-01-01T15:00:00.000Z",
+        "market": {
+          "home": 0.3902,
+          "draw": 0.2754,
+          "away": 0.3344,
+          "over25": 0.4866,
+          "btts": 0.5349
+        }
+      },
+      {
+        "eventId": "sr:match:72342560",
+        "event": "Newport County vs Barnet FC",
+        "home": "Newport County",
+        "away": "Barnet FC",
+        "league": "England · League Two",
+        "leagueKey": null,
+        "kickoff": "2027-01-01T15:00:00.000Z",
+        "market": {
+          "home": 0.3141,
+          "draw": 0.2647,
+          "away": 0.4212,
+          "over25": 0.5134,
+          "btts": 0.5496
+        }
+      },
+      {
+        "eventId": "sr:match:72341560",
+        "event": "Leyton Orient London vs Oxford United",
+        "home": "Leyton Orient London",
+        "away": "Oxford United",
+        "league": "England · League One",
+        "leagueKey": null,
+        "kickoff": "2027-01-01T15:00:00.000Z",
+        "market": {
+          "home": 0.3506,
+          "draw": 0.263,
+          "away": 0.3864,
+          "over25": 0.5253,
+          "btts": 0.5658
+        }
+      },
+      {
+        "eventId": "sr:match:72341550",
+        "event": "AFC Wimbledon vs Peterborough United",
+        "home": "AFC Wimbledon",
+        "away": "Peterborough United",
+        "league": "England · League One",
+        "leagueKey": null,
+        "kickoff": "2027-01-01T15:00:00.000Z",
+        "market": {
+          "home": 0.3328,
+          "draw": 0.2635,
+          "away": 0.4037,
+          "over25": 0.528,
+          "btts": 0.5658
+        }
+      },
+      {
+        "eventId": "sr:match:72341554",
+        "event": "Blackpool FC vs Doncaster Rovers",
+        "home": "Blackpool FC",
+        "away": "Doncaster Rovers",
+        "league": "England · League One",
+        "leagueKey": null,
+        "kickoff": "2027-01-01T15:00:00.000Z",
+        "market": {
+          "home": 0.3692,
+          "draw": 0.2615,
+          "away": 0.3692,
+          "over25": 0.5438,
+          "btts": 0.5774
+        }
+      },
+      {
+        "eventId": "sr:match:72340252",
+        "event": "Burnley vs Sheffield United",
+        "home": "Burnley",
+        "away": "Sheffield United",
+        "league": "England · Championship",
+        "leagueKey": null,
+        "kickoff": "2027-01-01T17:30:00.000Z",
+        "market": {
+          "home": 0.346,
+          "draw": 0.275,
+          "away": 0.3791,
+          "over25": 0.5013,
+          "btts": 0.5483
+        }
+      },
+      {
+        "eventId": "sr:match:73928230",
+        "event": "Canberra United FC vs Melbourne Victory",
+        "home": "Canberra United FC",
+        "away": "Melbourne Victory",
+        "league": "Australia · A-League, Women",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T06:00:00.000Z",
+        "market": {
+          "home": 0.3588,
+          "draw": 0.2894,
+          "away": 0.3518,
+          "over25": 0.4698,
+          "btts": 0.5235
+        }
+      },
+      {
+        "eventId": "sr:match:71945510",
+        "event": "Cagliari vs Genoa",
+        "home": "Cagliari",
+        "away": "Genoa",
+        "league": "Italy · Serie A",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T11:30:00.000Z",
+        "market": {
+          "home": 0.3509,
+          "draw": 0.3142,
+          "away": 0.335,
+          "over25": 0.386,
+          "btts": 0.4531
+        }
+      },
+      {
+        "eventId": "sr:match:71945524",
+        "event": "Torino vs Venezia FC",
+        "home": "Torino",
+        "away": "Venezia FC",
+        "league": "Italy · Serie A",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T14:00:00.000Z",
+        "market": {
+          "home": 0.4148,
+          "draw": 0.2864,
+          "away": 0.2988,
+          "over25": 0.4841,
+          "btts": 0.5263
+        }
+      },
+      {
+        "eventId": "sr:match:72342562",
+        "event": "Northampton Town vs Bristol Rovers",
+        "home": "Northampton Town",
+        "away": "Bristol Rovers",
+        "league": "England · League Two",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T15:00:00.000Z",
+        "market": {
+          "home": 0.3666,
+          "draw": 0.2807,
+          "away": 0.3527,
+          "over25": 0.4459,
+          "btts": 0.5027
+        }
+      },
+      {
+        "eventId": "sr:match:72202792",
+        "event": "Inverness Caledonian Thistle FC vs Dunfermline Athletic FC",
+        "home": "Inverness Caledonian Thistle FC",
+        "away": "Dunfermline Athletic FC",
+        "league": "Scotland · Championship",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T15:00:00.000Z",
+        "market": {
+          "home": 0.3002,
+          "draw": 0.2863,
+          "away": 0.4135,
+          "over25": 0.4652,
+          "btts": 0.5175
+        }
+      },
+      {
+        "eventId": "sr:match:72341558",
+        "event": "Cambridge United vs Mansfield Town",
+        "home": "Cambridge United",
+        "away": "Mansfield Town",
+        "league": "England · League One",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T15:00:00.000Z",
+        "market": {
+          "home": 0.4164,
+          "draw": 0.2814,
+          "away": 0.3022,
+          "over25": 0.4773,
+          "btts": 0.528
+        }
+      },
+      {
+        "eventId": "sr:match:72741018",
+        "event": "AFC Hornchurch vs Hartlepool United",
+        "home": "AFC Hornchurch",
+        "away": "Hartlepool United",
+        "league": "England · National League",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T15:00:00.000Z",
+        "market": {
+          "home": 0.3571,
+          "draw": 0.2788,
+          "away": 0.3641,
+          "over25": 0.4866,
+          "btts": 0.5366
+        }
+      },
+      {
+        "eventId": "sr:match:72342556",
+        "event": "Gillingham FC vs Exeter City",
+        "home": "Gillingham FC",
+        "away": "Exeter City",
+        "league": "England · League Two",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T15:00:00.000Z",
+        "market": {
+          "home": 0.4342,
+          "draw": 0.2829,
+          "away": 0.2829,
+          "over25": 0.4747,
+          "btts": 0.5216
+        }
+      },
+      {
+        "eventId": "sr:match:72741020",
+        "event": "Sutton United vs Harrogate Town",
+        "home": "Sutton United",
+        "away": "Harrogate Town",
+        "league": "England · National League",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T15:00:00.000Z",
+        "market": {
+          "home": 0.2952,
+          "draw": 0.2691,
+          "away": 0.4357,
+          "over25": 0.5,
+          "btts": 0.5393
+        }
+      },
+      {
+        "eventId": "sr:match:72201816",
+        "event": "Falkirk FC vs Hibernian FC",
+        "home": "Falkirk FC",
+        "away": "Hibernian FC",
+        "league": "Scotland · Premiership",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T15:00:00.000Z",
+        "market": {
+          "home": 0.3265,
+          "draw": 0.2678,
+          "away": 0.4057,
+          "over25": 0.5251,
+          "btts": 0.5658
+        }
+      },
+      {
+        "eventId": "sr:match:72478812",
+        "event": "Levante vs Valencia",
+        "home": "Levante",
+        "away": "Valencia",
+        "league": "Spain · LaLiga",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T15:15:00.000Z",
+        "market": {
+          "home": 0.3742,
+          "draw": 0.2812,
+          "away": 0.3447,
+          "over25": 0.5026,
+          "btts": 0.5469
+        }
+      },
+      {
+        "eventId": "sr:match:73160564",
+        "event": "Pafos FC vs AEK Larnaca",
+        "home": "Pafos FC",
+        "away": "AEK Larnaca",
+        "league": "Cyprus · 1st Division",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T16:00:00.000Z",
+        "market": {
+          "home": 0.4016,
+          "draw": 0.2799,
+          "away": 0.3185,
+          "over25": 0.4893,
+          "btts": 0.5393
+        }
+      },
+      {
+        "eventId": "sr:match:73160566",
+        "event": "Nea Salamina Famagusta vs AEL Limassol",
+        "home": "Nea Salamina Famagusta",
+        "away": "AEL Limassol",
+        "league": "Cyprus · 1st Division",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T17:00:00.000Z",
+        "market": {
+          "home": 0.2982,
+          "draw": 0.2719,
+          "away": 0.4299,
+          "over25": 0.5107,
+          "btts": 0.5526
+        }
+      },
+      {
+        "eventId": "sr:match:72037514",
+        "event": "Grenoble Foot vs Sochaux-Montbeliard",
+        "home": "Grenoble Foot",
+        "away": "Sochaux-Montbeliard",
+        "league": "France · Ligue 2",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T18:00:00.000Z",
+        "market": {
+          "home": 0.3797,
+          "draw": 0.3101,
+          "away": 0.3101,
+          "over25": 0.3974,
+          "btts": 0.4651
+        }
+      },
+      {
+        "eventId": "sr:match:72037508",
+        "event": "Clermont Foot vs Pau FC",
+        "home": "Clermont Foot",
+        "away": "Pau FC",
+        "league": "France · Ligue 2",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T18:00:00.000Z",
+        "market": {
+          "home": 0.3015,
+          "draw": 0.2921,
+          "away": 0.4064,
+          "over25": 0.4577,
+          "btts": 0.5162
+        }
+      },
+      {
+        "eventId": "sr:match:72037510",
+        "event": "Dijon vs Nantes",
+        "home": "Dijon",
+        "away": "Nantes",
+        "league": "France · Ligue 2",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T18:00:00.000Z",
+        "market": {
+          "home": 0.3328,
+          "draw": 0.2868,
+          "away": 0.3804,
+          "over25": 0.4947,
+          "btts": 0.5481
+        }
+      },
+      {
+        "eventId": "sr:match:72037512",
+        "event": "USL Dunkerque vs US Boulogne",
+        "home": "USL Dunkerque",
+        "away": "US Boulogne",
+        "league": "France · Ligue 2",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T18:00:00.000Z",
+        "market": {
+          "home": 0.3897,
+          "draw": 0.2878,
+          "away": 0.3225,
+          "over25": 0.5134,
+          "btts": 0.5615
+        }
+      },
+      {
+        "eventId": "sr:match:72477724",
+        "event": "Granada vs Almeria",
+        "home": "Granada",
+        "away": "Almeria",
+        "league": "Spain · LaLiga 2",
+        "leagueKey": null,
+        "kickoff": "2027-01-02T20:00:00.000Z",
+        "market": {
+          "home": 0.3736,
+          "draw": 0.2805,
+          "away": 0.3459,
+          "over25": 0.4866,
+          "btts": 0.5376
+        }
+      },
+      {
+        "eventId": "sr:match:72477714",
+        "event": "Cadiz vs Albacete Balompie",
+        "home": "Cadiz",
+        "away": "Albacete Balompie",
+        "league": "Spain · LaLiga 2",
+        "leagueKey": null,
+        "kickoff": "2027-01-03T15:15:00.000Z",
+        "market": {
+          "home": 0.3666,
+          "draw": 0.2807,
+          "away": 0.3527,
+          "over25": 0.508,
+          "btts": 0.5585
+        }
+      },
+      {
+        "eventId": "sr:match:72531098",
+        "event": "Moreirense FC vs Academico de Viseu FC",
+        "home": "Moreirense FC",
+        "away": "Academico de Viseu FC",
+        "league": "Portugal · Liga Portugal",
+        "leagueKey": null,
+        "kickoff": "2027-01-03T15:30:00.000Z",
+        "market": {
+          "home": 0.3558,
+          "draw": 0.2884,
+          "away": 0.3558,
+          "over25": 0.4591,
+          "btts": 0.5157
+        }
+      },
+      {
+        "eventId": "sr:match:72477728",
+        "event": "Las Palmas vs Tenerife CD",
+        "home": "Las Palmas",
+        "away": "Tenerife CD",
+        "league": "Spain · LaLiga 2",
+        "leagueKey": null,
+        "kickoff": "2027-01-03T17:30:00.000Z",
+        "market": {
+          "home": 0.4359,
+          "draw": 0.2884,
+          "away": 0.2757,
+          "over25": 0.4459,
+          "btts": 0.4987
+        }
+      },
+      {
+        "eventId": "sr:match:72478814",
+        "event": "Malaga CF vs Elche CF",
+        "home": "Malaga CF",
+        "away": "Elche CF",
+        "league": "Spain · LaLiga",
+        "leagueKey": null,
+        "kickoff": "2027-01-03T17:30:00.000Z",
+        "market": {
+          "home": 0.3713,
+          "draw": 0.2671,
+          "away": 0.3615,
+          "over25": 0.5614,
+          "btts": 0.5882
+        }
+      }
+    ]
   }
 }

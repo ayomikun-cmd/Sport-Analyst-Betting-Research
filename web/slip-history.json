@@ -16,6 +16,14 @@
       "combined": 3367.42,
       "marketPreference": "three-in-a-row-no",
       "note": "Updated 50-game slip: any-team No, no two big clubs, Serie A and La Liga small clubs, quiet big clubs such as Tottenham."
+    },
+    {
+      "code": "UTCDGF",
+      "added": "2026-12-28",
+      "legs": 50,
+      "combined": 3452.31,
+      "marketPreference": "three-in-a-row-no",
+      "note": "Same 50-game streak slip with virtual and Simulated Reality League games left out."
     }
   ]
 }

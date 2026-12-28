@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lagosDay } from '../worker.js';
+import { isVirtualGame, lagosDay } from '../worker.js';
 import { STREAK_LIMITS, formSide, isBigClub, isOpenBigMatch, isSmallClubMatch, streakRead } from '../streak.js';
 
 const game = (home, away, leagueLabel = 'England · Premier League') => ({
@@ -44,6 +44,26 @@ test('a big club is ranked by whether it is scoring', () => {
   assert.equal(streakRead(event, form('away', 'null-null', '', '-')).points, 0);
 });
 
+test('virtual and simulated games are not real fixtures', () => {
+  assert.equal(
+    isVirtualGame({
+      leagueLabel: 'Simulated Reality League · Premier League SRL',
+      name: 'Tottenham SRL vs Brighton SRL',
+    }),
+    true,
+  );
+  assert.equal(isVirtualGame({ leagueLabel: 'Virtual Sports · Virtual League', name: 'Alpha vs Beta' }), true);
+  assert.equal(isVirtualGame({ leagueLabel: 'England · Premier League', name: 'Tottenham vs Brighton' }), false);
+  assert.equal(
+    isVirtualGame({
+      leagueLabel: 'Australia · A-League, Women',
+      name: 'Canberra United FC vs Melbourne Victory',
+    }),
+    false,
+  );
+  assert.equal(isVirtualGame({ leagueLabel: 'Ireland · Premier Division', name: 'Sligo Rovers vs Cork City' }), false);
+});
+
 test('a streak build skips two big clubs and prefers the small-club game at a similar chance', async () => {
   const day = lagosDay(Date.now() + 86_400_000);
   const jsonResponse = (value, status = 200) =>
@@ -78,12 +98,15 @@ test('a streak build skips two big clubs and prefers the small-club game at a si
     row(2, 'Lecce', 'Udinese', 'Italy', 'Serie A'),
     row(3, 'Alpha', 'Beta', 'Testland', 'Cup'),
     row(4, 'Gamma', 'Delta', 'Testland', 'Cup'),
+    // A computer-played SRL game pays the best here, so only the filter keeps it out.
+    row(5, 'Tottenham SRL', 'Brighton SRL', 'Simulated Reality League', 'Premier League SRL'),
   ];
   const trees = {
     'sr:match:1': [result, streak('1.10', '7.00')],
     'sr:match:2': [result, streak('1.22', '4.40')],
     'sr:match:3': [result, streak('1.20', '4.60')],
     'sr:match:4': [result, streak('1.40', '3.00')],
+    'sr:match:5': [result, streak('1.05', '8.00')],
   };
   const read = [];
   const originalFetch = globalThis.fetch;
@@ -120,6 +143,7 @@ test('a streak build skips two big clubs and prefers the small-club game at a si
     assert.equal(response.status, 200, JSON.stringify(data));
     assert.deepEqual(data.picks.map((pick) => pick.event).sort(), ['Alpha vs Beta', 'Lecce vs Udinese']);
     assert.ok(!read.includes('sr:match:1'), 'the open game is not even priced');
+    assert.ok(!read.includes('sr:match:5'), 'the virtual game is not even priced');
     const small = data.picks.find((pick) => pick.event.startsWith('Lecce'));
     assert.equal(small.fair, 78.3, "the chance shown is still the book's own");
     assert.match(small.marketNote, /smaller clubs/);

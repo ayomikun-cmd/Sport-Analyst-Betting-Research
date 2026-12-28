@@ -441,6 +441,12 @@ function normaliseSportyEvent(raw, key, label = null) {
   };
 }
 
+/** SportyBet's Simulated Reality League and virtual feeds list computer-played
+ * matches beside real fixtures. The builder leaves them out: they are not real
+ * games and their prices do not follow real team form. */
+const VIRTUAL_GAME = /\b(simulated reality|srl|virtual|esports?|e-sports?|cyber)\b/i;
+export const isVirtualGame = (event) => VIRTUAL_GAME.test(`${event?.leagueLabel || ''} ${event?.name || ''}`);
+
 const UPCOMING_PAGE = 100;
 const UPCOMING_MAX_PAGES = 8;
 const COMPETITIONS_PER_REQUEST = 20;
@@ -7145,6 +7151,7 @@ async function buildFootballSlip({
   const pool = [...byId.values()].filter(
     (event) =>
       leagueMatches(event) &&
+      !isVirtualGame(event) &&
       !excludedEventIds.has(String(event.id)) &&
       !excludedEventIds.has(String(event.id).replace(/^sporty:/, '')),
   );
@@ -7271,6 +7278,7 @@ async function buildFootballSlip({
         (row) =>
           Number.isFinite(row.fair) &&
           Date.parse(row.start) > soon &&
+          !isVirtualGame(row) &&
           !excludedEventIds.has(row.id) &&
           !excludedEventIds.has(String(row.id).replace(/^sporty:/, '')) &&
           leagueMatches({ ...row, league: null }),
