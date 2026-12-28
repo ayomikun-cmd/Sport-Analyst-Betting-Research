@@ -48,6 +48,7 @@ import {
   slipStatus,
 } from './live.js';
 import { createPushHub } from './push.js';
+import { STREAK_LIMITS, formSide, isOpenBigMatch, streakRead } from './streak.js';
 
 const ESPN_BASE = 'https://site.api.espn.com/apis/site/v2/sports';
 const ODDS_BASE = 'https://api.the-odds-api.com/v4';
@@ -1452,7 +1453,7 @@ const MARKET_CATALOGUE = [
     pattern: /(3|three)(?: or more)? goals? in a row|consecutive|in a row/,
     meaning:
       'A streak market: some team must score three unanswered goals in sequence. No means no side manages the run.',
-    when: 'Only when asked for by name. There is no streak model in the feed, so it is never chosen automatically and never described as a safe pick.',
+    when: 'Only when asked for by name. The any-team No pays more than a home-only or away-only No, so it is the default. Leave out games between two big attacking clubs, such as Liverpool v Chelsea or PSG v Bayern. Two smaller clubs meeting in La Liga or Serie A suit it, and so does a big club that is struggling to score. There is no streak model in the feed, so it is never chosen automatically and never described as a safe pick.',
   },
 ];
 
@@ -6093,6 +6094,12 @@ export function favouriteStrength(event) {
   return strength + (tracked ? 0.05 : 0) - (THIN_COMPETITION.test(event.leagueLabel || '') ? 0.3 : 0);
 }
 
+/** How one-sided the book has a game. An unpriced game counts as one-sided. */
+const favouriteEdge = (event) => {
+  const fair = event.market?.consensus || {};
+  return Math.max(fair.home || 0, fair.away || 0) || 1;
+};
+
 /** The catalogue entry for a market, by name first and then by known id. */
 function classifyMarket(market) {
   const label = String(market?.desc || '').toLowerCase();
@@ -6946,6 +6953,29 @@ async function handleReprice(request) {
   });
 }
 
+/**
+ * Adds the streak rules to each leg. The chance stays the book's own; only the
+ * order in which games are taken changes. Form is read for games with one big
+ * club, because whether that club is scoring decides the leg.
+ */
+async function rankStreakLegs(candidates, pool) {
+  const priced = new Set(candidates.map((row) => row.eventId));
+  const events = pool.filter((event) => priced.has(event.id));
+  const needForm = events
+    .filter((event) => formSide(event) && contextKeysFor(event).length)
+    .slice(0, STREAK_LIMITS.formLookups);
+  const contexts = new Map();
+  await mapLimit(needForm, 4, async (event) => {
+    contexts.set(event.id, await fetchMatchContext(event, { corners: false }).catch(() => null));
+  });
+  const reads = new Map(events.map((event) => [event.id, streakRead(event, contexts.get(event.id))]));
+  return candidates.map((row) => {
+    const read = reads.get(row.eventId);
+    if (!read?.note) return row;
+    return { ...row, streakPoints: read.points, marketNote: read.note };
+  });
+}
+
 async function handleBuild(request, env) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   let body;
@@ -7127,6 +7157,7 @@ async function buildFootballSlip({
     };
   }
 
+  const streakMode = marketPreference === 'three-in-a-row-no';
   let marketTreeFailures = 0;
   const fixtureContexts = new Map();
   // What each fixture offered, kept so a risky pass needs no new fetches.
@@ -7138,7 +7169,7 @@ async function buildFootballSlip({
   // A leg-count slip on the streak market needs one market-tree read per game
   // it can use, so the budget grows with the count asked for.
   const treeBudget =
-    legs && marketPreference === 'three-in-a-row-no'
+    legs && streakMode
       ? Math.min(pool.length, Math.max(BUILD_TREE_BUDGET, legs * 2))
       : marketPreference === 'both-teams-card'
         ? BUILD_CARD_TREE_BUDGET
@@ -7148,9 +7179,13 @@ async function buildFootballSlip({
     : await mapLimit(
         // Market trees are one fetch each, so spend them on the fixtures where the
         // book is most decided (strongest de-vigged favourite), not the earliest.
+        // A one-sided game is where a team scores three in a row, so a streak
+        // slip reads the closest games first and skips two big clubs meeting.
         pool
-          .slice()
-          .sort((a, b) => favouriteStrength(b) - favouriteStrength(a))
+          .filter((event) => !(streakMode && isOpenBigMatch(event)))
+          .sort((a, b) =>
+            streakMode ? favouriteEdge(a) - favouriteEdge(b) : favouriteStrength(b) - favouriteStrength(a),
+          )
           .slice(0, treeBudget),
         6,
         async (event) => {
@@ -7222,6 +7257,7 @@ async function buildFootballSlip({
   // Several priced options per fixture; the picker still allows only one leg
   // per game so the slip is not correlated with itself.
   let candidates = eventChoices.flat();
+  if (streakMode) candidates = await rankStreakLegs(candidates, pool);
   let countedNote = '';
   if (counted) {
     const countedRows = await fetchSportyMarketRange(startDay, endDay, counted.id, counted.side).catch((error) => {
@@ -7396,7 +7432,8 @@ async function buildFootballSlip({
   let combined;
   if (legs) {
     const onePerEvent = new Map();
-    for (const row of [...candidates].sort((a, b) => b.fair - a.fair)) {
+    const rank = (row) => row.fair + (row.streakPoints || 0);
+    for (const row of [...candidates].sort((a, b) => rank(b) - rank(a))) {
       if (row.eventId && !onePerEvent.has(row.eventId)) onePerEvent.set(row.eventId, row);
     }
     picked = [...onePerEvent.values()].slice(0, legs);

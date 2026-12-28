@@ -42,6 +42,44 @@ proven edge. Even at 34.5%, six draws in a row is about 1 in 590.
 Teams priced at 55-65% won 62.0% (271 cases) and at 65% or more won 81.4% (167).
 Teams priced at 45-55% won only 44.9% (472).
 
+## 3 goals in a row: No
+
+SportyBet markets 60020 (any team), 60021 (home) and 60022 (away). It loses when
+one side scores three times without the other scoring in between, so 3-1 can
+still win.
+
+**How we play it**
+
+- Any-team No is the default. It pays about 1.20 a game against about 1.05 for
+  one team, and lands about 80% of the time against about 93%.
+- Leave out two big attacking clubs meeting (Liverpool v Chelsea, PSG v Bayern).
+- A big club that is struggling to score is a risk worth taking.
+- Two smaller clubs meeting in La Liga or Serie A suit it.
+- Use the one-team No when the news points one way, for example when a side has
+  several defenders or its goalkeeper out.
+- Check team news for every game before making the code.
+
+**Checked on 2026-27 league matches to 28 December, using the order of goals**
+
+| League         | All matches    | Two smaller clubs | One big club | Two big clubs |
+| -------------- | -------------- | ----------------- | ------------ | ------------- |
+| La Liga        | 83 of 112 74%  | 60 of 73 82%      | 21 of 36 58% | 2 of 3        |
+| Serie A        | 116 of 160 73% | 61 of 77 79%      | 45 of 70 64% | 10 of 13      |
+| Premier League | 135 of 170 79% | 65 of 82 79%      | 59 of 74 80% | 11 of 14      |
+| Bundesliga     | 81 of 126 64%  | 51 of 75 68%      | 26 of 46 57% | 4 of 5        |
+| Ligue 1        | 47 of 71 66%   | 30 of 48 63%      | 16 of 22 73% | 1 of 1        |
+
+Championship 80% (220 of 276), League One 79% (193 of 244), League Two 81%
+(203 of 250).
+
+- The small-club rule holds in Spain and Italy. It does not hold in England,
+  Germany or France, so it is not applied there.
+- There are too few games between two big clubs to test the first rule. Leaving
+  them out is a judgement about open games, not a measured edge.
+- SportyBet's price already covers much of this. The rules pick better games;
+  they do not make the market profitable on their own. It keeps about 3% a pick.
+- Big clubs were chosen by hand in the table and in `web/streak.js`.
+
 ## Moore Tips (@officialmoore7, t.me/s/mooretips)
 
 - No published explanation of the method was found. What follows is read from
