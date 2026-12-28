@@ -304,27 +304,43 @@ test('build chooses the highest-probability priced market, mints it, and refuses
     }
 
     if (url.pathname.endsWith('/pcUpcomingEvents')) {
+      const marketId = url.searchParams.get('marketId');
+      const fixture = {
+        eventId: 'sr:match:98765432',
+        estimateStartTime: kickoff,
+        homeTeamName: 'Alpha United',
+        awayTeamName: 'Beta Town',
+        markets: [
+          {
+            id: '1',
+            outcomes: [
+              { desc: 'home', odds: '1.50' },
+              { desc: 'draw', odds: '4.00' },
+              { desc: 'away', odds: '8.00' },
+            ],
+          },
+        ],
+      };
+      // The streak market is read from the bulk feed, as on the live site.
+      const streakFixture = {
+        ...fixture,
+        markets: [
+          {
+            id: '60020',
+            desc: 'Any Team To Score 3 or More Goals in a Row',
+            outcomes: [
+              { id: '74', desc: 'Yes', odds: '7.00' },
+              { id: '76', desc: 'No', odds: '1.10' },
+            ],
+          },
+        ],
+      };
       const event =
-        url.searchParams.get('tournamentId') === 'sr:tournament:17'
-          ? [
-              {
-                eventId: 'sr:match:98765432',
-                estimateStartTime: kickoff,
-                homeTeamName: 'Alpha United',
-                awayTeamName: 'Beta Town',
-                markets: [
-                  {
-                    id: '1',
-                    outcomes: [
-                      { desc: 'home', odds: '1.50' },
-                      { desc: 'draw', odds: '4.00' },
-                      { desc: 'away', odds: '8.00' },
-                    ],
-                  },
-                ],
-              },
-            ]
-          : [];
+        marketId === '60020'
+          ? [streakFixture]
+          : url.searchParams.get('tournamentId') === 'sr:tournament:17'
+            ? [fixture]
+            : [];
       return jsonResponse({ data: { tournaments: [{ events: event }] } });
     }
 
@@ -471,9 +487,9 @@ test('build chooses the highest-probability priced market, mints it, and refuses
 
     marketPreference = 'three-in-a-row-no';
     const streak = await build();
-    assert.equal(streak.picks[0].market, 'Any Team to Score 3 Goals in a Row');
+    assert.equal(streak.picks[0].market, 'Any Team To Score 3 or More Goals in a Row');
     assert.equal(streak.picks[0].pick, 'No');
-    assert.equal(submittedSelections[0].marketId, '882');
+    assert.equal(submittedSelections[0].marketId, '60020');
 
     marketPreference = 'any';
     rejectShare = true;

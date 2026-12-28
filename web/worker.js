@@ -808,7 +808,8 @@ const COUNTED_MARKETS = {
 /** Football fixtures SportyBet prices for one market, carrying that market's own
  * odds. The feed already returns the market per event, so a card slip needs no
  * per-fixture market lookup. Over/Under counted markets return every Over line
- * the feed carries; the builder picks one line per game. */
+ * the feed carries; the builder picks one line per game. The streak market's
+ * No side is read here too, de-vigged from its two prices. */
 async function fetchSportyMarketRange(startDay, endDay = startDay, marketId = CARD_MARKET_ID, side = 'yes') {
   const start = startDay || lagosDay();
   const end = endDay || start;
@@ -835,17 +836,28 @@ async function fetchSportyMarketRange(startDay, endDay = startDay, marketId = CA
     const markets = (raw.markets || []).filter((row) => String(row.id) === String(marketId));
     for (const market of markets) {
       const outs = market.outcomes || [];
-      const wanted = outs.find((row) =>
-        side === 'over' ? /^over\b/.test(outcomeKey(row.desc)) : outcomeKey(row.desc) === 'yes',
-      );
+      const wanted = outs.find((row) => {
+        const key = outcomeKey(row.desc);
+        return side === 'over' ? /^over\b/.test(key) : key === side;
+      });
       if (!wanted) continue;
       const odds = toDecimal(wanted.odds);
       if (!(odds > 1)) continue;
-      // SportyBet's own probabilities for this market sum to about 1, so they
-      // are the de-vigged chance; fall back to de-vigging the odds if missing.
       const implied = outs.reduce((sum, row) => sum + 1 / (toDecimal(row.odds) || Infinity), 0);
       const probability = Number(wanted.probability);
-      const fair = probability > 0 && probability < 1 ? probability : implied > 0 ? 1 / odds / implied : null;
+      // SportyBet's own probabilities for the counted markets sum to about 1,
+      // so they are the de-vigged chance; fall back to de-vigging the odds if
+      // missing. The streak market is ranked on its two-way price instead.
+      const twoWay = side === 'no' && outs.filter((row) => toDecimal(row.odds) > 1).length >= 2;
+      const fair = twoWay
+        ? implied > 0
+          ? 1 / odds / implied
+          : null
+        : probability > 0 && probability < 1
+          ? probability
+          : implied > 0
+            ? 1 / odds / implied
+            : null;
       rows.push({
         id: `sporty:${raw.eventId}`,
         name: `${raw.homeTeamName || 'Home'} vs ${raw.awayTeamName || 'Away'}`,
@@ -854,7 +866,7 @@ async function fetchSportyMarketRange(startDay, endDay = startDay, marketId = CA
         price: odds,
         fair: fair ? Number((fair * 100).toFixed(1)) : null,
         outcomeId: String(wanted.id),
-        outcomeName: String(wanted.desc || (side === 'over' ? '' : 'Yes')),
+        outcomeName: String(wanted.desc || (side === 'over' ? '' : side === 'no' ? 'No' : 'Yes')),
         specifier: market.specifier ?? null,
         marketId: String(market.id),
         marketLabel: String(market.desc || 'Both Teams to Receive a Card'),
@@ -862,6 +874,44 @@ async function fetchSportyMarketRange(startDay, endDay = startDay, marketId = CA
     }
   }
   memoSet(cacheKey, rows, 120 * 1000);
+  return rows;
+}
+
+// SportyBet's any-team, home-only and away-only "3 in a row" markets.
+const STREAK_MARKETS = ['60020', '60021', '60022'];
+
+/** Streak legs from SportyBet's market feed: the any-team market first, then
+ * the one-team markets only when the any-team list cannot fill the ask. A
+ * single feed pass covers every game, so the live host makes a handful of
+ * requests instead of one market-tree fetch per fixture. */
+async function fetchSportyStreakRows(startDay, endDay, legs) {
+  const wants = Math.max(Number(legs) || 0, 1);
+  const rows = [];
+  const seen = new Set();
+  const add = (list) => {
+    for (const row of list) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      rows.push(row);
+    }
+  };
+  add(
+    await fetchSportyMarketRange(startDay, endDay, STREAK_MARKETS[0], 'no').catch((error) => {
+      logError('SportyBet any-team streak feed failed:', error);
+      return [];
+    }),
+  );
+  if (rows.length < wants) {
+    for (const marketId of STREAK_MARKETS.slice(1)) {
+      if (rows.length >= wants) break;
+      add(
+        await fetchSportyMarketRange(startDay, endDay, marketId, 'no').catch((error) => {
+          logError('SportyBet one-team streak feed failed:', error);
+          return [];
+        }),
+      );
+    }
+  }
   return rows;
 }
 
@@ -6505,12 +6555,6 @@ export function favouriteStrength(event) {
   return strength + (tracked ? 0.05 : 0) - (THIN_COMPETITION.test(event.leagueLabel || '') ? 0.3 : 0);
 }
 
-/** How one-sided the book has a game. An unpriced game counts as one-sided. */
-const favouriteEdge = (event) => {
-  const fair = event.market?.consensus || {};
-  return Math.max(fair.home || 0, fair.away || 0) || 1;
-};
-
 /** The catalogue entry for a market, by name first and then by known id. */
 function classifyMarket(market) {
   const label = String(market?.desc || '').toLowerCase();
@@ -8479,102 +8523,127 @@ async function buildFootballSlip({
   const fixtureContexts = new Map();
   // What each fixture offered, kept so a risky pass needs no new fetches.
   const pricedFixtures = [];
-  // A card slip takes its odds from the one market feed, so it spends no
-  // market-tree budget on fixtures it would not use.
+  // A card slip takes its odds from the one market feed, and a streak slip
+  // does the same: the feed carries the whole streak market in a few pages,
+  // while one market-tree fetch per game trips SportyBet's rate limiter on
+  // the live host. Neither spends market-tree budget it would not use.
   const counted = legs || minChance ? COUNTED_MARKETS[marketPreference] || null : null;
   const cardMode = Boolean(counted);
-  // A leg-count slip on the streak market needs one market-tree read per game
-  // it can use, so the budget grows with the count asked for.
-  const treeBudget =
-    legs && streakMode
-      ? Math.min(pool.length, Math.max(BUILD_TREE_BUDGET, legs * 2))
-      : marketPreference === 'both-teams-card'
-        ? BUILD_CARD_TREE_BUDGET
-        : BUILD_TREE_BUDGET;
-  const eventChoices = cardMode
-    ? []
-    : await mapLimit(
-        // Market trees are one fetch each, so spend them on the fixtures where the
-        // book is most decided (strongest de-vigged favourite), not the earliest.
-        // A one-sided game is where a team scores three in a row, so a streak
-        // slip reads the closest games first and skips two big clubs meeting.
-        pool
-          .filter((event) => !(streakMode && isOpenBigMatch(event)))
-          .sort((a, b) =>
-            streakMode ? favouriteEdge(a) - favouriteEdge(b) : favouriteStrength(b) - favouriteStrength(a),
-          )
-          .slice(0, treeBudget),
-        6,
-        async (event) => {
-          const nativeEventId =
-            event.source === 'sportybet' && /^sporty:sr:match:\d+$/.test(event.id)
-              ? event.id.slice('sporty:'.length)
-              : null;
-          if (nativeEventId) {
-            try {
-              const tree = await sportyEventTree(nativeEventId);
-              const marketEvent = {
-                ...event,
-                oddsUpdated: memoTimestamp(`sportytree:${nativeEventId}`) || event.oddsUpdated,
-              };
-              fixtureContexts.set(nativeEventId, fixtureMarketContext(event, tree));
-              pricedFixtures.push({ event: marketEvent, tree });
-              const options = buildMarketOptions(marketEvent, tree, marketPreference, profile);
-              if (options.length) return options;
-            } catch (error) {
-              marketTreeFailures += 1;
-              logError('SportyBet build market lookup failed:', error);
+  const treeBudget = marketPreference === 'both-teams-card' ? BUILD_CARD_TREE_BUDGET : BUILD_TREE_BUDGET;
+  const eventChoices =
+    cardMode || streakMode
+      ? []
+      : await mapLimit(
+          // Market trees are one fetch each, so spend them on the fixtures where the
+          // book is most decided (strongest de-vigged favourite), not the earliest.
+          pool
+            .slice()
+            .sort((a, b) => favouriteStrength(b) - favouriteStrength(a))
+            .slice(0, treeBudget),
+          6,
+          async (event) => {
+            const nativeEventId =
+              event.source === 'sportybet' && /^sporty:sr:match:\d+$/.test(event.id)
+                ? event.id.slice('sporty:'.length)
+                : null;
+            if (nativeEventId) {
+              try {
+                const tree = await sportyEventTree(nativeEventId);
+                const marketEvent = {
+                  ...event,
+                  oddsUpdated: memoTimestamp(`sportytree:${nativeEventId}`) || event.oddsUpdated,
+                };
+                fixtureContexts.set(nativeEventId, fixtureMarketContext(event, tree));
+                pricedFixtures.push({ event: marketEvent, tree });
+                const options = buildMarketOptions(marketEvent, tree, marketPreference, profile);
+                if (options.length) return options;
+              } catch (error) {
+                marketTreeFailures += 1;
+                logError('SportyBet build market lookup failed:', error);
+              }
             }
-          }
-          if (marketPreference !== 'any') return [];
-          pricedFixtures.push({ event, tree: null });
+            if (marketPreference !== 'any') return [];
+            pricedFixtures.push({ event, tree: null });
 
-          const sides = event.hasDraw ? ['home', 'draw', 'away'] : ['home', 'away'];
-          let bestSide = null;
-          for (const side of sides) {
-            const fair = event.market.consensus[side];
-            if (!Number.isFinite(fair)) continue;
-            if (!bestSide || fair > bestSide.fair) {
-              bestSide = {
-                side,
-                fair,
-                name: side === 'home' ? event.home.name : side === 'draw' ? 'Draw' : event.away.name,
-                price: event.market.best[side]?.price ?? null,
-              };
+            const sides = event.hasDraw ? ['home', 'draw', 'away'] : ['home', 'away'];
+            let bestSide = null;
+            for (const side of sides) {
+              const fair = event.market.consensus[side];
+              if (!Number.isFinite(fair)) continue;
+              if (!bestSide || fair > bestSide.fair) {
+                bestSide = {
+                  side,
+                  fair,
+                  name: side === 'home' ? event.home.name : side === 'draw' ? 'Draw' : event.away.name,
+                  price: event.market.best[side]?.price ?? null,
+                };
+              }
             }
-          }
-          if (!bestSide || !bestSide.price || bestSide.fair < 0.4) return [];
-          return [
-            {
-              event: event.name,
-              eventId: event.id,
-              oddsUpdated: event.oddsUpdated || null,
-              league: event.leagueLabel,
-              kickoff: event.start,
-              market: 'Match result',
-              pick: bestSide.name,
-              side: bestSide.side,
-              price: bestSide.price,
-              fair: Number((bestSide.fair * 100).toFixed(1)),
-              lineShop: event.market.lineShop,
-              source: event.source,
-              sportySelection:
-                event.source === 'sportybet' && /^sporty:sr:match:\d+$/.test(event.id)
-                  ? {
-                      eventId: event.id.slice('sporty:'.length),
-                      marketId: '1',
-                      specifier: null,
-                      outcomeId: { home: '1', draw: '2', away: '3' }[bestSide.side],
-                    }
-                  : null,
-            },
-          ];
-        },
-      );
+            if (!bestSide || !bestSide.price || bestSide.fair < 0.4) return [];
+            return [
+              {
+                event: event.name,
+                eventId: event.id,
+                oddsUpdated: event.oddsUpdated || null,
+                league: event.leagueLabel,
+                kickoff: event.start,
+                market: 'Match result',
+                pick: bestSide.name,
+                side: bestSide.side,
+                price: bestSide.price,
+                fair: Number((bestSide.fair * 100).toFixed(1)),
+                lineShop: event.market.lineShop,
+                source: event.source,
+                sportySelection:
+                  event.source === 'sportybet' && /^sporty:sr:match:\d+$/.test(event.id)
+                    ? {
+                        eventId: event.id.slice('sporty:'.length),
+                        marketId: '1',
+                        specifier: null,
+                        outcomeId: { home: '1', draw: '2', away: '3' }[bestSide.side],
+                      }
+                    : null,
+              },
+            ];
+          },
+        );
   // Several priced options per fixture; the picker still allows only one leg
   // per game so the slip is not correlated with itself.
   let candidates = eventChoices.flat();
-  if (streakMode) candidates = await rankStreakLegs(candidates, pool);
+  if (streakMode) {
+    const poolById = new Map(pool.map((event) => [event.id, event]));
+    const guide = marketGuideFor('Any Team To Score 3 or More Goals in a Row');
+    candidates = [];
+    for (const row of await fetchSportyStreakRows(startDay, endDay, legs)) {
+      const event = poolById.get(row.id);
+      if (!event || isOpenBigMatch(event)) continue;
+      if (!Number.isFinite(row.price) || !(row.price > 1)) continue;
+      if (!Number.isFinite(row.fair) || row.fair < 40) continue;
+      candidates.push({
+        event: event.name,
+        eventId: event.id,
+        oddsUpdated: event.oddsUpdated || null,
+        league: event.leagueLabel,
+        kickoff: event.start,
+        market: row.marketLabel,
+        pick: row.outcomeName,
+        price: row.price,
+        fair: row.fair,
+        probabilityType: 'de-vigged probability',
+        marketRole: 'request-only',
+        marketFamily: 'three-in-a-row',
+        marketNote: guide?.when || null,
+        source: 'sportybet',
+        sportySelection: {
+          eventId: row.id.slice('sporty:'.length),
+          marketId: row.marketId,
+          specifier: row.specifier ?? null,
+          outcomeId: row.outcomeId,
+        },
+      });
+    }
+    candidates = await rankStreakLegs(candidates, pool);
+  }
   let countedNote = '';
   if (counted) {
     const countedRows = await fetchSportyMarketRange(startDay, endDay, counted.id, counted.side).catch((error) => {
@@ -9242,14 +9311,25 @@ async function sportyEventTree(eventId) {
   const cached = memoGet(key);
   if (cached) return cached;
 
-  const res = await fetchWithTimeout(`${SPORTYBET_BASE}/event?productId=3&eventId=${encodeURIComponent(eventId)}`, {
-    headers: SPORTYBET_HEADERS,
-    signal: AbortSignal.timeout(12_000),
-  });
-  if (!res.ok) throw new Error(`SportyBet markets ${res.status}`);
-  const payload = await res.json().catch(() => null);
-  const raw = payload?.data?.markets;
-  if (!Array.isArray(raw) || !raw.length) throw new Error('no market tree returned');
+  let raw = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const res = await fetchWithTimeout(`${SPORTYBET_BASE}/event?productId=3&eventId=${encodeURIComponent(eventId)}`, {
+      headers: SPORTYBET_HEADERS,
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) throw new Error(`SportyBet markets ${res.status}`);
+    const payload = await res.json().catch(() => null);
+    raw = payload?.data?.markets;
+    if (Array.isArray(raw) && raw.length) break;
+    raw = null;
+    // The live host shares an IP with other apps, so SportyBet sometimes
+    // answers with its rate-limit message (HTTP 200 and no markets). Wait and
+    // try again instead of reporting a missing market tree.
+    const limited = payload?.bizCode === 19411 || /rate limit/i.test(String(payload?.message || ''));
+    if (!limited) throw new Error('no market tree returned');
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+  }
+  if (!raw) throw new Error('SportyBet rate limit on market tree');
 
   const markets = raw
     .map((market) => {
@@ -11038,92 +11118,6 @@ async function handlePublicConvert(request, fromRaw, toRaw, codeRaw, wantsJson, 
   return send(payload.ok ? 200 : response.status || 422, payload);
 }
 
-/* TEMP DIAGNOSTIC: remove after checking what the live host receives. */
-async function handleDebugSporty(url) {
-  const id = url.searchParams.get('eventId') || 'sr:match:72897482';
-  const target = `${SPORTYBET_BASE}/event?productId=3&eventId=${encodeURIComponent(id)}`;
-  if (url.searchParams.get('mode') === 'rate') {
-    const count = Math.min(20, Number(url.searchParams.get('count')) || 6);
-    const gap = Number(url.searchParams.get('gap')) || 0;
-    const results = [];
-    for (let i = 0; i < count; i += 1) {
-      const started = Date.now();
-      try {
-        const res = await fetch(target, {
-          headers: { ...SPORTYBET_HEADERS },
-          signal: AbortSignal.timeout(12_000),
-        });
-        const text = await res.text();
-        let parsed = null;
-        try {
-          parsed = JSON.parse(text);
-        } catch {
-          parsed = null;
-        }
-        results.push({
-          i,
-          status: res.status,
-          ms: Date.now() - started,
-          bizCode: parsed?.bizCode ?? null,
-          markets: Array.isArray(parsed?.data?.markets) ? parsed.data.markets.length : null,
-          message: (parsed?.message || '').slice(0, 60),
-        });
-      } catch (error) {
-        results.push({ i, error: String(error?.message || error) });
-      }
-      if (gap) await new Promise((resolve) => setTimeout(resolve, gap));
-    }
-    return json({ id, count, gap, results });
-  }
-  const variants = [
-    ['current', { ...SPORTYBET_HEADERS }],
-    [
-      'web-headers',
-      {
-        ...SPORTYBET_HEADERS,
-        platform: 'web',
-        operid: '2',
-        operidclient: '2',
-        clientid: 'web',
-        'accept-language': 'en-US,en;q=0.9',
-      },
-    ],
-  ];
-  const attempts = [];
-  for (const [name, headers] of variants) {
-    for (const redirect of ['follow', 'manual']) {
-      try {
-        const res = await fetch(target, { headers, redirect, signal: AbortSignal.timeout(12_000) });
-        const text = await res.text();
-        let parsed = null;
-        try {
-          parsed = JSON.parse(text);
-        } catch {
-          parsed = null;
-        }
-        attempts.push({
-          name,
-          redirect,
-          status: res.status,
-          location: res.headers.get('location'),
-          contentType: res.headers.get('content-type'),
-          server: res.headers.get('server'),
-          length: text.length,
-          start: text.slice(0, 240),
-          topKeys: parsed ? Object.keys(parsed) : null,
-          bizCode: parsed?.bizCode ?? null,
-          bizMessage: parsed?.bizMessage ?? parsed?.message ?? null,
-          dataKeys: parsed?.data ? Object.keys(parsed.data) : null,
-          markets: Array.isArray(parsed?.data?.markets) ? parsed.data.markets.length : null,
-        });
-      } catch (error) {
-        attempts.push({ name, redirect, error: String(error?.message || error) });
-      }
-    }
-  }
-  return json({ id, attempts });
-}
-
 async function route(request, env) {
   const url = new URL(request.url);
   const { pathname } = url;
@@ -11238,7 +11232,6 @@ async function route(request, env) {
     });
   }
 
-  if (pathname === '/api/debug-sporty' && request.method === 'GET') return handleDebugSporty(url);
   if (pathname === '/api/canary' && request.method === 'GET') return handleCanary(request, env);
   if (pathname === '/api/share' || pathname.startsWith('/api/share/')) return handleShare(request, env, pathname);
   if (pathname === '/api/odds' && request.method === 'GET') return handleOdds(url, env);

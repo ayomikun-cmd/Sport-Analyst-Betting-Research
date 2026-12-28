@@ -116,7 +116,17 @@ test('a streak build skips two big clubs and prefers the small-club game at a si
       const { selections } = JSON.parse(init.body);
       return jsonResponse({ bizCode: 10000, isAvailable: true, data: { shareCode: 'STREAK', ticket: { selections } } });
     }
-    if (url.pathname.endsWith('/pcUpcomingEvents')) return jsonResponse({ data: { tournaments: [{ events }] } });
+    if (url.pathname.endsWith('/pcUpcomingEvents')) {
+      const marketId = url.searchParams.get('marketId');
+      const list =
+        marketId === '60020'
+          ? events.map((event) => ({
+              ...event,
+              markets: trees[event.eventId].filter((market) => market.id === '60020'),
+            }))
+          : events;
+      return jsonResponse({ data: { tournaments: [{ events: list }] } });
+    }
     if (url.pathname.endsWith('/event')) {
       read.push(url.searchParams.get('eventId'));
       return jsonResponse({ data: { markets: trees[url.searchParams.get('eventId')] || [] } });
@@ -142,8 +152,8 @@ test('a streak build skips two big clubs and prefers the small-club game at a si
     const data = await response.json();
     assert.equal(response.status, 200, JSON.stringify(data));
     assert.deepEqual(data.picks.map((pick) => pick.event).sort(), ['Alpha vs Beta', 'Lecce vs Udinese']);
-    assert.ok(!read.includes('sr:match:1'), 'the open game is not even priced');
-    assert.ok(!read.includes('sr:match:5'), 'the virtual game is not even priced');
+    assert.equal(read.length, 0, 'streak legs are priced from the market feed, not one tree per game');
+    assert.equal(data.picks[0].sportySelection.marketId, '60020');
     const small = data.picks.find((pick) => pick.event.startsWith('Lecce'));
     assert.equal(small.fair, 78.3, "the chance shown is still the book's own");
     assert.match(small.marketNote, /smaller clubs/);
