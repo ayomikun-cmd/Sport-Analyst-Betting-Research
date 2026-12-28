@@ -14,7 +14,21 @@ export default [
     },
   },
   {
-    files: ['worker.js', 'tipsters.js', 'ledger.js', 'edit.js', 'live.js', 'push.js', 'streak.js', 'public/sw.js'],
+    files: [
+      'worker.js',
+      'tipsters.js',
+      'ledger.js',
+      'edit.js',
+      'live.js',
+      'push.js',
+      'streak.js',
+      'bonus.js',
+      'draws.js',
+      'nba.js',
+      'value.js',
+      'team-news.js',
+      'public/sw.js',
+    ],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',

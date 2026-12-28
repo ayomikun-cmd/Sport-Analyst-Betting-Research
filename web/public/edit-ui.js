@@ -215,6 +215,7 @@ async function runEdit(event) {
     out.innerHTML = resultHtml(data);
     if (data.id) {
       rememberEdit(data.id);
+      document.dispatchEvent(new CustomEvent('sa:code', { detail: { code: data.bookingCode?.code } }));
       loadScore();
     }
   } catch (error) {

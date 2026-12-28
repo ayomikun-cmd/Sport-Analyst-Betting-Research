@@ -16,6 +16,7 @@ import {
 } from './ui-behavior.js';
 import { oddsSnapshot } from './feed-state.js';
 import { marketKey } from './market-name.js';
+import { newsNames } from './slips-state.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -809,6 +810,41 @@ const ASK_REQUEST_BODY_BUDGET = 3500;
 
 // The last code read, trimmed or converted, so Ask understands "this slip".
 const LAST_CODE_KEY = 'sa.lastCode';
+/** Tells My slips about codes this app has just made. */
+function announceCode(build) {
+  const codes = build?.bookingCodes?.length ? build.bookingCodes : [build?.bookingCode];
+  for (const entry of codes.slice(0, 4)) {
+    if (entry?.code) document.dispatchEvent(new CustomEvent('sa:code', { detail: { code: entry.code } }));
+  }
+}
+
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-plan-code]');
+  if (button) document.dispatchEvent(new CustomEvent('sa:plan-code', { detail: { code: button.dataset.planCode } }));
+});
+
+document.addEventListener('sa:add-bet', ({ detail }) => {
+  const rows = loadRecord();
+  if (recordLoadIssue) return toast(recordLoadIssue);
+  if (rows.some((row) => row.code === detail.code)) return toast('That bet is already in My record');
+  rows.unshift({
+    id: crypto.randomUUID(),
+    slip: detail.slip,
+    odds: detail.odds,
+    stake: detail.stake,
+    status: 'open',
+    date: new Date().toISOString(),
+    code: detail.code,
+  });
+  try {
+    saveRecord(rows);
+  } catch (error) {
+    return toast(error.message);
+  }
+  renderRecord();
+  toast('Added to My record');
+});
+
 function rememberCode(code) {
   const clean = String(code || '')
     .trim()
@@ -953,11 +989,30 @@ function buildLegRow(pick, build = null) {
       : pick.model?.disputed && pick.modelNote
         ? `<span class="hint">${escapeHtml(pick.modelNote)}</span>`
         : '';
-  return `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span>${modelSwapLine}${modelFlagLine}</span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="leg-tags"><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}%<span class="tag-label"> market</span></span>${modelTag}${resultTag}${shareTag}${recordTag}${pick.risky ? '<span class="tag bad" title="Under a 40% chance at the book’s prices, or priced above 4.00">risky</span>' : ''}</span></div>`;
+  return `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span>${modelSwapLine}${modelFlagLine}${legNotesHtml(pick)}</span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="leg-tags"><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}%<span class="tag-label"> market</span></span>${modelTag}${resultTag}${shareTag}${recordTag}${pick.risky ? '<span class="tag bad" title="Under a 40% chance at the book’s prices, or priced above 4.00">risky</span>' : ''}</span></div>`;
 }
 
 /** The card stays short by default: a handful of legs plus a toggle. The
  * reference keeps the whole slip one tap away rather than scrolling it out. */
+function legNotesHtml(pick) {
+  const lines = (pick.why || []).map((line) => escapeHtml(line));
+  if (pick.news?.checked) {
+    const names = newsNames(pick.news, pick.event);
+    lines.push(
+      `${names ? `Missing or doubtful: ${escapeHtml(names)}` : 'No absences listed'} (${escapeHtml(pick.news.source)})`,
+    );
+  } else if (pick.news) lines.push(escapeHtml(pick.news.reason || 'Team news was not checked.'));
+  return lines.length ? `<span class="hint leg-notes">${lines.join('<br />')}</span>` : '';
+}
+
+function worthHtml(build) {
+  if (!build.worth?.worth) return '';
+  const bonus = build.worth.bonusPays
+    ? ` If it wins, SportyBet's bonus adds about ${money(build.worth.bonusPays)} for every ₦100 staked.`
+    : '';
+  return `<p class="hint">₦100 on this slip is worth about ${money(build.worth.worth)} once SportyBet's cut on each game is counted.${bonus}</p>`;
+}
+
 function buildLegsHtml(build, messageIndex) {
   const picks = build.picks || [];
   loadMarketRecords();
@@ -1077,9 +1132,10 @@ function renderAskThread() {
             ? `
       <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span>${legCount ? '' : `<span class="tag good">${build.picks?.length || 0} picks</span>`}${build.profile === 'accuracy' ? '<span class="tag">accuracy</span>' : ''}${build.shared && !build.target ? '<span class="tag">read-only</span>' : legCount ? `<span class="tag">${build.picks?.length || 0} legs</span>` : `<span class="tag">target ${price(build.target)}</span>`}${cardRecordTag}</div>
       <div class="verdict"><b>${price(build.combined)}</b><span>${verdict}</span></div>
+      ${worthHtml(build)}
       ${build.picks?.length ? buildLegsHtml(build, messageIndex) : ''}
       ${build.shared && build.picks?.length ? '<div class="build-actions"><span class="hint">Shared slip — a read-only snapshot of the prices when it was shared, not live odds.</span></div>' : ''}
-      ${build.picks?.length && !build.shared ? `<div class="build-actions"><button class="btn btn-ghost btn-sm" type="button" data-edit-build="${messageIndex}">${build.editing ? 'Hide editor' : 'Edit manually'}</button><button class="btn btn-ghost btn-sm" type="button" data-share-build="${messageIndex}">Share</button><span class="hint">Remove a leg, or swap in another priced pick on the same game.</span></div>` : ''}
+      ${build.picks?.length && !build.shared ? `<div class="build-actions"><button class="btn btn-ghost btn-sm" type="button" data-edit-build="${messageIndex}">${build.editing ? 'Hide editor' : 'Edit manually'}</button><button class="btn btn-ghost btn-sm" type="button" data-share-build="${messageIndex}">Share</button>${build.bookingCode?.code && build.picks.length >= 6 ? `<button class="btn btn-ghost btn-sm" type="button" data-plan-code="${escapeHtml(build.bookingCode.code)}">Same payout, fewer games</button>` : ''}<span class="hint">Remove a leg, or swap in another priced pick on the same game.</span></div>` : ''}
       ${build.editing ? buildEditorHtml(build, messageIndex) : ''}
       ${
         (build.bookingCodes || []).filter((entry) => entry.code).length > 1
@@ -1326,6 +1382,7 @@ async function runAsk(question, context = {}) {
     });
     if (requestId !== latestAskRequest) return;
     if (data.code) rememberCode(data.code);
+    announceCode(data.build);
     if (data.event) state.askEvent = { id: data.event.id, name: data.event.name };
     if (data.convert) {
       $('#conversion-code').value = data.convert.code;
@@ -1549,6 +1606,7 @@ function saveRecord(rows) {
   const result = normalizeRecords(rows);
   if (result.skipped) throw new Error('The record update contained invalid entries and was not saved.');
   localStorage.setItem(RECORD_KEY, JSON.stringify(result.records));
+  document.dispatchEvent(new CustomEvent('sa:record'));
 }
 
 function renderRecord() {
@@ -2166,7 +2224,17 @@ function bind() {
 
 /* --------------------------------------------------------------- ledger */
 
-function ledgerHtml(data) {
+/** Whether settled results are changing the order picks are tried in. */
+function learningHtml(rows) {
+  if (!rows?.length) return '';
+  const moved = rows.filter((row) => row.points);
+  const text = moved.length
+    ? `Results are changing the picks: ${moved.map((row) => `${escapeHtml(row.key)} ${row.points > 0 ? 'moved up' : 'moved down'} after ${row.matches} matches`).join(', ')}.`
+    : 'Results are not changing the picks yet. A bet type needs 100 settled matches and a gap from its price that is too big to be luck, and none has both.';
+  return `<p class="hint">${text}</p>`;
+}
+
+function ledgerHtml(data, learning) {
   const { slips, legs, picked } = data;
   const ratio = (n) => (n === null || n === undefined ? '—' : pct(n));
   const num = (n, places = 3) => (n === null || n === undefined ? '—' : Number(n).toFixed(places));
@@ -2189,7 +2257,7 @@ function ledgerHtml(data) {
     : '';
   const pending = legs.pending ? ` ${legs.pending} option(s) still waiting for results.` : '';
   const form = legs.logged ? ` Form and head-to-head found for ${legs.withForm ?? 0} of ${legs.logged}.` : '';
-  return `${stats}${table}<p class="hint">${escapeHtml(data.note)}${pending}${form}</p>`;
+  return `${stats}${table}<p class="hint">${escapeHtml(data.note)}${pending}${form}</p>${learningHtml(learning)}`;
 }
 
 /** A shared link opens the exact priced snapshot that was shared, read-only:
@@ -2231,7 +2299,8 @@ function initLedger() {
     if (loaded) return;
     loaded = true;
     try {
-      body.innerHTML = ledgerHtml(await api('/api/ledger'));
+      const [record, markets] = await Promise.all([api('/api/ledger'), api('/api/ledger/markets').catch(() => null)]);
+      body.innerHTML = ledgerHtml(record, markets?.learning);
     } catch (error) {
       body.innerHTML = `<p class="hint">${escapeHtml(error.message)}</p>`;
     }

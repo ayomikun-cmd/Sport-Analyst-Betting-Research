@@ -48,6 +48,28 @@ function storedBookingCodes(value) {
     .filter(Boolean);
 }
 
+function storedNews(value) {
+  if (!value || typeof value !== 'object') return null;
+  if (!value.checked) return { checked: false, reason: limitedText(value.reason, 160) };
+  const side = (players) =>
+    (Array.isArray(players) ? players : [])
+      .slice(0, 6)
+      .map((player) => ({ name: limitedText(player?.name, 60), status: limitedText(player?.status, 12) }));
+  return {
+    checked: true,
+    source: limitedText(value.source, 40),
+    url: /^https:\/\//.test(value.url || '') ? limitedText(value.url, 200) : '',
+    home: side(value.home),
+    away: side(value.away),
+  };
+}
+
+function storedWorth(value) {
+  if (!value || typeof value !== 'object') return null;
+  const number = (key) => (Number.isFinite(Number(value[key])) ? Number(value[key]) : 0);
+  return { worth: number('worth'), bonusPays: number('bonusPays'), chance: number('chance'), legs: number('legs') };
+}
+
 function storedBuild(value) {
   if (!value || typeof value !== 'object') return null;
   const picks = Array.isArray(value.picks)
@@ -77,6 +99,8 @@ function storedBuild(value) {
                 disputed: Boolean(pick.model.disputed),
               }
             : null,
+        why: Array.isArray(pick.why) ? pick.why.slice(0, 6).map((line) => limitedText(line, 160)) : null,
+        news: storedNews(pick.news),
         modelNote: limitedText(pick.modelNote, 260) || null,
         modelSwapped:
           pick.modelSwapped && typeof pick.modelSwapped === 'object'
@@ -99,6 +123,7 @@ function storedBuild(value) {
     marketLabel: limitedText(value.marketLabel, 80),
     combined: Number.isFinite(Number(value.combined)) ? Number(value.combined) : null,
     winChance: Number.isFinite(Number(value.winChance)) ? Number(value.winChance) : null,
+    worth: storedWorth(value.worth),
     reachedTarget: Boolean(value.reachedTarget),
     riskyFallback: Boolean(value.riskyFallback),
     startDay: limitedText(value.startDay, 10),

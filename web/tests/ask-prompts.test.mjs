@@ -253,8 +253,10 @@ test('thin competitions are priced after senior ones', () => {
   assert.ok(senior > youth);
 });
 
-test('the builder draws on every SportyBet football match that day and skips started ones', async () => {
+test('the builder draws on every SportyBet football match that day and skips started ones', async (t) => {
   const originalFetch = globalThis.fetch;
+  // Midday, so there is a rest of the day to build from whenever this runs.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(`${lagosDay(Date.now())}T11:00:00Z`) });
   const now = Date.now();
   const today = lagosDay(now);
   // Late kickoffs still on the same Lagos day as now.

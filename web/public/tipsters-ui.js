@@ -46,6 +46,54 @@ function saveKey(handle, key) {
   }
 }
 
+const KEY_FORMAT = 'sport-analyst-posting-key';
+
+/** Saves the key as a small file, so a cleared browser does not lose it. */
+function downloadKey(handle) {
+  const key = loadKeys()[handle];
+  if (!key) return;
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify({ format: KEY_FORMAT, handle, key }, null, 2)], { type: 'application/json' }),
+  );
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `sport-analyst-key-${handle}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function renderKeys() {
+  const handles = Object.keys(loadKeys());
+  $('#tipster-key-list').innerHTML = handles.length
+    ? `<ul>${handles.map((handle) => `<li><b>${escapeHtml(handle)}</b><button class="btn btn-ghost btn-sm" type="button" data-key-download="${escapeHtml(handle)}">Download key</button></li>`).join('')}</ul>`
+    : '<p class="hint">No keys in this browser yet.</p>';
+}
+
+async function restoreKey(file) {
+  if (!file) return;
+  try {
+    if (file.size > 10_000) throw new Error();
+    const data = JSON.parse(await file.text());
+    const handle = String(data.handle || '').toLowerCase();
+    if (
+      data.format !== KEY_FORMAT ||
+      !/^[a-z0-9_.-]{2,32}$/.test(handle) ||
+      typeof data.key !== 'string' ||
+      !data.key
+    ) {
+      throw new Error();
+    }
+    const held = loadKeys()[handle];
+    if (held && held !== data.key && !window.confirm(`Replace the key this browser holds for ${handle}?`)) return;
+    saveKey(handle, data.key);
+    $('#tipster-handle').value = handle;
+    renderKeys();
+    toast(`Key for ${handle} restored`);
+  } catch {
+    toast('That file is not a posting key');
+  }
+}
+
 const pct = (value) => (value === null || value === undefined ? '—' : `${value > 0 ? '+' : ''}${value}%`);
 
 function renderList(rows) {
@@ -184,6 +232,16 @@ function init() {
     });
   });
 
+  renderKeys();
+  $('#tipsters').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-key-download]');
+    if (button) downloadKey(button.dataset.keyDownload);
+  });
+  $('#tipster-key-restore').addEventListener('click', () => $('#tipster-key-file').click());
+  $('#tipster-key-file').addEventListener('change', (event) => {
+    restoreKey(event.target.files[0]);
+    event.target.value = '';
+  });
   $('#tipster-post').addEventListener('submit', (event) => {
     event.preventDefault();
     const handle = $('#tipster-handle').value.trim().replace(/^@/, '');
@@ -208,9 +266,10 @@ function init() {
       if (data.key) {
         $('#tipster-detail').insertAdjacentHTML(
           'afterbegin',
-          `<p class="warn-line"><b>Your posting key</b><span class="tipster-key">${escapeHtml(data.key)}</span><span>Saved in this browser. Keep a copy: it is the only way to post as ${escapeHtml(handle)} from another device.</span></p>`,
+          `<p class="warn-line"><b>Your posting key</b><span class="tipster-key">${escapeHtml(data.key)}</span><span>Saved in this browser only. Download it now: without it, nobody can post as ${escapeHtml(handle)} again.</span><button class="btn btn-red btn-sm" type="button" data-key-download="${escapeHtml(handle.toLowerCase())}">Download key</button></p>`,
         );
       }
+      renderKeys();
       loadList();
       toast(data.pick.valid ? 'Posted. It counts once it settles.' : data.pick.reason);
     });

@@ -38,6 +38,11 @@ so instead of filling the space with confident-sounding text.
 | Slip lab                 | Audit, convert at equivalent odds, EV and Kelly stake sizing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Tipsters                 | Records for Telegram channels (read from their public preview), X posts (added by link, dated from the post id) and users posting their own codes under a handle. A code counts only if posted before its first kickoff; it settles from SportyBet's results at one unit a slip. Ask answers "how has X done this month" from these records                                                                                                                                                                                                                                                                                                       |
 | My record                | Local bet log with settled ROI and win rate. Bets logged with their SportyBet code settle themselves from the book's own results (void legs re-price a winner)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Start from your stake | Give a stake and a win (or an existing code) and compare slips that pay it: the likeliest picks, the fewest games and a smaller win. Each shows its real chance, what ₦100 on it is worth and SportyBet's win bonus. Optional weekly limit |
+| My slips | Open codes side by side: matches they share, prices that moved, picks that closed and players newly out, with a new version one click away. Also says when SportyBet opens more NBA games |
+| Draw finder | "Give me the best 5 likely teams to draw today" ranks every draw SportyBet sells, small leagues included, by its price and shows recent results beside each. The day's 20 likeliest are logged and scored |
+| NBA slips | Compares SportyBet with a second bookmaker and lists who is out. Games not on sale yet are named |
+| Posting key backup | Download a tipster handle's key as a file and restore it in another browser |
 
 ---
 
@@ -71,9 +76,9 @@ permission to invent a referee, an injury, a line-up or a price.
   not synchronized to an account or another device. Clearing site data removes
   it. A configured `GROQ_API_KEY` is still required for free-form AI
   follow-up discussion; deterministic slip building does not require that key.
-- **SportyBet is the only supported code reader and minter.** Code conversion
-  currently means re-issuing a SportyBet slip to SportyBet. Bet9ja, BetKing,
-  GokaBet and 1xBet codes cannot be read or minted here.
+- **Codes are made for SportyBet only.** Code conversion
+  writes SportyBet codes only. Bet9ja codes can be read and carried over while
+  their games are open; codes for Bet9ja, BetKing, GokaBet and 1xBet cannot be made.
 - **Native code limits:** Generated codes require every selected fixture,
   market and outcome to map to a currently available SportyBet selection. The
   builder compares a defined set of football markets and uses de-vigged
@@ -83,8 +88,17 @@ permission to invent a referee, an injury, a line-up or a price.
 - **Screenshot import:** Slip images are not OCR-parsed yet. Add the selections
   manually or build from the live feed; images are not sent to an external
   service for recognition.
-- **Referee and squad news are not published pre-match** by these feeds. They are
-  listed as gaps, and bookings markets are not leaned on without a referee.
+- **Team news covers the bigger leagues only.** Picks from other leagues say
+  that no source covers them. Referees are not published pre-match, so bookings
+  markets are not leaned on without one.
+- **My slips checks only while the page is open**, and each time you come back.
+  Nothing reaches a phone while the site is closed.
+- **The weekly limit is a reminder.** It counts the bets in My record, stops new
+  planner codes in this browser, and can be changed at any time.
+- **A draw is still a one-in-three pick at best.** Five of them landing together
+  is about 1 in 330, and the bookmaker's cut is counted on every one.
+- **Results change the picks only with enough evidence:** at least 100 settled
+  matches in a market and a gap too big to be luck. Until then nothing moves.
 - **Research depth.** Deep research covers up to 40 legs per slip; longer slips
   say how many legs were left unchecked.
 - **Special markets.** Slip analysis retains the bookmaker's settlement guide
@@ -222,6 +236,13 @@ Vercel's environment variables, not in GitHub.
 worker.js              Worker routes, feed adapters, calculations, prompts
 edit.js                Edit my code: value swaps, likely picks only, target odds, old-vs-new scorecard
 streak.js              rules for choosing "3 goals in a row: No" games
+value.js               the planner: what ₦100 is worth, fewest games for a payout, shared matches
+bonus.js               SportyBet's win bonus, read live and checked against real bet slips
+team-news.js           injuries and suspensions for a pick, and whether they count against it
+draws.js               the draw finder: ranks every draw on sale by its price
+nba.js                 NBA picks from two bookmakers' lines, and which games are on sale
+public/slips-ui.js     Start from your stake and My slips
+public/slips-state.js  what My slips stores, and what counts as a change
 public/index.html      the app shell
 public/style.css       red/black theme, motion, layout
 public/app.js          client logic: feed, days, research, slip, build

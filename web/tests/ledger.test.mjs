@@ -258,13 +258,25 @@ test('the ledger settles from the results list, adds form as of kickoff, and exp
 
   assert.deepEqual((await ledger.settle()).lookups, 0, 'nothing is read before the matches end');
   clock = Date.UTC(2030, 0, 5, 21);
-  assert.deepEqual(await ledger.settle({ forms: 5 }), { lookups: 1, settled: 2, formLookups: 2, cardLookups: 0 });
+  assert.deepEqual(await ledger.settle({ forms: 5 }), {
+    lookups: 1,
+    settled: 2,
+    formLookups: 2,
+    cardLookups: 0,
+    goalLookups: 0,
+  });
   assert.deepEqual(resultCalls[0], {
     start: lagosDayWindow('2030-01-05')[0],
     end: lagosDayWindow('2030-01-05')[1],
     wanted: ['sr:match:1', 'sr:match:2'],
   });
-  assert.deepEqual(await ledger.settle({ forms: 5 }), { lookups: 0, settled: 0, formLookups: 0, cardLookups: 0 });
+  assert.deepEqual(await ledger.settle({ forms: 5 }), {
+    lookups: 0,
+    settled: 0,
+    formLookups: 0,
+    cardLookups: 0,
+    goalLookups: 0,
+  });
   assert.deepEqual(formCalls, ['sr:match:1', 'sr:match:2']);
 
   const rows = await ledger.rows();

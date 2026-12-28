@@ -12,6 +12,10 @@
  *   POST /api/slip                   resolve a booking code into legs, with per-leg research
  *   POST /api/edit                   swap a code's picks for better value and aim it at a target price
  *   GET  /api/edit/score             settled record of old picks against the picks that replaced them
+ *   POST /api/plan                   slips for a stake and the amount wanted, or for a code's payout
+ *   POST /api/plan/code              book one planned slip
+ *   POST /api/slips/check            open slips side by side: worth, shared matches, prices, team news
+ *   GET  /api/games-open             NBA games in the next days, and whether SportyBet sells them yet
  *   POST /api/settle                 settle a logged bet from its SportyBet code's results
  *   *                                static assets from ./public
  *
@@ -33,7 +37,15 @@ import {
   slipNumbers,
   swapOptions,
 } from './edit.js';
-import { createLedger, ledgerCsv, ledgerDay, marketRecord, settleFromCards, settleFromScore } from './ledger.js';
+import {
+  createLedger,
+  ledgerCsv,
+  ledgerDay,
+  marketRecord,
+  resultAdjustments,
+  settleFromCards,
+  settleFromScore,
+} from './ledger.js';
 import {
   bookChance,
   fitGoalRates,
@@ -47,8 +59,22 @@ import {
   pickStatus,
   slipStatus,
 } from './live.js';
+import { marketKey } from './public/market-name.js';
 import { createPushHub } from './push.js';
-import { STREAK_LIMITS, formSide, isOpenBigMatch, streakRead } from './streak.js';
+import { readBonusPlan } from './bonus.js';
+import { DRAW_LIMITS, drawOption, drawReasons, formBook, parseDrawAsk, rankDraws, resultRows } from './draws.js';
+import { NBA_LIMITS, findNbaGame, nbaOptions, readNbaGames, readNbaInjuries } from './nba.js';
+import { createTeamNews, newsForPick, newsLeague } from './team-news.js';
+import {
+  PLAN_LIMITS,
+  PLAN_MARKETS,
+  fewestGames,
+  planOptions,
+  slipOverlaps,
+  slipWorth,
+  slipsForPayout,
+} from './value.js';
+import { STREAK_LIMITS, formSide, goalOrderFromEspn, isOpenBigMatch, isStreakMarket, streakRead } from './streak.js';
 
 const ESPN_BASE = 'https://site.api.espn.com/apis/site/v2/sports';
 const ODDS_BASE = 'https://api.the-odds-api.com/v4';
@@ -427,6 +453,7 @@ function normaliseSportyEvent(raw, key, label = null) {
     source: 'sportybet',
     league: key || 'football',
     leagueLabel: league?.label || label || 'Football',
+    tournamentId: raw.sport?.category?.tournament?.id || (league?.sporty ? `sr:tournament:${league.sporty}` : null),
     name: `${raw.homeTeamName} vs ${raw.awayTeamName}`,
     start: Number.isFinite(start) ? new Date(start).toISOString() : null,
     status: raw.matchStatus || null,
@@ -446,6 +473,9 @@ function normaliseSportyEvent(raw, key, label = null) {
  * games and their prices do not follow real team form. */
 const VIRTUAL_GAME = /\b(simulated reality|srl|virtual|esports?|e-sports?|cyber)\b/i;
 export const isVirtualGame = (event) => VIRTUAL_GAME.test(`${event?.leagueLabel || ''} ${event?.name || ''}`);
+
+const isVirtualRow = (raw, league) =>
+  isVirtualGame({ leagueLabel: league, name: `${raw.homeTeamName} vs ${raw.awayTeamName}` });
 
 const UPCOMING_PAGE = 100;
 const UPCOMING_MAX_PAGES = 8;
@@ -2024,6 +2054,32 @@ export function parseAskBuildRequest(question, { now = Date.now() } = {}) {
     };
   }
   const target = askOddsTarget(text);
+  const drawAsk = parseDrawAsk(text);
+  if (drawAsk) {
+    return {
+      ...(target >= 1.2 && target <= 5000 && !drawAsk.legs
+        ? { target }
+        : { target: 1.2, legs: drawAsk.legs || DRAW_LIMITS.legs }),
+      marketPreference: 'draw',
+      ...(askedChance ? { minChance: askedChance } : {}),
+      ...cardRange,
+    };
+  }
+  if (
+    (hasVerb || /\b(pick|find|choose|get|safest|best)\b/i.test(text)) &&
+    !(target >= 1.2) &&
+    /\b(nba|basketball)\b/i.test(text) &&
+    !/\b(football|soccer|nfl|mlb|nhl|baseball|hockey|wnba)\b/i.test(text)
+  ) {
+    const count = Number((text.match(/\b(\d{1,2})\s*(?:\w+\s+){0,2}(?:games?|legs?|matches|picks?)\b/i) || [])[1]);
+    return {
+      target: 1.2,
+      legs: count >= 2 ? Math.min(count, MAX_BUILD_LEGS) : NBA_LIMITS.legs,
+      marketPreference: 'any',
+      sport: 'nba',
+      ...cardRange,
+    };
+  }
   if (!(target >= 1.2 && target <= 5000)) return null;
   // "safest 60 odds football slip for this weekend" is a build too: it carries
   // its own target and range without a verb. Requiring the range keeps
@@ -2284,6 +2340,14 @@ function askBuildAnswer(build, buildSport) {
       ? `The slip was split into ${splitCodes} verified SportyBet booking codes (one code holds ${MAX_SHARE_SELECTIONS} legs); no bet was placed.`
       : 'A verified SportyBet booking code is ready to review; no bet was placed.'
     : build.bookingCodeMessage || 'No verified bookmaker booking code was created.';
+  if (build.marketPreference === 'draw') {
+    const short = build.legsRequested > picks.length ? ` Only ${picks.length} draws were on sale for those days.` : '';
+    const missed = build.legsRequested || build.reachedTarget ? '' : ` That is short of your ${build.target} odds.`;
+    return `I looked at ${build.considered} matches and took the ${picks.length} likeliest to draw ${dateRange}: ${result} combined odds.${missed}${short} Each one draws about ${averageFair}% of the time, so all ${picks.length} landing together is about 1 in ${Math.round(100 / build.winChance).toLocaleString('en')}. ${codeStatus}`;
+  }
+  if (build.sport === 'nba' && build.legsRequested) {
+    return `I built a ${picks.length}-game NBA slip ${dateRange} at ${result} combined odds, about ${build.winChance}% to win.${build.gamesNotOpen ? ` ${build.gamesNotOpen} more game(s) are not open on SportyBet yet.` : ''} ${codeStatus} Check every leg and current price before placing anything.`;
+  }
   if (build.legsRequested) {
     const got = picks.length;
     const marketName = build.marketLabel || 'Both Teams to Receive a Card';
@@ -2497,6 +2561,19 @@ async function handleAsk(request, env) {
       ...(askBuildDateRange(question) || {}),
     };
   }
+  if (
+    !buildRequest &&
+    uiMarket === 'draw' &&
+    /\b(build|give|find|show|slip|games?|picks?|legs?|teams?|\d+)\b/i.test(question)
+  ) {
+    const count = Number((question.match(/\b(\d{1,2})\b/) || [])[1]);
+    buildRequest = {
+      target: 1.2,
+      legs: count >= 1 ? count : DRAW_LIMITS.legs,
+      marketPreference: 'draw',
+      ...(askBuildDateRange(question) || {}),
+    };
+  }
   if (buildRequest && COUNTED_MARKETS[buildRequest.marketPreference] && buildRequest.minChance && !buildRequest.legs) {
     buildRequest = { ...buildRequest, target: 1.2 };
   }
@@ -2545,14 +2622,18 @@ async function handleAsk(request, env) {
   }
   // A card slip names its market, not a fixture: "both teams to receive a card"
   // must not be read as a team search.
-  if (buildRequest && (!fixtureQuery || buildRequest.legs || buildRequest.minChance) && !unsupportedBuildSport) {
+  const namesMarket = buildRequest?.legs || buildRequest?.minChance || buildRequest?.marketPreference === 'draw';
+  if (buildRequest && (!fixtureQuery || namesMarket) && !unsupportedBuildSport) {
     const result = await askBuildShortlist(request, env, {
       ...buildRequest,
       // Ask builds lead with the market's own probability: the punter asked for a
       // slip they can live with, not the longest shot the feed will carry.
       profile: buildRequest.profile || 'accuracy',
       // Counted markets are football markets, whatever the search scope says.
-      sport: COUNTED_MARKETS[buildRequest.marketPreference] ? 'football' : buildSport,
+      sport:
+        COUNTED_MARKETS[buildRequest.marketPreference] || buildRequest.marketPreference === 'draw'
+          ? 'football'
+          : buildRequest.sport || buildSport,
       day:
         buildRequest.startDay ||
         (/\btomorrow\b/i.test(question)
@@ -2758,6 +2839,16 @@ function readAiJson(text) {
 /** Settles a SportyBet share payload leg by leg from the book's own result
  * fields: a market with status 3 is settled, isWinning says which way, and a
  * refundFactor of 1 is a void. Anything not yet settled stays pending. */
+function settledResult(market, outcome) {
+  const marketStatus = Number(market?.status);
+  const refund = Number(outcome?.refundFactor) || 0;
+  if (marketStatus === 4) return 'void';
+  if (marketStatus !== 3 || !outcome || outcome.isWinning === undefined) return 'pending';
+  if (refund >= 1) return 'void';
+  if (refund > 0) return 'partial';
+  return Number(outcome.isWinning) === 1 ? 'won' : 'lost';
+}
+
 export function settleShareEvents(events, selections = []) {
   const legs = (events || []).map((event) => {
     const selection = selections.find((row) => row?.eventId === event.eventId) || null;
@@ -2774,15 +2865,7 @@ export function settleShareEvents(events, selections = []) {
     const outcomes = market?.outcomes || [];
     const outcome =
       (selection && outcomes.find((row) => String(row.id) === String(selection.outcomeId))) || outcomes[0] || null;
-    const marketStatus = Number(market?.status);
-    const refund = Number(outcome?.refundFactor) || 0;
-    let result = 'pending';
-    if (marketStatus === 4) result = 'void';
-    else if (marketStatus === 3 && outcome && outcome.isWinning !== undefined) {
-      if (refund >= 1) result = 'void';
-      else if (refund > 0) result = 'partial';
-      else result = Number(outcome.isWinning) === 1 ? 'won' : 'lost';
-    }
+    const result = settledResult(market, outcome);
     return {
       event: `${event.homeTeamName || 'Home'} vs ${event.awayTeamName || 'Away'}`,
       market: market?.desc || null,
@@ -2870,7 +2953,7 @@ async function handleTipsters(request, env, pathname) {
     // The same daily cron settles the prediction ledger.
     const ledger = ledgerService(env);
     const ledgerSettled = ledger
-      ? await ledger.settle({ days: 10, forms: 40, cards: 60 }).catch((error) => {
+      ? await ledger.settle({ days: 10, forms: 40, cards: 60, goals: 60 }).catch((error) => {
           logError('Ledger settle failed:', error);
           return null;
         })
@@ -2882,7 +2965,13 @@ async function handleTipsters(request, env, pathname) {
           return null;
         })
       : null;
-    return json({ ...(await service.refreshAll()), ledger: ledgerSettled, edits: editsSettled });
+    const drawsLogged = ledger
+      ? await logDailyDraws(env).catch((error) => {
+          logError('Daily draws failed:', error);
+          return null;
+        })
+      : null;
+    return json({ ...(await service.refreshAll()), ledger: ledgerSettled, edits: editsSettled, draws: drawsLogged });
   }
   if (request.method === 'GET' && !rest) return json({ tipsters: await service.list(), monthStart: monthStart() });
   if (request.method === 'GET') {
@@ -3236,7 +3325,8 @@ async function handleLiveSlip(url, env) {
         state: null,
         picks: [{ ...pick, status: 'unknown' }],
       };
-    const { state, markets } = await liveMatch(eventId, leg.kickoff);
+    const { state: found, markets } = await liveMatch(eventId, leg.kickoff);
+    const state = await withGoalOrder(found, [pick], leg);
     let stats = null;
     const cardLeg = String(leg.sourceSelection?.marketId) === CARD_MARKET_ID;
     if (
@@ -3492,8 +3582,9 @@ function pushHub(env) {
       });
     },
     snapshot: async (eventId, picks, previous) => {
-      const { state, markets } = await liveMatch(eventId, previous?.state?.kickoff || null);
-      if (!state) return null;
+      const { state: found, markets } = await liveMatch(eventId, previous?.state?.kickoff || null);
+      if (!found) return null;
+      const state = await withGoalOrder(found, picks);
       let stats = null;
       let events = [];
       if (apiFootballConfigured(env) && ['live', 'ht', 'ended'].includes(state.status)) {
@@ -3772,6 +3863,77 @@ async function ledgerCardsFor(env, fixture, options = {}) {
   return espnCardsFor(fixture, options).catch(() => null);
 }
 
+/** Every match ESPN covers on one day, with the goals in order. */
+async function espnAllMatches(dates, { fresh = false } = {}) {
+  const cacheKey = `espnall:${dates}${fresh ? ':fresh' : ''}`;
+  const cached = memoGet(cacheKey);
+  if (cached) return cached;
+  const res = await fetchWithTimeout(`${ESPN_BASE}/soccer/all/scoreboard?dates=${dates}&limit=500`, {
+    headers: { accept: 'application/json' },
+  });
+  if (!res.ok) throw new Error(`ESPN scoreboard ${res.status}`);
+  const events = (await res.json().catch(() => null))?.events || [];
+  memoSet(cacheKey, events, fresh ? 60_000 : 30 * 60_000);
+  return events;
+}
+
+/**
+ * The order the goals went in ("HHA"), for a three-in-a-row leg the score
+ * alone cannot settle. The match has to agree on kickoff, both teams and the
+ * score; anything less returns null and the leg stays unscored.
+ */
+export async function goalOrderFor(fixture, score, options = {}) {
+  const kickoff = Date.parse(fixture?.kickoff);
+  if (!Number.isFinite(kickoff) || !fixture.home || !fixture.away) return null;
+  // ESPN files a match under its American day, so a late game can sit under
+  // the day before.
+  for (const dates of [espnDay(kickoff), espnDay(kickoff - 86_400_000)]) {
+    const found = (await espnAllMatches(dates, options)).filter((event) => {
+      const comp = event.competitions?.[0];
+      const name = (role) => (comp?.competitors || []).find((side) => side.homeAway === role)?.team?.displayName;
+      return (
+        Math.abs(Date.parse(comp?.date || event.date) - kickoff) <= 3 * 3_600_000 &&
+        teamScore(name('home'), fixture.home) >= 2 &&
+        teamScore(name('away'), fixture.away) >= 2
+      );
+    });
+    const orders = found
+      .map(goalOrderFromEspn)
+      .filter(
+        (order) =>
+          order !== null &&
+          order.split('H').length - 1 === Number(score.home) &&
+          order.split('A').length - 1 === Number(score.away),
+      );
+    // Two matches that both fit (a men's and a women's game) prove nothing.
+    if (orders.length === 1) return orders[0];
+    if (found.length) return null;
+  }
+  return null;
+}
+
+/** Adds the goal order to a live state when a pick needs it. */
+async function withGoalOrder(state, picks, fixture = {}) {
+  if (!state?.regulation || !['live', 'ht', 'ended'].includes(state.status)) return state;
+  const needed = picks.some(
+    (pick) => isStreakMarket(pick?.selection?.marketId) && settleFromScore(pick.selection, state.regulation) === null,
+  );
+  if (!needed) return state;
+  const goals = await goalOrderFor(
+    {
+      kickoff: state.kickoff || fixture.kickoff,
+      home: state.home || fixture.home,
+      away: state.away || fixture.away,
+    },
+    state.regulation,
+    { fresh: true },
+  ).catch((error) => {
+    logError('Goal order lookup failed:', error);
+    return null;
+  });
+  return goals ? { ...state, regulation: { ...state.regulation, goals } } : state;
+}
+
 /** Won/lost for the card legs on a slip card, looked up only once the match
  * could have finished. Uses the same card-count source as the ledger. */
 async function handleCardResults(request, env) {
@@ -3833,6 +3995,7 @@ function ledgerService(env) {
     fetchResults: fetchSportyResults,
     fetchForm: ledgerFormAsOf,
     fetchCards: (fixture) => ledgerCardsFor(env, fixture),
+    fetchGoals: goalOrderFor,
   });
 }
 
@@ -3950,9 +4113,21 @@ async function recordSlipShare(env, picks) {
 /** The card only needs the settled record per market, and it asks on every
  * render. Serve that from a cache that never settles anything: one Redis GET
  * after the first build of the window, one in-process read after that. */
-const MARKETS_CACHE_KEY = 'sport-analyst:cache:markets:v3';
+const MARKETS_CACHE_KEY = 'sport-analyst:cache:markets:v4';
 const MARKETS_MEMO_MS = 60_000;
 const MARKETS_REDIS_SECONDS = 600;
+
+/** Points each bet type's settled results move it up or down the order, by
+ * bet type. Empty until a type has enough matches and a clear gap. */
+async function resultPoints(env) {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), 4000);
+  });
+  const record = await Promise.race([ledgerMarkets(env).catch(() => null), late]);
+  clearTimeout(timer);
+  return new Map((record?.learning || []).filter((row) => row.points).map((row) => [row.key, row.points]));
+}
 
 async function ledgerMarkets(env) {
   const memoHit = memoGet('ledger:markets');
@@ -3970,6 +4145,7 @@ async function ledgerMarkets(env) {
   const rows = await ledger.rows();
   const payload = {
     markets: marketRecord(rows, 60),
+    learning: resultAdjustments(rows),
     settled: rows.filter((row) => row.result === 'won' || row.result === 'lost').length,
     generatedAt: new Date().toISOString(),
   };
@@ -4095,6 +4271,11 @@ async function resolveSportyCode(code) {
         specifier: selection.specifier ?? market?.specifier ?? null,
         bookGuide: market?.marketGuide || null,
         marketGuide: marketGuideFor(market?.desc || null, market?.marketGuide || null),
+        sportId: event?.sport?.id || null,
+        tournamentId: event?.sport?.category?.tournament?.id || null,
+        // Still on sale: the market is open and so is the outcome.
+        open: Boolean(outcome) && Number(market.status ?? 0) === 0 && Number(outcome.isActive ?? 1) === 1,
+        result: settledResult(market, outcome),
       };
     })
     .filter((leg) => leg.event || leg.selection);
@@ -4800,7 +4981,12 @@ async function resolveBet9jaCode(code) {
   const payload = await res.json().catch(() => null);
   if (!res.ok || !payload) return { ok: false, message: `Bet9ja returned ${res.status}` };
   if (payload.R !== 'OK') {
-    return { ok: false, message: payload?.D?.ERROR_MESSAGE || 'Bet9ja could not read that booking code.' };
+    return {
+      ok: false,
+      message:
+        payload?.D?.ERROR_MESSAGE ||
+        'Bet9ja no longer has that booking code. It deletes a code once its games are over, so check the spelling or ask for a new one.',
+    };
   }
 
   const rows = payload?.D?.O || {};
@@ -4963,7 +5149,46 @@ function matchSportyFixture(events, leg) {
       best = event;
     }
   }
-  return bestScore >= 4.5 ? best : null;
+  if (bestScore >= 4.5) return best;
+  // One side agrees fully at the same kickoff, and the other is the same name
+  // written differently: initials ("QPR") or one letter out ("Arbil", "Erbil").
+  return (
+    events.find((event) => {
+      if (!Number.isFinite(kickoff) || !event.start || Math.abs(kickoff - event.start) > 10 * 60_000) return false;
+      const eventHome = teamTokens(event.home);
+      const eventAway = teamTokens(event.away);
+      return (
+        (sameTokens(homeTokens, eventHome) && nearName(awayTokens, eventAway)) ||
+        (sameTokens(awayTokens, eventAway) && nearName(homeTokens, eventHome))
+      );
+    }) || null
+  );
+}
+
+/** One name holds every word of the other, at the same age level. */
+function sameTokens(a, b) {
+  const [short, long] = a.base.length <= b.base.length ? [a.base, b.base] : [b.base, a.base];
+  return short.length > 0 && (a.age || '') === (b.age || '') && short.every((token) => long.includes(token));
+}
+
+function nearName(a, b) {
+  if (!a.base.length || !b.base.length || (a.age || '') !== (b.age || '')) return false;
+  const initials = (tokens) => tokens.map((token) => token[0]).join('');
+  if (a.base.length === 1 && b.base.length > 2 && a.base[0] === initials(b.base)) return true;
+  if (b.base.length === 1 && a.base.length > 2 && b.base[0] === initials(a.base)) return true;
+  const [left, right] = [a.base.join(' '), b.base.join(' ')];
+  if (Math.min(left.length, right.length) < 5 || Math.abs(left.length - right.length) > 1) return false;
+  // At most one letter added, dropped or changed.
+  let start = 0;
+  while (start < left.length && left[start] === right[start]) start += 1;
+  let end = 0;
+  while (
+    end < Math.min(left.length, right.length) - start &&
+    left[left.length - 1 - end] === right[right.length - 1 - end]
+  ) {
+    end += 1;
+  }
+  return Math.max(left.length, right.length) - start - end <= 1;
 }
 
 function isPeriodMarket(label) {
@@ -6057,6 +6282,7 @@ const BUILD_MARKET_PREFERENCES = new Set([
   'draw-no-bet',
   'team-to-score',
   'three-in-a-row-no',
+  'draw',
   'both-teams-card',
   'each-keeper-save',
   'shots-over',
@@ -6160,6 +6386,7 @@ function pickForTarget(
       const family = row.marketFamily || 'other';
       const score =
         row.fair +
+        (row.resultPoints || 0) +
         (row.marketRole === 'core' ? 1 : 0) +
         (usedFamilies.has(family) ? 0 : 10) +
         (row.leaguePriority === 0 ? 3 : 0);
@@ -6307,7 +6534,8 @@ function buildMarketOptions(event, tree, preference = 'any', profile = 'standard
       }
 
       // Only legs the track record and live tracker can settle from the score.
-      // "Three in a row" is the one exception, and only when asked for by name.
+      // "Three in a row" and cards are asked for by name and settle from other
+      // sources, so they do not have to pass here.
       const selection = {
         eventId: event.id.slice('sporty:'.length),
         marketId: market.id,
@@ -6657,6 +6885,13 @@ async function buildAcrossSports({
   const primary = await collectMultiSportCandidates(env, primaryKeys, bookable, marketPreference, 0);
   let pool = primary.pool;
   let candidates = primary.candidates;
+  if (allSports) {
+    // SportyBet's own NBA prices can go on a code; ESPN's cannot.
+    const native = await nbaCandidates(startDay, endDay).catch(() => null);
+    if (native?.rows.length) {
+      candidates = [...candidates.filter((row) => !String(row.eventId).startsWith('espn:nba:')), ...native.rows];
+    }
+  }
   let best = chooseBuildShortlist(candidates, target, allSports ? 2 : 1);
 
   if (allSports && (!best || best.combined < target)) {
@@ -6731,7 +6966,7 @@ async function buildAcrossSports({
   let bookingCode = null;
   let bookingCodeMessage =
     'No native SportyBet code was created: the selected sports and markets are not all verified as SportyBet-bookable.';
-  if (singleSport && picked.every((row) => row.sportySelection)) {
+  if (picked.every((row) => row.sportySelection)) {
     try {
       bookingCode = await createSportyBetBookingCode(picked.map((row) => row.sportySelection));
       bookingCodeMessage = 'Native SportyBet booking code created.';
@@ -7005,7 +7240,7 @@ async function handleBuild(request, env) {
   const minChance = minChanceGiven ? minChanceRaw : null;
   const countedPreference = COUNTED_MARKETS[marketPreference] || null;
   const askedLegs = Math.min(Math.max(Math.floor(Number(body.legs) || 0), 0), MAX_COUNTED_LEGS);
-  const legs = askedLegs >= 2 ? askedLegs : 0;
+  const legs = askedLegs >= 2 || (askedLegs && marketPreference === 'draw') ? askedLegs : 0;
   // A minimum-chance counted build takes every leg at or above the floor
   // instead of guessing a leg count, so it has no odds target either.
   const chanceCard = Boolean(minChance && countedPreference && !legs);
@@ -7068,6 +7303,10 @@ async function handleBuild(request, env) {
     if (buildSport !== 'all' && !['nba', 'nfl', 'mlb', 'nhl'].includes(buildSport)) {
       return json({ error: `Unsupported build sport "${requestedSport}"` }, 400);
     }
+    if (buildSport === 'nba') {
+      const nba = await buildNbaSlip({ startDay, endDay, target, legs, excludedEventIds });
+      if (nba) return json(nba.body, nba.status);
+    }
     return buildAcrossSports({
       env,
       target,
@@ -7080,6 +7319,19 @@ async function handleBuild(request, env) {
       excludedEventIds,
       requestedSport: buildSport,
     });
+  }
+
+  if (marketPreference === 'draw') {
+    const draws = await buildDrawSlip({
+      env,
+      startDay,
+      endDay,
+      legs: legs || (target > 1.2 ? 0 : DRAW_LIMITS.legs),
+      target,
+      minChance,
+      excludedEventIds,
+    });
+    return json(draws.body, draws.status);
   }
 
   const football = await buildFootballSlip({
@@ -7097,6 +7349,874 @@ async function handleBuild(request, env) {
   });
 
   return json(football.body, football.status);
+}
+
+/* ---------------------------------------------- NBA on SportyBet's prices */
+
+const ESPN_NBA = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
+
+async function espnNba(path, ttlMs) {
+  const cacheKey = `nba:${path}`;
+  const held = memoGet(cacheKey);
+  if (held) return held;
+  const res = await fetchWithTimeout(`${ESPN_NBA}/${path}`, { headers: { accept: 'application/json' } });
+  if (!res.ok) throw new Error(`ESPN NBA ${res.status}`);
+  const payload = await res.json();
+  memoSet(cacheKey, payload, ttlMs);
+  return payload;
+}
+
+/** ESPN's NBA games for a run of Lagos days. A night in the US falls on the
+ * next Lagos morning, so its schedule starts a day earlier. */
+async function nbaSchedule(startDay, endDay) {
+  const days = [];
+  for (let day = addIsoDays(startDay, -1); day <= endDay && days.length < 9; day = addIsoDays(day, 1)) days.push(day);
+  const loaded = await mapLimit(days, 4, (day) =>
+    espnNba(`scoreboard?dates=${day.replaceAll('-', '')}`, 5 * 60_000).catch((error) => {
+      logError('NBA schedule failed:', error);
+      return null;
+    }),
+  );
+  return { games: loaded.flatMap((payload) => readNbaGames(payload)), complete: loaded.every(Boolean) };
+}
+
+/** NBA games SportyBet has on sale now. */
+async function sportyNbaGames(hours) {
+  const raws = await fetchSportyUpcoming({
+    sportId: 'sr:sport:2',
+    marketId: '219,223',
+    timeline: String(Math.min(Math.max(hours, 1), 168)),
+  });
+  return raws.filter(
+    (raw) => raw.sport?.category?.tournament?.name === 'NBA' && Number(raw.estimateStartTime) > Date.now() + 5 * 60_000,
+  );
+}
+
+const NBA_MORNING_MS = 8 * 60 * 60_000;
+const lagosMidnight = (day) => Date.parse(`${day}T00:00:00Z`) - LAGOS_OFFSET_MS;
+
+/** Checked picks for every NBA game on sale. "Tonight" in Lagos runs into the
+ * next morning, so a day's games are those before 8am the day after. */
+async function nbaCandidates(startDay, endDay) {
+  const from = startDay === lagosDay() ? Date.now() : lagosMidnight(startDay) + NBA_MORNING_MS;
+  const to = lagosMidnight(endDay) + 86_400_000 + NBA_MORNING_MS;
+  const [raws, schedule, injuries] = await Promise.all([
+    sportyNbaGames(Math.ceil((to - Date.now()) / 3_600_000)),
+    nbaSchedule(startDay, addIsoDays(endDay, 1)),
+    espnNba('injuries', 15 * 60_000)
+      .then(readNbaInjuries)
+      .catch((error) => {
+        logError('NBA injuries failed:', error);
+        return null;
+      }),
+  ]);
+  const within = (ms) => ms >= from && ms < to;
+  const games = raws.filter((raw) => within(Number(raw.estimateStartTime)));
+  const rows = games.flatMap((raw) => {
+    const start = new Date(Number(raw.estimateStartTime)).toISOString();
+    const second =
+      findNbaGame(schedule.games, { home: raw.homeTeamName, away: raw.awayTeamName, start })?.second || null;
+    const missing = (name) => (injuries ? injuries(name).slice(0, 6) : []);
+    const news = injuries
+      ? {
+          checked: true,
+          source: 'ESPN',
+          url: 'https://www.espn.com/nba/injuries',
+          home: missing(raw.homeTeamName),
+          away: missing(raw.awayTeamName),
+          against: false,
+        }
+      : { checked: false, reason: 'The injury list could not be read.' };
+    return nbaOptions(raw, second).map((option) => ({
+      event: `${raw.homeTeamName} vs ${raw.awayTeamName}`,
+      eventId: `sporty:${raw.eventId}`,
+      league: 'NBA',
+      kickoff: start,
+      market: option.market,
+      pick: option.pick,
+      price: option.odds,
+      oddsUpdated: new Date().toISOString(),
+      fair: Number((option.chance * 100).toFixed(1)),
+      probabilityType: second ? `lowest of SportyBet and ${second.book}` : 'SportyBet price only',
+      marketRole: 'core',
+      marketFamily: option.sportySelection.marketId === '219' ? 'result' : 'handicap',
+      source: 'sportybet',
+      sport: 'basketball',
+      sportLabel: BUILD_SPORT_LABELS.basketball || 'NBA',
+      leaguePriority: 0,
+      bookmakerCount: second ? 2 : 1,
+      sportySelection: option.sportySelection,
+      news,
+    }));
+  });
+  return {
+    rows,
+    games: games.length,
+    compared: new Set(rows.filter((row) => row.bookmakerCount > 1).map((row) => row.eventId)).size,
+    scheduled: schedule.games.filter((game) => game.state === 'pre' && within(Date.parse(game.start))).length,
+  };
+}
+
+/** An NBA slip with its own SportyBet code. Null when SportyBet has no NBA
+ * game open, so the caller can fall back to other bookmakers' prices. */
+async function buildNbaSlip({ startDay, endDay, target, legs, excludedEventIds }) {
+  let found;
+  try {
+    found = await nbaCandidates(startDay, endDay);
+  } catch (error) {
+    logError('NBA prices failed:', error);
+    return null;
+  }
+  if (!found.games) return null;
+  const allowed = found.rows.filter((row) => !excludedEventIds.has(row.eventId));
+  const wanted = Math.min(legs || MAX_BUILD_LEGS, MAX_BUILD_LEGS);
+  const choose = (rows) => {
+    if (!legs) return chooseBuildShortlist(rows, target, 1)?.picked || [];
+    const best = new Map();
+    // The likeliest pick from each game, then the likeliest games.
+    for (const row of rows)
+      if (!best.has(row.eventId) || row.fair > best.get(row.eventId).fair) best.set(row.eventId, row);
+    return [...best.values()].sort((a, b) => b.fair - a.fair).slice(0, wanted);
+  };
+  // Games a second bookmaker has priced come first; the rest only fill in.
+  const compared = allowed.filter((row) => row.bookmakerCount > 1);
+  const multiply = (rows) => rows.reduce((total, row) => total * row.price, 1);
+  let picked = choose(compared);
+  if (legs ? picked.length < wanted : multiply(picked) < target) {
+    const used = new Set(picked.map((row) => row.eventId));
+    picked = legs
+      ? [...picked, ...choose(allowed.filter((row) => !used.has(row.eventId)))].slice(0, wanted)
+      : choose(allowed);
+  }
+  if (!picked.length) {
+    return {
+      status: 404,
+      body: {
+        error: `SportyBet has ${found.games} NBA game(s) open, but none has a pick that passes the checks: at least 55% likely, and close to what a second bookmaker says.`,
+      },
+    };
+  }
+  picked.sort((a, b) => a.kickoff.localeCompare(b.kickoff));
+  const combined = multiply(picked);
+  let bookingCode = null;
+  let bookingCodeMessage = 'Native SportyBet booking code created.';
+  try {
+    bookingCode = await createSportyBetBookingCode(picked.map((row) => row.sportySelection));
+  } catch (error) {
+    logError('NBA slip booking failed:', error);
+    bookingCodeMessage = String(error?.message || 'SportyBet could not create the booking code.');
+  }
+  const worth = slipWorth(
+    picked.map((row) => ({ odds: row.price, chance: row.fair / 100, sportId: 'sr:sport:2' })),
+    await sportyBonusPlan(),
+  );
+  const alone = picked.filter((row) => row.bookmakerCount < 2).length;
+  const closed = Math.max(0, found.scheduled - found.games);
+  return {
+    status: 200,
+    body: {
+      worth: worthNumbers(worth, 100),
+      newsChecked: picked.filter((row) => row.news.checked).length,
+      target: legs ? Number(combined.toFixed(2)) : target,
+      legsRequested: legs || null,
+      marketPreference: 'any',
+      profile: 'accuracy',
+      sport: 'nba',
+      sportLabel: 'NBA',
+      reachedTarget: legs ? picked.length >= wanted : combined >= target,
+      winChance: Number((worth.chance * 100).toPrecision(3)),
+      day: startDay === endDay ? startDay : null,
+      startDay,
+      endDay,
+      combined: Number(combined.toFixed(2)),
+      picks: picked,
+      considered: found.rows.length,
+      fixtures: found.games,
+      bookingCode,
+      bookingCodeMessage,
+      gamesNotOpen: closed,
+      note: `SportyBet's own NBA prices, each compared with a second bookmaker and using the lower chance.${alone ? ` ${alone} pick(s) had no second price yet, so they rest on SportyBet alone.` : ''}${closed ? ` ${closed} more NBA game(s) in this window are not open on SportyBet yet.` : ''} Recent form is not used: it is already in the price. NBA picks are not scored in the track record yet.`,
+    },
+  };
+}
+
+/** Which scheduled NBA games SportyBet has opened. */
+async function handleGamesOpen() {
+  const startDay = lagosDay();
+  const endDay = addIsoDays(startDay, 2);
+  try {
+    const [raws, schedule] = await Promise.all([sportyNbaGames(80), nbaSchedule(startDay, endDay)]);
+    const open = raws.map((raw) => ({
+      home: raw.homeTeamName,
+      away: raw.awayTeamName,
+      start: new Date(Number(raw.estimateStartTime)).toISOString(),
+    }));
+    const games = schedule.games
+      .filter((game) => game.state === 'pre' && Date.parse(game.start) > Date.now() + 5 * 60_000)
+      .map(({ home, away, start }) => ({
+        event: `${home} vs ${away}`,
+        start,
+        open: Boolean(findNbaGame(open, { home, away, start })),
+      }))
+      .sort((a, b) => a.start.localeCompare(b.start));
+    return json({ sport: 'NBA', games, open: games.filter((game) => game.open).length, complete: schedule.complete });
+  } catch (error) {
+    logError('Games-open check failed:', error);
+    return json({ error: 'The NBA schedule could not be checked. Try again shortly.' }, 502);
+  }
+}
+
+/* ------------------------------------------------------------ draw finder */
+
+const RESULT_DAYS = 28;
+const RESULT_TTL_SECONDS = 40 * 86_400;
+
+/** Every finished match on one Lagos day, from SportyBet's own results. */
+async function resultsForDay(env, day) {
+  const cacheKey = `results:${day}`;
+  const held = memoGet(cacheKey);
+  if (held) return held;
+  const store = storeFromEnv(env);
+  const storeKey = `sport-analyst:cache:results:v1:${day}`;
+  const shared = store?.getJson ? await store.getJson(storeKey).catch(() => null) : null;
+  if (Array.isArray(shared)) {
+    memoSet(cacheKey, shared, 6 * 60 * 60_000);
+    return shared;
+  }
+  const start = Date.parse(`${day}T00:00:00Z`) - LAGOS_OFFSET_MS;
+  const events = await fetchSportyResults(start, start + 86_400_000);
+  const rows = resultRows(events).filter((row) => !THIN_COMPETITION.test(row[4]));
+  memoSet(cacheKey, rows, 6 * 60 * 60_000);
+  // Late games can finish and be entered hours after midnight, so a day is
+  // only kept for good once it is well past.
+  const settled = Date.now() - (start + 86_400_000) > 12 * 60 * 60_000;
+  if (store?.setJsonEx && rows.length) {
+    await store
+      .setJsonEx(storeKey, rows, settled ? RESULT_TTL_SECONDS : 3 * 60 * 60)
+      .catch((error) => logError('Results cache write failed:', error));
+  }
+  return rows;
+}
+
+/** Recent form for every league SportyBet covers, however small. */
+async function recentFormBook(env) {
+  const today = lagosDay();
+  const days = Array.from({ length: RESULT_DAYS }, (_, index) => addIsoDays(today, -(index + 1)));
+  let failed = 0;
+  const rows = await mapLimit(days, 6, (day) =>
+    resultsForDay(env, day).catch((error) => {
+      failed += 1;
+      if (failed === 1) logError('Past results failed:', error);
+      return [];
+    }),
+  );
+  return { book: formBook(rows), matches: rows.flat().length, failed };
+}
+
+/** Every draw on sale from startDay to endDay, likeliest first. */
+async function drawPool(startDay, endDay) {
+  const dayEnd = Date.parse(`${endDay}T00:00:00Z`) - LAGOS_OFFSET_MS + 86_400_000;
+  const hours = Math.ceil((dayEnd - Date.now()) / 3_600_000);
+  if (!(hours > 0)) return [];
+  const raws = await fetchSportyUpcoming({ marketId: '1,18', timeline: String(Math.min(hours, 168)) });
+  const soon = Date.now() + 5 * 60_000;
+  const options = [];
+  for (const raw of raws) {
+    const kickoff = Number(raw.estimateStartTime);
+    if (!(kickoff > soon) || lagosDay(kickoff) < startDay || lagosDay(kickoff) > endDay) continue;
+    const category = raw.sport?.category;
+    const league = [category?.name, category?.tournament?.name].filter(Boolean).join(' · ');
+    // Small leagues stay in: that is where draws are priced likeliest.
+    if (THIN_COMPETITION.test(league) || isVirtualRow(raw, league)) continue;
+    const option = drawOption(raw, league);
+    if (option) options.push(option);
+  }
+  return rankDraws(options);
+}
+
+const drawPick = (option, extra = {}) => ({
+  eventId: `sporty:${option.eventId}`,
+  event: `${option.home} vs ${option.away}`,
+  home: option.home,
+  away: option.away,
+  league: option.league,
+  kickoff: option.kickoff,
+  sport: 'football',
+  source: 'sportybet',
+  market: '1X2',
+  pick: 'Draw',
+  price: option.odds,
+  oddsUpdated: new Date().toISOString(),
+  fair: Number((option.chance * 100).toFixed(1)),
+  probabilityType: 'de-vigged probability',
+  sportySelection: { eventId: option.eventId, marketId: '1', specifier: null, outcomeId: '2' },
+  ...extra,
+});
+
+const drawFixture = (option) => ({
+  eventId: option.eventId,
+  event: `${option.home} vs ${option.away}`,
+  home: option.home,
+  away: option.away,
+  league: option.league,
+  kickoff: option.kickoff,
+  market: {
+    home: Number(option.homeChance.toFixed(4)),
+    draw: Number(option.chance.toFixed(4)),
+    away: Number(option.awayChance.toFixed(4)),
+    over25: option.under25 ? Number((1 - option.under25).toFixed(4)) : null,
+    btts: null,
+  },
+});
+
+/** How many of a day's likeliest draws go on the record, picked or not. */
+const DRAWS_LOGGED = 20;
+
+async function buildDrawSlip({ env, startDay, endDay, legs, target, minChance, excludedEventIds }) {
+  let pool;
+  try {
+    pool = await drawPool(startDay, endDay);
+  } catch (error) {
+    logError('Draw prices failed:', error);
+    return { status: 502, body: { error: 'SportyBet could not be reached. Try again shortly.' } };
+  }
+  const excluded = new Set([...excludedEventIds].map((id) => id.replace(/^sporty:/, '')));
+  const options = pool.filter(
+    (option) => !excluded.has(option.eventId) && (!minChance || option.chance * 100 >= minChance),
+  );
+  if (!options.length) {
+    const floor =
+      minChance && pool.length
+        ? ` at ${minChance}% or better; the likeliest is ${Math.round(pool[0].chance * 100)}%`
+        : '';
+    return { status: 404, body: { error: `No draw is on sale on SportyBet for those days${floor}.` } };
+  }
+  const wanted = Math.min(legs || DRAW_LIMITS.maxLegs, DRAW_LIMITS.maxLegs);
+  const chosen = [];
+  let product = 1;
+  for (const option of options) {
+    if (chosen.length >= wanted || (!legs && product >= target)) break;
+    chosen.push(option);
+    product *= option.odds;
+  }
+
+  const [form, plan] = await Promise.all([recentFormBook(env), sportyBonusPlan()]);
+  const describe = async (rows) =>
+    (
+      await withTeamNews(
+        env,
+        rows.map((option) => drawPick(option)),
+      )
+    ).map((pick, index) => ({
+      ...pick,
+      why: drawReasons(rows[index], form.book),
+    }));
+
+  // A leg SportyBet refuses is replaced by the next likeliest draw.
+  let bookingCode = null;
+  let bookingCodeMessage = 'SportyBet could not create the booking code.';
+  let replaced = 0;
+  let spare = chosen.length;
+  for (let round = 0; round < 4 && chosen.length; round += 1) {
+    try {
+      bookingCode = await createSportyBetBookingCode(chosen.map((option) => drawPick(option).sportySelection));
+      bookingCodeMessage = `Native SportyBet booking code created.${replaced ? ` SportyBet closed ${replaced} pick(s) while the code was being made; the next likeliest took their place.` : ''}`;
+      break;
+    } catch (error) {
+      const rejected = Array.isArray(error?.rejectedIndexes) ? error.rejectedIndexes : [];
+      if (!rejected.length) {
+        logError('Draw slip booking failed:', error);
+        bookingCodeMessage = String(error?.message || 'SportyBet could not create the booking code.');
+        break;
+      }
+      for (const index of [...rejected].sort((a, b) => b - a)) {
+        const next = options[spare];
+        spare += 1;
+        replaced += 1;
+        if (next) chosen[index] = next;
+        else chosen.splice(index, 1);
+      }
+    }
+  }
+  if (!chosen.length) return { status: 502, body: { error: 'SportyBet closed every one of those draws. Try again.' } };
+
+  const picks = (await describe(chosen)).sort((a, b) => a.kickoff.localeCompare(b.kickoff));
+  const worth = slipWorth(
+    chosen.map((option) => ({
+      odds: option.odds,
+      chance: option.chance,
+      sportId: 'sr:sport:1',
+      tournamentId: option.tournamentId,
+    })),
+    plan,
+  );
+  const logged = [...new Set([...chosen, ...pool.slice(0, DRAWS_LOGGED)])];
+  await recordToLedger(env, {
+    source: 'draws',
+    code: bookingCode?.code || null,
+    picks,
+    candidates: logged.map((option) => drawPick(option)),
+    fixtures: logged.map(drawFixture),
+  });
+  const newsChecked = picks.filter((pick) => pick.news.checked).length;
+  const average = picks.reduce((total, pick) => total + pick.fair, 0) / picks.length;
+  const reachedTarget = legs ? chosen.length >= Math.min(legs, DRAW_LIMITS.maxLegs) : worth.odds >= target;
+  const formNote = form.matches
+    ? `Recent results come from ${form.matches.toLocaleString('en')} matches in the last ${RESULT_DAYS} days and are background only: in a test on 38,733 past matches, picking teams that had been drawing did no better than chance, while the bookmaker's draw price held up.`
+    : 'Recent results could not be read, so only the prices are shown.';
+  return {
+    status: 200,
+    body: {
+      worth: worthNumbers(worth, 100),
+      newsChecked,
+      target: legs ? Number(worth.odds.toFixed(2)) : target,
+      legsRequested: legs || null,
+      minChance: minChance || null,
+      marketLabel: 'Draw',
+      marketPreference: 'draw',
+      profile: 'accuracy',
+      sport: 'football',
+      reachedTarget,
+      riskyFallback: false,
+      winChance: Number((worth.chance * 100).toPrecision(3)),
+      day: startDay === endDay ? startDay : null,
+      startDay,
+      endDay,
+      combined: Number(worth.odds.toFixed(2)),
+      picks,
+      considered: pool.length,
+      fixtures: pool.length,
+      leagues: [],
+      requestedLeagues: [],
+      bookingCode,
+      bookingCodes: [],
+      bookingCodeMessage,
+      note: `The ${picks.length} likeliest draws out of ${pool.length} matches in ${new Set(pool.map((option) => option.league)).size} leagues. Each one lands about ${Math.round(average)}% of the time, so expect roughly ${((average / 100) * picks.length).toFixed(1)} of the ${picks.length} to come in. ${formNote} Team news was checked for ${newsChecked} of ${picks.length}; small leagues have no news source.`,
+    },
+  };
+}
+
+/** Puts the day's likeliest draws on the record whether or not anyone asks, so
+ * the finder is judged on every day and not only the days it was used. */
+async function logDailyDraws(env) {
+  const day = lagosDay();
+  const options = (await drawPool(day, day)).slice(0, DRAWS_LOGGED);
+  if (!options.length) return 0;
+  await recordToLedger(env, {
+    source: 'draws-daily',
+    code: null,
+    picks: options.slice(0, DRAW_LIMITS.legs).map((option) => drawPick(option)),
+    candidates: options.map((option) => drawPick(option)),
+    fixtures: options.map(drawFixture),
+  });
+  return options.length;
+}
+
+/* ------------------------------------------- planning a slip from a stake */
+
+const BONUS_URL = 'https://www.sportybet.com/api/ng/promotion/v2/bonus/plans/valid';
+
+/** SportyBet's current win-bonus plan, or null when it cannot be read. */
+async function sportyBonusPlan() {
+  const cached = memoGet('sporty:bonusplan');
+  if (cached) return cached.plan;
+  let plan = null;
+  try {
+    const res = await fetchWithTimeout(BONUS_URL, { headers: SPORTYBET_HEADERS });
+    if (!res.ok) throw new Error(`SportyBet bonus ${res.status}`);
+    plan = readBonusPlan(await res.json());
+  } catch (error) {
+    logError('SportyBet bonus plan failed:', error);
+  }
+  memoSet('sporty:bonusplan', { plan }, plan ? 60 * 60_000 : 2 * 60_000);
+  return plan;
+}
+
+const NEWS_SECONDS = 30 * 60;
+const NEWS_RETRY_SECONDS = 5 * 60;
+
+/** Team news, kept in this instance and in the shared store, so the pages are
+ * read about twice an hour however many people are building slips. */
+function newsReader(env) {
+  const store = storeFromEnv(env);
+  const reader = memoGet('teamnews:reader');
+  if (reader?.store === store) return reader.news;
+  const news = createTeamNews({
+    fetchText: async (url) => {
+      const res = await fetchWithTimeout(url, {
+        headers: { accept: 'text/html', 'user-agent': SPORTYBET_HEADERS['user-agent'] },
+      });
+      if (!res.ok) throw new Error(`${res.status}`);
+      return res.text();
+    },
+    cache: {
+      get: async (key) => {
+        const held = memoGet(`teamnews:${key}`);
+        if (held) return held;
+        const shared = store?.getJson ? await store.getJson(`sport-analyst:cache:news:${key}`).catch(() => null) : null;
+        if (shared?.teams) memoSet(`teamnews:${key}`, shared, 10 * 60_000);
+        return shared?.teams ? shared : null;
+      },
+      set: async (key, value, failed) => {
+        const seconds = failed ? NEWS_RETRY_SECONDS : NEWS_SECONDS;
+        memoSet(`teamnews:${key}`, value, seconds * 1000);
+        if (store?.setJsonEx) {
+          await store
+            .setJsonEx(`sport-analyst:cache:news:${key}`, value, seconds)
+            .catch((error) => logError('Team news cache write failed:', error));
+        }
+      },
+    },
+    onError: logError,
+  });
+  memoSet('teamnews:reader', { store, news }, 24 * 60 * 60_000);
+  return news;
+}
+
+/** Adds team news to priced picks. A pick needs home, away (or an event name)
+ * and its league label. */
+async function withTeamNews(env, rows) {
+  const news = newsReader(env);
+  return Promise.all(
+    rows.map(async (row) => {
+      const [home, away] = row.home ? [row.home, row.away] : String(row.event || '').split(' vs ');
+      return {
+        ...row,
+        news: newsForPick(row.sportySelection, await news.forMatch({ home, away, league: row.league })),
+      };
+    }),
+  );
+}
+
+const PLAN_PAYOUT = { min: 1.5, max: 50_000 };
+/** With this many games covered by team news, the planner uses only those. */
+const PLAN_MIN_COVERED = 30;
+
+/** Every usable pick in the window, with the team news already read. */
+async function planPool(env, startDay, endDay) {
+  const cacheKey = `plan:${startDay}:${endDay}`;
+  const cached = memoGet(cacheKey);
+  if (cached) return cached;
+  const dayEnd = Date.parse(`${endDay}T00:00:00Z`) - LAGOS_OFFSET_MS + 86_400_000;
+  const hours = Math.ceil((dayEnd - Date.now()) / 3_600_000);
+  if (!(hours > 0)) return { games: 0, options: [], covered: false };
+  const raws = await fetchSportyUpcoming({ marketId: PLAN_MARKETS.join(','), timeline: String(Math.min(hours, 168)) });
+  const soon = Date.now() + 10 * 60_000;
+  const games = [];
+  for (const raw of raws) {
+    const kickoff = Number(raw.estimateStartTime);
+    if (!(kickoff > soon) || lagosDay(kickoff) < startDay || lagosDay(kickoff) > endDay) continue;
+    const category = raw.sport?.category;
+    const league = [category?.name, category?.tournament?.name].filter(Boolean).join(' · ');
+    if (THIN_COMPETITION.test(league) || isVirtualRow(raw, league)) continue;
+    const options = planOptions(raw, { league });
+    if (options.length) games.push({ league, options });
+  }
+  const withNews = games.filter((game) => newsLeague(game.league));
+  let covered = withNews.length >= PLAN_MIN_COVERED;
+  let options = await withTeamNews(
+    env,
+    (covered ? withNews : games).flatMap((game) => game.options),
+  );
+  // A news page can fail to load. Then the wider list is used, and says so.
+  if (covered && new Set(options.filter((row) => row.news.checked).map((row) => row.eventId)).size < PLAN_MIN_COVERED) {
+    covered = false;
+    options = await withTeamNews(
+      env,
+      games.flatMap((game) => game.options),
+    );
+  }
+  const pool = {
+    games: games.length,
+    covered,
+    options: options.filter((row) => !row.news.against && (!covered || row.news.checked)),
+  };
+  memoSet(cacheKey, pool, 2 * 60_000);
+  return pool;
+}
+
+const planPick = (row) => ({
+  event: row.event,
+  eventId: row.eventId,
+  league: row.league,
+  kickoff: row.kickoff,
+  market: row.market,
+  pick: row.pick,
+  label: row.label,
+  price: row.odds,
+  fair: Number((row.chance * 100).toFixed(1)),
+  news: row.news,
+  sportySelection: row.sportySelection,
+});
+
+const worthNumbers = (worth, stake) => ({
+  legs: worth.legs,
+  odds: Number(worth.odds.toFixed(2)),
+  chance: worth.chance,
+  bonusRate: worth.bonus.rate,
+  bonusLegs: worth.bonus.qualifying,
+  payout: Number(worth.payout.toFixed(2)),
+  pays: Math.floor(stake * worth.payout),
+  bonusPays: Math.floor(stake * worth.bonus.extra),
+  worth: Number(worth.worth.toFixed(1)),
+});
+
+const legWorth = (leg) => ({
+  odds: leg.odds || 1,
+  chance: leg.marketProbability || (leg.odds ? 0.95 / leg.odds : 1),
+  sportId: leg.sportId,
+  tournamentId: leg.tournamentId,
+});
+
+const cleanDay = (value) => (/^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(value) : null);
+
+/**
+ * Slips for a stake and the amount wanted back, or for the same payout as a
+ * code. Nothing is booked here: the answer is a few slips with their real
+ * chances, and /api/plan/code books the one chosen.
+ */
+async function handlePlan(request, env) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request, 16 * 1024);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  const stake = Number(body.stake ?? 100);
+  if (!(stake >= 1 && stake <= 1_000_000)) return json({ error: 'Give a stake between ₦1 and ₦1,000,000.' }, 400);
+  const plan = await sportyBonusPlan();
+
+  let original = null;
+  let payout = Number(body.win) / stake;
+  if (body.code) {
+    const code = extractBookingCode(String(body.code)).toUpperCase();
+    if (!CODE_SHAPE.test(code)) return json({ error: 'Paste a SportyBet code or share link.' }, 400);
+    const resolved = await resolveSportyCode(code).catch(() => null);
+    if (!resolved?.ok) return json({ error: resolved?.message || 'SportyBet could not be reached. Try again.' }, 404);
+    const worth = slipWorth(resolved.legs.map(legWorth), plan);
+    original = { code, ...worthNumbers(worth, stake) };
+    payout = worth.payout;
+  }
+  if (!(payout >= PLAN_PAYOUT.min && payout <= PLAN_PAYOUT.max)) {
+    return json(
+      {
+        error: `The payout has to be between ${PLAN_PAYOUT.min} and ${PLAN_PAYOUT.max.toLocaleString('en')} times the stake.`,
+      },
+      400,
+    );
+  }
+
+  const today = lagosDay();
+  const startDay = [cleanDay(body.startDay) || today, today].sort().at(-1);
+  const latest = addIsoDays(startDay, 6);
+  const endDay = [cleanDay(body.endDay) || latest, latest].sort()[0];
+  if (endDay < startDay) return json({ error: 'Choose an end date after the start date.' }, 400);
+  const excluded = new Set(
+    (Array.isArray(body.excludeEventIds) ? body.excludeEventIds : [])
+      .slice(0, 300)
+      .map((id) => String(id).replace(/^sporty:/, '')),
+  );
+
+  let pool;
+  try {
+    pool = await planPool(env, startDay, endDay);
+  } catch (error) {
+    logError('Plan prices failed:', error);
+    return json({ error: 'SportyBet could not be reached. Try again shortly.' }, 502);
+  }
+  const options = pool.options.filter((row) => !excluded.has(row.sportySelection.eventId));
+  const search = (wanted, minChance) => fewestGames(slipsForPayout(options, wanted, { plan, minChance }));
+  const found = [
+    { id: 'likely', slip: search(payout, PLAN_LIMITS.likely) },
+    { id: 'fewer', slip: search(payout, PLAN_LIMITS.longest) },
+    // What a tenth of the money would take, for a sense of the trade.
+    ...(payout >= 20 ? [{ id: 'smaller', slip: search(payout / 10, PLAN_LIMITS.likely) }] : []),
+  ].filter((row) => row.slip);
+  const signature = (slip) =>
+    slip.picks
+      .map((row) => `${row.sportySelection.eventId}|${row.sportySelection.marketId}|${row.sportySelection.outcomeId}`)
+      .sort()
+      .join();
+  const seen = new Set();
+  const slips = found
+    .filter(({ slip }) => !seen.has(signature(slip)) && seen.add(signature(slip)))
+    .map(({ id, slip }) => ({
+      id,
+      ...worthNumbers(slip, stake),
+      picks: slip.picks.map(planPick).sort((a, b) => a.kickoff.localeCompare(b.kickoff)),
+    }));
+  if (!slips.some((slip) => slip.id !== 'smaller')) {
+    return json(
+      {
+        error: `No slip of up to ${PLAN_LIMITS.maxLegs} sensible picks reaches that payout from ${startDay} to ${endDay}. Try more days or a smaller win.`,
+      },
+      404,
+    );
+  }
+  return json({
+    stake,
+    payout: Number(payout.toFixed(2)),
+    startDay,
+    endDay,
+    games: pool.games,
+    newsOnly: pool.covered,
+    bonusRead: Boolean(plan),
+    original,
+    slips,
+  });
+}
+
+/** Books one planned slip, and writes its picks to the track record. */
+async function handlePlanCode(request, env) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request, 8 * 1024);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  const rows = Array.isArray(body.selections) ? body.selections : [];
+  if (!rows.length || rows.length > PLAN_LIMITS.maxLegs) return json({ error: 'That slip cannot be booked.' }, 400);
+  const selections = rows.map((row) => ({
+    eventId: String(row?.eventId || ''),
+    marketId: String(row?.marketId || ''),
+    specifier: row?.specifier ? String(row.specifier).slice(0, 64) : null,
+    outcomeId: String(row?.outcomeId || ''),
+  }));
+  if (
+    selections.some(
+      (row) => !/^sr:match:\d{1,20}$/.test(row.eventId) || !/^\d{1,6}$/.test(row.marketId) || !row.outcomeId,
+    ) ||
+    new Set(selections.map((row) => row.eventId)).size !== selections.length
+  ) {
+    return json({ error: 'That slip cannot be booked.' }, 400);
+  }
+  let bookingCode;
+  try {
+    bookingCode = await createSportyBetBookingCode(selections);
+  } catch (error) {
+    logError('Planned slip booking failed:', error);
+    // Dropping a leg would change what the slip pays, so it is planned again.
+    return json({ error: 'SportyBet has changed or closed one of these picks. Make the plan again.' }, 409);
+  }
+  // Read the code back: its prices are the ones that count.
+  const [resolved, plan] = await Promise.all([
+    resolveSportyCode(bookingCode.code).catch(() => null),
+    sportyBonusPlan(),
+  ]);
+  if (!resolved?.ok) return json({ bookingCode, slip: null });
+  const legs = resolved.legs;
+  await recordToLedger(env, {
+    source: 'plan',
+    code: bookingCode.code,
+    picks: legs.map((leg) => ({
+      event: `${leg.home} vs ${leg.away}`,
+      eventId: `sporty:${leg.eventId}`,
+      kickoff: leg.kickoff,
+      market: leg.market,
+      pick: leg.selection,
+      price: leg.odds,
+      fair: legWorth(leg).chance * 100,
+      sportySelection: leg.sourceSelection,
+    })),
+    fixtures: legs.map((leg) => ({
+      eventId: leg.eventId,
+      event: `${leg.home} vs ${leg.away}`,
+      home: leg.home,
+      away: leg.away,
+      league: [leg.country, leg.league].filter(Boolean).join(' · '),
+      kickoff: leg.kickoff,
+    })),
+  });
+  const stake = Number(body.stake) >= 1 ? Number(body.stake) : 100;
+  return json({ bookingCode, slip: worthNumbers(slipWorth(legs.map(legWorth), plan), stake) });
+}
+
+/* ------------------------------------------------------- checking my slips */
+
+const MAX_CHECK_CODES = 12;
+
+/** Open slips side by side: worth, shared matches, prices and team news. */
+async function handleSlipsCheck(request, env) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  let body;
+  try {
+    body = await readBody(request);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  const codes = [
+    ...new Set(
+      (Array.isArray(body.codes) ? body.codes : []).map((code) => extractBookingCode(String(code)).toUpperCase()),
+    ),
+  ].filter((code) => CODE_SHAPE.test(code));
+  if (!codes.length) return json({ error: 'Add a SportyBet code first.' }, 400);
+  if (codes.length > MAX_CHECK_CODES) return json({ error: `Check up to ${MAX_CHECK_CODES} slips at a time.` }, 400);
+  const plan = await sportyBonusPlan();
+  const news = newsReader(env);
+  const slips = await mapLimit(codes, 3, async (code) => {
+    let resolved;
+    try {
+      resolved = await resolveSportyCode(code);
+    } catch (error) {
+      logError('Slip check lookup failed:', error);
+      return { code, error: 'SportyBet could not be reached.', retry: true, legs: [] };
+    }
+    if (!resolved.ok) return { code, error: resolved.message, legs: [] };
+    const legs = await Promise.all(
+      resolved.legs.map(async (leg) => {
+        const started = Date.parse(leg.kickoff) <= Date.now();
+        const league = [leg.country, leg.league].filter(Boolean).join(' · ');
+        const football = leg.sportId === 'sr:sport:1';
+        return {
+          eventId: leg.eventId,
+          event: `${leg.home} vs ${leg.away}`,
+          league,
+          kickoff: leg.kickoff,
+          label: `${leg.market}: ${leg.selection}`,
+          price: leg.odds,
+          chance: leg.marketProbability,
+          selection: leg.sourceSelection,
+          started,
+          open: !started && leg.open,
+          result: leg.result,
+          news:
+            started || !football
+              ? null
+              : newsForPick(leg.sourceSelection, await news.forMatch({ home: leg.home, away: leg.away, league })),
+        };
+      }),
+    );
+    const kickoffs = legs
+      .map((leg) => leg.kickoff)
+      .filter(Boolean)
+      .sort();
+    const status = legs.some((leg) => leg.result === 'lost')
+      ? 'lost'
+      : legs.every((leg) => ['won', 'void'].includes(leg.result))
+        ? 'won'
+        : legs.some((leg) => leg.started)
+          ? 'running'
+          : 'waiting';
+    return {
+      code,
+      status,
+      firstKickoff: kickoffs[0] || null,
+      lastKickoff: kickoffs.at(-1) || null,
+      // Prices settle or go live after kickoff, so worth is a pre-match number.
+      worth: status === 'waiting' ? worthNumbers(slipWorth(resolved.legs.map(legWorth), plan), 100) : null,
+      legs,
+    };
+  });
+  const open = slips.filter((slip) => ['waiting', 'running'].includes(slip.status));
+  return json({
+    slips,
+    overlaps: slipOverlaps(
+      open.map((slip) => ({ code: slip.code, legs: slip.legs.filter((leg) => leg.result === 'pending') })),
+    ),
+    checkedAt: new Date().toISOString(),
+  });
 }
 
 // The football builder: the wide SportyBet feed and the tracked leagues, the
@@ -7398,6 +8518,17 @@ async function buildFootballSlip({
   // A market the punter asked for by name is their call, so the anti-junk
   // floor only applies when the builder is choosing freely.
   const freeChoice = marketPreference === 'any';
+  // Team news comes before any choice. A pick that needs a side missing
+  // several regulars is left out while there is anything else to choose.
+  const withoutDepleted = (rows) => {
+    const kept = freeChoice ? rows.filter((row) => !row.news.against) : rows;
+    return kept.length ? kept : rows;
+  };
+  candidates = withoutDepleted(await withTeamNews(env, candidates));
+  const learned = freeChoice ? await resultPoints(env) : new Map();
+  if (learned.size) {
+    candidates = candidates.map((row) => ({ ...row, resultPoints: learned.get(marketKey(row.market)) || 0 }));
+  }
   // Walk the plausible leg counts and take the fewest that reach the target
   // while every leg still clears the quality floor, so a 5-odds ask is a short
   // slip rather than eight 1.20s. If no count clears the floor, fall back to
@@ -7468,6 +8599,7 @@ async function buildFootballSlip({
     riskyCandidates = pricedFixtures.flatMap(({ event, tree }) =>
       tree ? buildMarketOptions(event, tree, marketPreference, profile, { risky: true }) : feedRiskyOptions(event),
     );
+    riskyCandidates = withoutDepleted(await withTeamNews(env, riskyCandidates));
     const risky = pickRiskyForTarget(riskyCandidates, target);
     if (risky) {
       picked = risky.picked;
@@ -7725,7 +8857,32 @@ async function buildFootballSlip({
     .sort((a, b) => b[1] - a[1])
     .map(([league, legs]) => ({ league, legs }));
 
+  // A draw-no-bet pick can be refunded, which this sum has no room for.
+  const priced = picked.length && bookingCodes.length <= 1 && !picked.some((row) => /refund/.test(row.probabilityType));
+  const worth = priced
+    ? worthNumbers(
+        slipWorth(
+          picked.map((row) => ({
+            odds: row.price,
+            chance: row.fair / 100,
+            sportId: 'sr:sport:1',
+            tournamentId: eventsByEvent.get(String(row.eventId))?.tournamentId || null,
+          })),
+          await sportyBonusPlan(),
+        ),
+        100,
+      )
+    : null;
+  const newsChecked = picked.filter((row) => row.news?.checked).length;
+  const newsNote = !picked.length
+    ? ''
+    : newsChecked === picked.length
+      ? ' Team news was checked for every game.'
+      : ` Team news was checked for ${newsChecked} of ${picked.length} games; the rest are in competitions with no news source, or a source that could not be read.`;
+
   const body = {
+    worth,
+    newsChecked,
     target: legs || chanceMode ? Number(combined.toFixed(2)) : target,
     legsRequested: legs && legs < MAX_COUNTED_LEGS ? legs : (chanceMode || legs ? picked.length : 0) || null,
     minChance: counted && minChance ? minChance : null,
@@ -7737,6 +8894,7 @@ async function buildFootballSlip({
     reachedTarget,
     riskyFallback,
     winChance: Number((winChance * 100).toFixed(2)),
+    learnedFrom: [...learned.keys()],
     day: startDay === endDay ? startDay : null,
     startDay,
     endDay,
@@ -7750,7 +8908,7 @@ async function buildFootballSlip({
     bookingCode,
     bookingCodes,
     bookingCodeMessage,
-    note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested, and the exact "both teams to receive a card", "each goalkeeper 1+ save in each half", "Shots Over/Under" or "Shots on Target Over/Under" Over market only when that market is asked for. Probabilities are bookmaker-derived and are not guarantees.${bookingCodes.length > 1 ? ` The ${picked.length}-leg slip was split into ${bookingCodes.filter((entry) => entry.code).length} SportyBet code(s) of up to ${MAX_SHARE_SELECTIONS} legs each.` : ''}${riskyFallback ? ` The safer legs could not reach ${target} odds, so this slip uses longer prices to hit your target; legs marked risky have under a 40% chance or are priced above 4.00, and the slip's chance at the book's prices is about ${(winChance * 100).toFixed(winChance < 0.01 ? 2 : 1)}%.` : ''}${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${goalModelSwaps.length ? ` The goals model strongly disputed ${goalModelSwaps.length} picked leg(s); each was swapped for another priced leg on the same fixture (${goalModelSwaps.map((row) => `${row.event}: was ${row.modelSwapped.market} ${row.modelSwapped.pick}`).join('; ')}).` : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}${countedNote}`,
+    note: `The builder compares SportyBet match result, double chance, draw-no-bet, half-point handicaps, team-to-score, half-step goal totals, both-teams-to-score and win-to-nil markets where available, choosing at most one option per fixture. It only uses the exact "three goals in a row — no" market when explicitly requested, and the exact "both teams to receive a card", "each goalkeeper 1+ save in each half", "Shots Over/Under" or "Shots on Target Over/Under" Over market only when that market is asked for. Probabilities are bookmaker-derived and are not guarantees.${bookingCodes.length > 1 ? ` The ${picked.length}-leg slip was split into ${bookingCodes.filter((entry) => entry.code).length} SportyBet code(s) of up to ${MAX_SHARE_SELECTIONS} legs each.` : ''}${riskyFallback ? ` The safer legs could not reach ${target} odds, so this slip uses longer prices to hit your target; legs marked risky have under a 40% chance or are priced above 4.00, and the slip's chance at the book's prices is about ${(winChance * 100).toFixed(winChance < 0.01 ? 2 : 1)}%.` : ''}${reachedTarget ? '' : ` The target was not reached within the ${MAX_BUILD_LEGS}-leg limit; the result uses the closest available set.`}${marketPreference !== 'any' && !picked.length ? ' No matching priced selection was available for that market preference.' : ''}${goalModelSwaps.length ? ` The goals model strongly disputed ${goalModelSwaps.length} picked leg(s); each was swapped for another priced leg on the same fixture (${goalModelSwaps.map((row) => `${row.event}: was ${row.modelSwapped.market} ${row.modelSwapped.pick}`).join('; ')}).` : ''}${marketTreeFailures ? ` Full market data was unavailable for ${marketTreeFailures} fixture(s); those fell back to match-result prices.` : ''}${countedNote}${newsNote}`,
   };
   return { status: 200, body };
 }
@@ -9811,6 +10969,9 @@ async function route(request, env) {
       '/api/trim',
       '/api/edit',
       '/api/build',
+      '/api/plan',
+      '/api/plan/code',
+      '/api/slips/check',
       '/api/rebuild',
       '/api/reprice',
     ].includes(pathname);
@@ -9833,7 +10994,9 @@ async function route(request, env) {
     // Minting is the expensive path: /api/build scans leagues and every
     // /api/edit, /api/rebuild or /api/reprice call reads SportyBet market trees. A daily
     // per-client ceiling keeps one busy tab from exhausting that budget.
-    const usesMintLimit = ['/api/build', '/api/edit', '/api/rebuild', '/api/reprice'].includes(pathname);
+    const usesMintLimit = ['/api/build', '/api/edit', '/api/plan/code', '/api/rebuild', '/api/reprice'].includes(
+      pathname,
+    );
     if (usesMintLimit && env.REQUIRE_RATE_LIMITING && !env.MINT_RATE_LIMITER) {
       return rateLimitUnavailable('Mint rate limiting is not configured. Please try again later.');
     }
@@ -9899,6 +11062,10 @@ async function route(request, env) {
   if (pathname === '/api/edit' && request.method === 'POST') return handleEdit(request, env);
   if (pathname === '/api/edit/score' && request.method === 'GET') return handleEditScore(url, env);
   if (pathname === '/api/build' && request.method === 'POST') return handleBuild(request, env);
+  if (pathname === '/api/plan' && request.method === 'POST') return handlePlan(request, env);
+  if (pathname === '/api/plan/code' && request.method === 'POST') return handlePlanCode(request, env);
+  if (pathname === '/api/games-open' && request.method === 'GET') return handleGamesOpen();
+  if (pathname === '/api/slips/check' && request.method === 'POST') return handleSlipsCheck(request, env);
   if (pathname === '/api/card-results' && request.method === 'POST') return handleCardResults(request, env);
   if (pathname === '/api/rebuild' && request.method === 'POST') return handleRebuild(request);
   if (pathname === '/api/reprice' && request.method === 'POST') return handleReprice(request);
