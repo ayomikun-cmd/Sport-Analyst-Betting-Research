@@ -6375,13 +6375,20 @@ function buildMarketOptions(event, tree, preference = 'any', profile = 'standard
       }
 
       // Only legs the track record and live tracker can settle from the score.
+      // "Three in a row" and cards are asked for by name and settle from other
+      // sources, so they do not have to pass here.
       const selection = {
         eventId: event.id.slice('sporty:'.length),
         marketId: market.id,
         specifier: market.specifier,
         outcomeId: outcome.id,
       };
-      if (kind !== 'both-teams-card' && settleFromScore(selection, { home: 0, away: 0 }) === null) continue;
+      if (
+        kind !== 'three-in-a-row' &&
+        kind !== 'both-teams-card' &&
+        settleFromScore(selection, { home: 0, away: 0 }) === null
+      )
+        continue;
 
       choices.push({
         event: event.name,
