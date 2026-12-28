@@ -376,6 +376,45 @@ export function ledgerCsv(rows) {
  * fetchForm(fixture) → { home, away, h2h } as of kickoff, or null when the
  *   teams cannot be found
  */
+/**
+ * Bet types whose settled results sit clearly away from their price. Options
+ * on one match rise and fall together, so a match counts once per bet type.
+ * A type needs 100 matches and a gap too wide to be luck across all the types
+ * looked at, and even then only part of the gap is used. The result nudges the
+ * order picks are tried in; the chance shown to people never changes.
+ */
+export const LEARNING = { matches: 100, sureness: 2.6, steadier: 200, maxPoints: 6 };
+
+export function resultAdjustments(rows) {
+  const types = new Map();
+  for (const row of rows) {
+    if ((row.result !== 'won' && row.result !== 'lost') || !row.market || !(row.fair > 0)) continue;
+    const fair = row.fair > 1 ? row.fair / 100 : row.fair;
+    const key = marketKey(row.market);
+    const matches = types.get(key) || new Map();
+    const eventId = row.selection?.eventId || row.key;
+    const match = matches.get(eventId) || { gap: 0, spread: 0, legs: 0 };
+    match.gap += (row.result === 'won' ? 1 : 0) - fair;
+    match.spread += fair * (1 - fair);
+    match.legs += 1;
+    matches.set(eventId, match);
+    types.set(key, matches);
+  }
+  return [...types.entries()]
+    .map(([key, matches]) => {
+      const list = [...matches.values()];
+      const gap = list.reduce((sum, match) => sum + match.gap / match.legs, 0) / list.length;
+      const variance = list.reduce((sum, match) => sum + match.spread / match.legs, 0);
+      const sureness = variance > 0 ? (gap * list.length) / Math.sqrt(variance) : 0;
+      const ready = list.length >= LEARNING.matches;
+      const clear = ready && Math.abs(sureness) >= LEARNING.sureness;
+      const share = list.length / (list.length + LEARNING.steadier);
+      const points = clear ? Math.max(-LEARNING.maxPoints, Math.min(LEARNING.maxPoints, gap * 100 * share)) : 0;
+      return { key, matches: list.length, gap: round(gap), sureness: round(sureness), ready, points: round(points) };
+    })
+    .sort((a, b) => b.matches - a.matches);
+}
+
 /** Settled record per market, so a leg on the card can show how that market
  * has actually behaved instead of only its price. Legs are grouped by base
  * market (see market-name.js), because the book names the same market per

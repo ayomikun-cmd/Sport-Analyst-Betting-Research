@@ -36,7 +36,15 @@ import {
   slipNumbers,
   swapOptions,
 } from './edit.js';
-import { createLedger, ledgerCsv, ledgerDay, marketRecord, settleFromCards, settleFromScore } from './ledger.js';
+import {
+  createLedger,
+  ledgerCsv,
+  ledgerDay,
+  marketRecord,
+  resultAdjustments,
+  settleFromCards,
+  settleFromScore,
+} from './ledger.js';
 import {
   bookChance,
   fitGoalRates,
@@ -50,9 +58,11 @@ import {
   pickStatus,
   slipStatus,
 } from './live.js';
+import { marketKey } from './public/market-name.js';
 import { createPushHub } from './push.js';
 import { readBonusPlan } from './bonus.js';
 import { DRAW_LIMITS, drawOption, drawReasons, formBook, parseDrawAsk, rankDraws, resultRows } from './draws.js';
+import { NBA_LIMITS, findNbaGame, nbaOptions, readNbaGames, readNbaInjuries } from './nba.js';
 import { createTeamNews, newsForPick, newsLeague } from './team-news.js';
 import {
   PLAN_LIMITS,
@@ -2045,6 +2055,21 @@ export function parseAskBuildRequest(question, { now = Date.now() } = {}) {
       ...cardRange,
     };
   }
+  if (
+    (hasVerb || /\b(pick|find|choose|get|safest|best)\b/i.test(text)) &&
+    !(target >= 1.2) &&
+    /\b(nba|basketball)\b/i.test(text) &&
+    !/\b(football|soccer|nfl|mlb|nhl|baseball|hockey|wnba)\b/i.test(text)
+  ) {
+    const count = Number((text.match(/\b(\d{1,2})\s*(?:\w+\s+){0,2}(?:games?|legs?|matches|picks?)\b/i) || [])[1]);
+    return {
+      target: 1.2,
+      legs: count >= 2 ? Math.min(count, MAX_BUILD_LEGS) : NBA_LIMITS.legs,
+      marketPreference: 'any',
+      sport: 'nba',
+      ...cardRange,
+    };
+  }
   if (!(target >= 1.2 && target <= 5000)) return null;
   // "safest 60 odds football slip for this weekend" is a build too: it carries
   // its own target and range without a verb. Requiring the range keeps
@@ -2309,6 +2334,9 @@ function askBuildAnswer(build, buildSport) {
     const short = build.legsRequested > picks.length ? ` Only ${picks.length} draws were on sale for those days.` : '';
     const missed = build.legsRequested || build.reachedTarget ? '' : ` That is short of your ${build.target} odds.`;
     return `I looked at ${build.considered} matches and took the ${picks.length} likeliest to draw ${dateRange}: ${result} combined odds.${missed}${short} Each one draws about ${averageFair}% of the time, so all ${picks.length} landing together is about 1 in ${Math.round(100 / build.winChance).toLocaleString('en')}. ${codeStatus}`;
+  }
+  if (build.sport === 'nba' && build.legsRequested) {
+    return `I built a ${picks.length}-game NBA slip ${dateRange} at ${result} combined odds, about ${build.winChance}% to win.${build.gamesNotOpen ? ` ${build.gamesNotOpen} more game(s) are not open on SportyBet yet.` : ''} ${codeStatus} Check every leg and current price before placing anything.`;
   }
   if (build.legsRequested) {
     const got = picks.length;
@@ -2582,7 +2610,7 @@ async function handleAsk(request, env) {
       sport:
         COUNTED_MARKETS[buildRequest.marketPreference] || buildRequest.marketPreference === 'draw'
           ? 'football'
-          : buildSport,
+          : buildRequest.sport || buildSport,
       day:
         buildRequest.startDay ||
         (/\btomorrow\b/i.test(question)
@@ -4062,9 +4090,21 @@ async function recordSlipShare(env, picks) {
 /** The card only needs the settled record per market, and it asks on every
  * render. Serve that from a cache that never settles anything: one Redis GET
  * after the first build of the window, one in-process read after that. */
-const MARKETS_CACHE_KEY = 'sport-analyst:cache:markets:v3';
+const MARKETS_CACHE_KEY = 'sport-analyst:cache:markets:v4';
 const MARKETS_MEMO_MS = 60_000;
 const MARKETS_REDIS_SECONDS = 600;
+
+/** Points each bet type's settled results move it up or down the order, by
+ * bet type. Empty until a type has enough matches and a clear gap. */
+async function resultPoints(env) {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), 4000);
+  });
+  const record = await Promise.race([ledgerMarkets(env).catch(() => null), late]);
+  clearTimeout(timer);
+  return new Map((record?.learning || []).filter((row) => row.points).map((row) => [row.key, row.points]));
+}
 
 async function ledgerMarkets(env) {
   const memoHit = memoGet('ledger:markets');
@@ -4082,6 +4122,7 @@ async function ledgerMarkets(env) {
   const rows = await ledger.rows();
   const payload = {
     markets: marketRecord(rows, 60),
+    learning: resultAdjustments(rows),
     settled: rows.filter((row) => row.result === 'won' || row.result === 'lost').length,
     generatedAt: new Date().toISOString(),
   };
@@ -6322,6 +6363,7 @@ function pickForTarget(
       const family = row.marketFamily || 'other';
       const score =
         row.fair +
+        (row.resultPoints || 0) +
         (row.marketRole === 'core' ? 1 : 0) +
         (usedFamilies.has(family) ? 0 : 10) +
         (row.leaguePriority === 0 ? 3 : 0);
@@ -6820,6 +6862,13 @@ async function buildAcrossSports({
   const primary = await collectMultiSportCandidates(env, primaryKeys, bookable, marketPreference, 0);
   let pool = primary.pool;
   let candidates = primary.candidates;
+  if (allSports) {
+    // SportyBet's own NBA prices can go on a code; ESPN's cannot.
+    const native = await nbaCandidates(startDay, endDay).catch(() => null);
+    if (native?.rows.length) {
+      candidates = [...candidates.filter((row) => !String(row.eventId).startsWith('espn:nba:')), ...native.rows];
+    }
+  }
   let best = chooseBuildShortlist(candidates, target, allSports ? 2 : 1);
 
   if (allSports && (!best || best.combined < target)) {
@@ -6894,7 +6943,7 @@ async function buildAcrossSports({
   let bookingCode = null;
   let bookingCodeMessage =
     'No native SportyBet code was created: the selected sports and markets are not all verified as SportyBet-bookable.';
-  if (singleSport && picked.every((row) => row.sportySelection)) {
+  if (picked.every((row) => row.sportySelection)) {
     try {
       bookingCode = await createSportyBetBookingCode(picked.map((row) => row.sportySelection));
       bookingCodeMessage = 'Native SportyBet booking code created.';
@@ -7231,6 +7280,10 @@ async function handleBuild(request, env) {
     if (buildSport !== 'all' && !['nba', 'nfl', 'mlb', 'nhl'].includes(buildSport)) {
       return json({ error: `Unsupported build sport "${requestedSport}"` }, 400);
     }
+    if (buildSport === 'nba') {
+      const nba = await buildNbaSlip({ startDay, endDay, target, legs, excludedEventIds });
+      if (nba) return json(nba.body, nba.status);
+    }
     return buildAcrossSports({
       env,
       target,
@@ -7273,6 +7326,220 @@ async function handleBuild(request, env) {
   });
 
   return json(football.body, football.status);
+}
+
+/* ---------------------------------------------- NBA on SportyBet's prices */
+
+const ESPN_NBA = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
+
+async function espnNba(path, ttlMs) {
+  const cacheKey = `nba:${path}`;
+  const held = memoGet(cacheKey);
+  if (held) return held;
+  const res = await fetchWithTimeout(`${ESPN_NBA}/${path}`, { headers: { accept: 'application/json' } });
+  if (!res.ok) throw new Error(`ESPN NBA ${res.status}`);
+  const payload = await res.json();
+  memoSet(cacheKey, payload, ttlMs);
+  return payload;
+}
+
+/** ESPN's NBA games for a run of Lagos days. A night in the US falls on the
+ * next Lagos morning, so its schedule starts a day earlier. */
+async function nbaSchedule(startDay, endDay) {
+  const days = [];
+  for (let day = addIsoDays(startDay, -1); day <= endDay && days.length < 9; day = addIsoDays(day, 1)) days.push(day);
+  const loaded = await mapLimit(days, 4, (day) =>
+    espnNba(`scoreboard?dates=${day.replaceAll('-', '')}`, 5 * 60_000).catch((error) => {
+      logError('NBA schedule failed:', error);
+      return null;
+    }),
+  );
+  return { games: loaded.flatMap((payload) => readNbaGames(payload)), complete: loaded.every(Boolean) };
+}
+
+/** NBA games SportyBet has on sale now. */
+async function sportyNbaGames(hours) {
+  const raws = await fetchSportyUpcoming({
+    sportId: 'sr:sport:2',
+    marketId: '219,223',
+    timeline: String(Math.min(Math.max(hours, 1), 168)),
+  });
+  return raws.filter(
+    (raw) => raw.sport?.category?.tournament?.name === 'NBA' && Number(raw.estimateStartTime) > Date.now() + 5 * 60_000,
+  );
+}
+
+const NBA_MORNING_MS = 8 * 60 * 60_000;
+const lagosMidnight = (day) => Date.parse(`${day}T00:00:00Z`) - LAGOS_OFFSET_MS;
+
+/** Checked picks for every NBA game on sale. "Tonight" in Lagos runs into the
+ * next morning, so a day's games are those before 8am the day after. */
+async function nbaCandidates(startDay, endDay) {
+  const from = startDay === lagosDay() ? Date.now() : lagosMidnight(startDay) + NBA_MORNING_MS;
+  const to = lagosMidnight(endDay) + 86_400_000 + NBA_MORNING_MS;
+  const [raws, schedule, injuries] = await Promise.all([
+    sportyNbaGames(Math.ceil((to - Date.now()) / 3_600_000)),
+    nbaSchedule(startDay, addIsoDays(endDay, 1)),
+    espnNba('injuries', 15 * 60_000)
+      .then(readNbaInjuries)
+      .catch((error) => {
+        logError('NBA injuries failed:', error);
+        return null;
+      }),
+  ]);
+  const within = (ms) => ms >= from && ms < to;
+  const games = raws.filter((raw) => within(Number(raw.estimateStartTime)));
+  const rows = games.flatMap((raw) => {
+    const start = new Date(Number(raw.estimateStartTime)).toISOString();
+    const second =
+      findNbaGame(schedule.games, { home: raw.homeTeamName, away: raw.awayTeamName, start })?.second || null;
+    const missing = (name) => (injuries ? injuries(name).slice(0, 6) : []);
+    const news = injuries
+      ? {
+          checked: true,
+          source: 'ESPN',
+          url: 'https://www.espn.com/nba/injuries',
+          home: missing(raw.homeTeamName),
+          away: missing(raw.awayTeamName),
+          against: false,
+        }
+      : { checked: false, reason: 'The injury list could not be read.' };
+    return nbaOptions(raw, second).map((option) => ({
+      event: `${raw.homeTeamName} vs ${raw.awayTeamName}`,
+      eventId: `sporty:${raw.eventId}`,
+      league: 'NBA',
+      kickoff: start,
+      market: option.market,
+      pick: option.pick,
+      price: option.odds,
+      fair: Number((option.chance * 100).toFixed(1)),
+      probabilityType: second ? `lowest of SportyBet and ${second.book}` : 'SportyBet price only',
+      marketRole: 'core',
+      marketFamily: option.sportySelection.marketId === '219' ? 'result' : 'handicap',
+      source: 'sportybet',
+      sport: 'basketball',
+      sportLabel: BUILD_SPORT_LABELS.basketball || 'NBA',
+      leaguePriority: 0,
+      bookmakerCount: second ? 2 : 1,
+      sportySelection: option.sportySelection,
+      news,
+    }));
+  });
+  return {
+    rows,
+    games: games.length,
+    compared: new Set(rows.filter((row) => row.bookmakerCount > 1).map((row) => row.eventId)).size,
+    scheduled: schedule.games.filter((game) => game.state === 'pre' && within(Date.parse(game.start))).length,
+  };
+}
+
+/** An NBA slip with its own SportyBet code. Null when SportyBet has no NBA
+ * game open, so the caller can fall back to other bookmakers' prices. */
+async function buildNbaSlip({ startDay, endDay, target, legs, excludedEventIds }) {
+  let found;
+  try {
+    found = await nbaCandidates(startDay, endDay);
+  } catch (error) {
+    logError('NBA prices failed:', error);
+    return null;
+  }
+  if (!found.games) return null;
+  const allowed = found.rows.filter((row) => !excludedEventIds.has(row.eventId));
+  const wanted = Math.min(legs || MAX_BUILD_LEGS, MAX_BUILD_LEGS);
+  const choose = (rows) => {
+    if (!legs) return chooseBuildShortlist(rows, target, 1)?.picked || [];
+    const best = new Map();
+    // The likeliest pick from each game, then the likeliest games.
+    for (const row of rows)
+      if (!best.has(row.eventId) || row.fair > best.get(row.eventId).fair) best.set(row.eventId, row);
+    return [...best.values()].sort((a, b) => b.fair - a.fair).slice(0, wanted);
+  };
+  // Games a second bookmaker has priced come first; the rest only fill in.
+  const compared = allowed.filter((row) => row.bookmakerCount > 1);
+  const multiply = (rows) => rows.reduce((total, row) => total * row.price, 1);
+  let picked = choose(compared);
+  if (legs ? picked.length < wanted : multiply(picked) < target) {
+    const used = new Set(picked.map((row) => row.eventId));
+    picked = legs
+      ? [...picked, ...choose(allowed.filter((row) => !used.has(row.eventId)))].slice(0, wanted)
+      : choose(allowed);
+  }
+  if (!picked.length) {
+    return {
+      status: 404,
+      body: {
+        error: `SportyBet has ${found.games} NBA game(s) open, but none has a pick that passes the checks: at least 55% likely, and close to what a second bookmaker says.`,
+      },
+    };
+  }
+  picked.sort((a, b) => a.kickoff.localeCompare(b.kickoff));
+  const combined = multiply(picked);
+  let bookingCode = null;
+  let bookingCodeMessage = 'Native SportyBet booking code created.';
+  try {
+    bookingCode = await createSportyBetBookingCode(picked.map((row) => row.sportySelection));
+  } catch (error) {
+    logError('NBA slip booking failed:', error);
+    bookingCodeMessage = String(error?.message || 'SportyBet could not create the booking code.');
+  }
+  const worth = slipWorth(
+    picked.map((row) => ({ odds: row.price, chance: row.fair / 100, sportId: 'sr:sport:2' })),
+    await sportyBonusPlan(),
+  );
+  const alone = picked.filter((row) => row.bookmakerCount < 2).length;
+  const closed = Math.max(0, found.scheduled - found.games);
+  return {
+    status: 200,
+    body: {
+      worth: worthNumbers(worth, 100),
+      newsChecked: picked.filter((row) => row.news.checked).length,
+      target: legs ? Number(combined.toFixed(2)) : target,
+      legsRequested: legs || null,
+      marketPreference: 'any',
+      profile: 'accuracy',
+      sport: 'nba',
+      sportLabel: 'NBA',
+      reachedTarget: legs ? picked.length >= wanted : combined >= target,
+      winChance: Number((worth.chance * 100).toPrecision(3)),
+      day: startDay === endDay ? startDay : null,
+      startDay,
+      endDay,
+      combined: Number(combined.toFixed(2)),
+      picks: picked,
+      considered: found.rows.length,
+      fixtures: found.games,
+      bookingCode,
+      bookingCodeMessage,
+      gamesNotOpen: closed,
+      note: `SportyBet's own NBA prices, each compared with a second bookmaker and using the lower chance.${alone ? ` ${alone} pick(s) had no second price yet, so they rest on SportyBet alone.` : ''}${closed ? ` ${closed} more NBA game(s) in this window are not open on SportyBet yet.` : ''} Recent form is not used: it is already in the price. NBA picks are not scored in the track record yet.`,
+    },
+  };
+}
+
+/** Which scheduled NBA games SportyBet has opened. */
+async function handleGamesOpen() {
+  const startDay = lagosDay();
+  const endDay = addIsoDays(startDay, 2);
+  try {
+    const [raws, schedule] = await Promise.all([sportyNbaGames(80), nbaSchedule(startDay, endDay)]);
+    const open = raws.map((raw) => ({
+      home: raw.homeTeamName,
+      away: raw.awayTeamName,
+      start: new Date(Number(raw.estimateStartTime)).toISOString(),
+    }));
+    const games = schedule.games
+      .filter((game) => game.state === 'pre' && Date.parse(game.start) > Date.now() + 5 * 60_000)
+      .map(({ home, away, start }) => ({
+        event: `${home} vs ${away}`,
+        start,
+        open: Boolean(findNbaGame(open, { home, away, start })),
+      }))
+      .sort((a, b) => a.start.localeCompare(b.start));
+    return json({ sport: 'NBA', games, open: games.filter((game) => game.open).length, complete: schedule.complete });
+  } catch (error) {
+    logError('Games-open check failed:', error);
+    return json({ error: 'The NBA schedule could not be checked. Try again shortly.' }, 502);
+  }
 }
 
 /* ------------------------------------------------------------ draw finder */
@@ -8231,6 +8498,10 @@ async function buildFootballSlip({
     return kept.length ? kept : rows;
   };
   candidates = withoutDepleted(await withTeamNews(env, candidates));
+  const learned = freeChoice ? await resultPoints(env) : new Map();
+  if (learned.size) {
+    candidates = candidates.map((row) => ({ ...row, resultPoints: learned.get(marketKey(row.market)) || 0 }));
+  }
   // Walk the plausible leg counts and take the fewest that reach the target
   // while every leg still clears the quality floor, so a 5-odds ask is a short
   // slip rather than eight 1.20s. If no count clears the floor, fall back to
@@ -8596,6 +8867,7 @@ async function buildFootballSlip({
     reachedTarget,
     riskyFallback,
     winChance: Number((winChance * 100).toFixed(2)),
+    learnedFrom: [...learned.keys()],
     day: startDay === endDay ? startDay : null,
     startDay,
     endDay,
@@ -10678,6 +10950,7 @@ async function route(request, env) {
   if (pathname === '/api/build' && request.method === 'POST') return handleBuild(request, env);
   if (pathname === '/api/plan' && request.method === 'POST') return handlePlan(request, env);
   if (pathname === '/api/plan/code' && request.method === 'POST') return handlePlanCode(request, env);
+  if (pathname === '/api/games-open' && request.method === 'GET') return handleGamesOpen();
   if (pathname === '/api/slips/check' && request.method === 'POST') return handleSlipsCheck(request, env);
   if (pathname === '/api/card-results' && request.method === 'POST') return handleCardResults(request, env);
   if (pathname === '/api/rebuild' && request.method === 'POST') return handleRebuild(request);
