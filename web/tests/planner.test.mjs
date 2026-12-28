@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { lagosDay } from '../worker.js';
+import worker, { forgetSportyLists, lagosDay } from '../worker.js';
+
+test.beforeEach(forgetSportyLists);
 
 const KICKOFF = Date.now() + 26 * 3_600_000;
 const GAMES = 40;

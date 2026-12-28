@@ -91,6 +91,11 @@ permission to invent a referee, an injury, a line-up or a price.
 - **Team news covers the bigger leagues only.** Picks from other leagues say
   that no source covers them. Referees are not published pre-match, so bookings
   markets are not leaned on without one.
+- **SportyBet limits requests** (code 19411, sent with status 200). The planner,
+  draw finder and NBA pages share one saved list, refreshed every five minutes.
+  When SportyBet says stop, requests pause for 30 seconds and a list up to 45
+  minutes old is used. Past results for the draw finder are collected by the
+  daily job, a few days a night, so that background fills in over about a week.
 - **My slips checks only while the page is open**, and each time you come back.
   Nothing reaches a phone while the site is closed.
 - **The weekly limit is a reminder.** It counts the bets in My record, stops new
