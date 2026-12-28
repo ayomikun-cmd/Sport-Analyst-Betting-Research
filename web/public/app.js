@@ -997,7 +997,7 @@ function buildLegRow(pick, build = null) {
 function legNotesHtml(pick) {
   const lines = (pick.why || []).map((line) => escapeHtml(line));
   if (pick.news?.checked) {
-    const names = newsNames(pick.news);
+    const names = newsNames(pick.news, pick.event);
     lines.push(
       `${names ? `Missing or doubtful: ${escapeHtml(names)}` : 'No absences listed'} (${escapeHtml(pick.news.source)})`,
     );

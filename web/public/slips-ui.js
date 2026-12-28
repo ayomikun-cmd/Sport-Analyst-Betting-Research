@@ -120,18 +120,18 @@ const PLAN_NAMES = {
   smaller: ['A tenth of the win', 'What a smaller win does to your chances.'],
 };
 
-function newsLine(news) {
+function newsLine({ news, event }) {
   if (!news) return '';
   if (!news.checked) return `<p class="slip-news">${escapeHtml(news.reason || 'Team news was not checked.')}</p>`;
-  const names = newsNames(news);
-  return `<p class="slip-news">${names ? `Missing or doubtful: ${escapeHtml(names)}` : 'No absences listed.'} <a href="${escapeHtml(news.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(news.source)}</a></p>`;
+  const names = newsNames(news, event);
+  return `<p class="slip-news">${names ? `Missing or doubtful: ${escapeHtml(names)}` : 'No absences listed'} · <a href="${escapeHtml(news.url)}" target="_blank" rel="noopener noreferrer">Source</a></p>`;
 }
 
 function planPickHtml(pick) {
   return `<li class="edit-leg">
     <div class="edit-match"><b>${escapeHtml(pick.event)}</b><span>${escapeHtml(pick.league)} · ${escapeHtml(when(pick.kickoff))}</span></div>
     <div class="edit-pick"><span>${escapeHtml(pick.label)}<small>${Math.round(pick.fair)}% likely</small></span><span class="edit-price">${odds(pick.price)}</span></div>
-    ${newsLine(pick.news)}
+    ${newsLine(pick)}
   </li>`;
 }
 
@@ -148,7 +148,7 @@ function codeHtml({ code, url }) {
 
 function planSlipHtml(slip, index) {
   const [name, about] = PLAN_NAMES[slip.id] || [slip.id, ''];
-  const bonus = slip.bonusPays ? `, ${naira(slip.bonusPays)} of it SportyBet's win bonus` : '';
+  const bonus = slip.bonusPays ? ` ${naira(slip.bonusPays)} of the payout is SportyBet's win bonus.` : '';
   return `<article class="panel plan-slip">
     <h3>${escapeHtml(name)}</h3>
     <p class="hint">${escapeHtml(about)}</p>
@@ -158,7 +158,7 @@ function planSlipHtml(slip, index) {
       <div><b>${slip.legs}</b><span>games</span></div>
       <div><b>${naira(slip.worth)}</b><span>what ₦100 is worth</span></div>
     </div>
-    <p class="hint">Total odds ${odds(slip.odds)}${escapeHtml(bonus)}.</p>
+    <p class="hint">Total odds ${odds(slip.odds)}.${escapeHtml(bonus)}</p>
     ${slip.booked ? codeHtml(slip.booked) : `<button class="btn btn-red btn-sm" type="button" data-book-plan="${index}">Get the code</button>`}
     <details class="edit-left"${slip.open ? ' open' : ''}><summary>See the ${plural(slip.legs, 'game')}</summary><ul class="edit-legs">${slip.picks.map(planPickHtml).join('')}</ul></details>
   </article>`;
@@ -175,7 +175,7 @@ function renderPlan() {
     ? 'Every game has team news: picks that rely on a side missing several regulars were left out.'
     : 'Some games are in leagues with no team news source; those say so.';
   out.innerHTML = `${intro}<div class="plan-slips">${plan.slips.map(planSlipHtml).join('')}</div>
-    <p class="hint">Chances come from SportyBet's own prices with its cut taken out. "What ₦100 is worth" is the average you would get back for each ₦100 over many bets like this one, so it is always under ₦100. ${checked}${plan.bonusRead ? '' : " SportyBet's win bonus could not be read, so it is left out."}</p>`;
+    <p class="hint">Chances come from SportyBet's own prices with its cut taken out. "What ₦100 is worth" is the average you would get back for each ₦100 over many bets like this one. ${checked}${plan.bonusRead ? '' : " SportyBet's win bonus could not be read, so it is left out."}</p>`;
 }
 
 async function runPlan(request) {
@@ -327,8 +327,8 @@ function renderGames() {
   if (!games) return;
   const waiting = games.games.length - games.open;
   out.textContent = games.games.length
-    ? `SportyBet has opened ${games.open} of the ${plural(games.games.length, 'NBA game')} in the next two days.${waiting ? ` ${waiting} still to come.` : ''}`
-    : 'No NBA games in the next two days.';
+    ? `SportyBet has opened ${games.open} of the ${plural(games.games.length, 'NBA game')} in the next three days.${waiting ? ` ${waiting} still to come.` : ''}`
+    : 'No NBA games in the next three days.';
 }
 
 function renderSlips() {

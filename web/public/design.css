@@ -340,6 +340,9 @@ main.wrap { padding-top: 10px; }
   padding-bottom: 14px;
   border-bottom: 1px solid var(--line-soft);
 }
+@media (max-width: 1000px) {
+  .ask-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .ask-field { min-width: 0; }
 .ask-field .label {
   display: block;
@@ -677,7 +680,15 @@ article.fx[data-reveal]:nth-child(3n + 2), article.fx[data-reveal]:nth-child(3n)
 .plan-slip .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .slip-news { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .slip-news a { color: inherit; }
+.plan-slip .hint { margin: 0 0 10px; }
+.plan-slip .stat-row { margin-bottom: 10px; }
+.plan-slip .stat-row b { font-size: 17px; white-space: nowrap; }
+.edit-left .edit-legs { margin: 12px 0 0; gap: 0; }
+.edit-left .edit-legs .edit-leg { display: grid; gap: 5px; }
+.edit-left .edit-legs .edit-pick > span { color: var(--text); }
+#plan-out > .hint { margin: 14px 0 0; }
 #slips .panel { margin-top: 14px; }
+#slips .panel > .hint { margin: 10px 0; }
 #slips-form .input { flex: 1 1 200px; }
 .slip-list, .slip-shared { display: grid; margin: 0; padding: 0; list-style: none; }
 .slip-row { display: grid; gap: 8px; padding: 14px 0; border-bottom: 1px solid var(--line); }
@@ -739,7 +750,7 @@ article.fx[data-reveal]:nth-child(3n + 2), article.fx[data-reveal]:nth-child(3n)
 .edit-tally { color: var(--muted); font-family: var(--mono); font-size: 12px; }
 
 @media (max-width: 880px) {
-  .mobile-nav { grid-template-columns: repeat(6, 1fr); }
+  .mobile-nav { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
   #edit-form > .btn, #plan-form > .btn { width: 100%; justify-self: stretch; }

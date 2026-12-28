@@ -73,7 +73,8 @@ test('days are Lagos days', () => {
 
 test('absences read as home, then away', () => {
   const news = { checked: true, home: [out('A'), out('B', 'doubt'), out('C'), out('D')], away: [] };
-  assert.equal(newsNames(news), 'A, B (doubt), C +1 / none');
+  assert.equal(newsNames(news, 'Hull vs Leeds'), 'Hull: A, B (doubt), C +1');
+  assert.equal(newsNames({ ...news, away: [out('E')] }, 'Hull vs Leeds'), 'Hull: A, B (doubt), C +1; Leeds: E');
   assert.equal(newsNames({ checked: true, home: [], away: [] }), '');
   assert.equal(newsNames({ checked: false }), '');
 });

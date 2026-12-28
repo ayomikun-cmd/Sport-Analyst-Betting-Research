@@ -75,8 +75,9 @@ export function slipChanges(before, slip) {
   return changes;
 }
 
-/** "Saka, Rice +2 / Palmer": who is missing, home then away. */
-export function newsNames(news) {
+/** "Arsenal: Saka, Rice +2; Chelsea: Palmer": who is missing, side by side. */
+export function newsNames(news, event = '') {
+  const [homeName = 'Home', awayName = 'Away'] = String(event).split(' vs ').filter(Boolean);
   const side = (players = []) => {
     const names = players
       .slice(0, 3)
@@ -84,7 +85,13 @@ export function newsNames(news) {
     return `${names.join(', ')}${players.length > 3 ? ` +${players.length - 3}` : ''}`;
   };
   if (!news?.checked || !(news.home?.length || news.away?.length)) return '';
-  return `${side(news.home) || 'none'} / ${side(news.away) || 'none'}`;
+  return [
+    [homeName, side(news.home)],
+    [awayName, side(news.away)],
+  ]
+    .filter(([, names]) => names)
+    .map(([team, names]) => `${team}: ${names}`)
+    .join('; ');
 }
 
 /** Money staked since Monday, from the bets in My record. */
