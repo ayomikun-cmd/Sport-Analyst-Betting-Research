@@ -1,0 +1,29 @@
+{
+  "note": "Slips built for the chat that are added to the builder track record (Upstash ledger) by scripts/import-slip-history.mjs before their first kickoff.",
+  "slips": [
+    {
+      "code": "P9HCQ0",
+      "added": "2026-12-28",
+      "legs": 50,
+      "combined": 15949.75,
+      "marketPreference": "three-in-a-row-no",
+      "note": "Merged from SYYA94 (40 legs) and WVQXY6 (10 legs)."
+    },
+    {
+      "code": "SVW9QT",
+      "added": "2026-12-28",
+      "legs": 50,
+      "combined": 3367.42,
+      "marketPreference": "three-in-a-row-no",
+      "note": "Updated 50-game slip: any-team No, no two big clubs, Serie A and La Liga small clubs, quiet big clubs such as Tottenham."
+    },
+    {
+      "code": "UTCDGF",
+      "added": "2026-12-28",
+      "legs": 50,
+      "combined": 3452.31,
+      "marketPreference": "three-in-a-row-no",
+      "note": "Same 50-game streak slip with virtual and Simulated Reality League games left out."
+    }
+  ]
+}

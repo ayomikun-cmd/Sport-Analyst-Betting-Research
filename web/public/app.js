@@ -1008,7 +1008,7 @@ function legNotesHtml(pick) {
 function worthHtml(build) {
   if (!build.worth?.worth) return '';
   const bonus = build.worth.bonusPays
-    ? ` SportyBet's win bonus adds about ${money(build.worth.bonusPays)} per ₦100.`
+    ? ` If it wins, SportyBet's bonus adds about ${money(build.worth.bonusPays)} for every ₦100 staked.`
     : '';
   return `<p class="hint">₦100 on this slip is worth about ${money(build.worth.worth)} once SportyBet's cut on each game is counted.${bonus}</p>`;
 }
@@ -2224,7 +2224,17 @@ function bind() {
 
 /* --------------------------------------------------------------- ledger */
 
-function ledgerHtml(data) {
+/** Whether settled results are changing the order picks are tried in. */
+function learningHtml(rows) {
+  if (!rows?.length) return '';
+  const moved = rows.filter((row) => row.points);
+  const text = moved.length
+    ? `Results are changing the picks: ${moved.map((row) => `${escapeHtml(row.key)} ${row.points > 0 ? 'moved up' : 'moved down'} after ${row.matches} matches`).join(', ')}.`
+    : 'Results are not changing the picks yet. A bet type needs 100 settled matches and a gap from its price that is too big to be luck, and none has both.';
+  return `<p class="hint">${text}</p>`;
+}
+
+function ledgerHtml(data, learning) {
   const { slips, legs, picked } = data;
   const ratio = (n) => (n === null || n === undefined ? '—' : pct(n));
   const num = (n, places = 3) => (n === null || n === undefined ? '—' : Number(n).toFixed(places));
@@ -2247,7 +2257,7 @@ function ledgerHtml(data) {
     : '';
   const pending = legs.pending ? ` ${legs.pending} option(s) still waiting for results.` : '';
   const form = legs.logged ? ` Form and head-to-head found for ${legs.withForm ?? 0} of ${legs.logged}.` : '';
-  return `${stats}${table}<p class="hint">${escapeHtml(data.note)}${pending}${form}</p>`;
+  return `${stats}${table}<p class="hint">${escapeHtml(data.note)}${pending}${form}</p>${learningHtml(learning)}`;
 }
 
 /** A shared link opens the exact priced snapshot that was shared, read-only:
@@ -2289,7 +2299,8 @@ function initLedger() {
     if (loaded) return;
     loaded = true;
     try {
-      body.innerHTML = ledgerHtml(await api('/api/ledger'));
+      const [record, markets] = await Promise.all([api('/api/ledger'), api('/api/ledger/markets').catch(() => null)]);
+      body.innerHTML = ledgerHtml(record, markets?.learning);
     } catch (error) {
       body.innerHTML = `<p class="hint">${escapeHtml(error.message)}</p>`;
     }

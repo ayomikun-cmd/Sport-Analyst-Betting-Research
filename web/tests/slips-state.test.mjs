@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dayWindow, newsNames, slipChanges, slipSnapshot, spentThisWeek, storedSlips } from '../public/slips-state.js';
+import {
+  dayWindow,
+  filledSnapshot,
+  newsNames,
+  slipChanges,
+  slipSnapshot,
+  spentThisWeek,
+  storedSlips,
+} from '../public/slips-state.js';
 import { parseAskConversations, serializeAskConversations } from '../public/ui-behavior.js';
 
 const out = (name, status = 'out') => ({ name, status });
@@ -106,4 +114,17 @@ test('a saved conversation keeps the reasons, the news and the value of a slip',
   assert.equal(kept.picks[0].news.home[0].name, 'A');
   assert.equal(kept.picks[0].news.url, '');
   assert.equal(kept.worth.worth, 78.3);
+});
+
+test('news that failed to load at first becomes the starting point, not a change', () => {
+  const before = slipSnapshot({ legs: [leg('1', { news: { checked: false } })] });
+  const depleted = { checked: true, home: [out('A')], away: [], against: true };
+  const start = filledSnapshot(before, { legs: [leg('1', { news: depleted, price: 2 })] });
+  assert.equal(start['1'].price, 1.5, 'the saved price stays');
+  assert.deepEqual(slipChanges(start, { legs: [leg('1', { news: depleted })] }), []);
+  const later = { legs: [leg('1', { news: { ...depleted, home: [out('A'), out('B')] } })] };
+  assert.deepEqual(
+    slipChanges(filledSnapshot(start, later), later).map((change) => change.id),
+    ['1:out:B'],
+  );
 });

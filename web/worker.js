@@ -15,6 +15,7 @@
  *   POST /api/plan                   slips for a stake and the amount wanted, or for a code's payout
  *   POST /api/plan/code              book one planned slip
  *   POST /api/slips/check            open slips side by side: worth, shared matches, prices, team news
+ *   GET  /api/games-open             NBA games in the next days, and whether SportyBet sells them yet
  *   POST /api/settle                 settle a logged bet from its SportyBet code's results
  *   *                                static assets from ./public
  *
@@ -466,6 +467,15 @@ function normaliseSportyEvent(raw, key, label = null) {
     market: analyseBooks(books, true),
   };
 }
+
+/** SportyBet's Simulated Reality League and virtual feeds list computer-played
+ * matches beside real fixtures. The builder leaves them out: they are not real
+ * games and their prices do not follow real team form. */
+const VIRTUAL_GAME = /\b(simulated reality|srl|virtual|esports?|e-sports?|cyber)\b/i;
+export const isVirtualGame = (event) => VIRTUAL_GAME.test(`${event?.leagueLabel || ''} ${event?.name || ''}`);
+
+const isVirtualRow = (raw, league) =>
+  isVirtualGame({ leagueLabel: league, name: `${raw.homeTeamName} vs ${raw.awayTeamName}` });
 
 const UPCOMING_PAGE = 100;
 const UPCOMING_MAX_PAGES = 8;
@@ -7616,7 +7626,7 @@ async function drawPool(startDay, endDay) {
     const category = raw.sport?.category;
     const league = [category?.name, category?.tournament?.name].filter(Boolean).join(' · ');
     // Small leagues stay in: that is where draws are priced likeliest.
-    if (THIN_COMPETITION.test(league)) continue;
+    if (THIN_COMPETITION.test(league) || isVirtualRow(raw, league)) continue;
     const option = drawOption(raw, league);
     if (option) options.push(option);
   }
@@ -7896,7 +7906,7 @@ async function planPool(env, startDay, endDay) {
     if (!(kickoff > soon) || lagosDay(kickoff) < startDay || lagosDay(kickoff) > endDay) continue;
     const category = raw.sport?.category;
     const league = [category?.name, category?.tournament?.name].filter(Boolean).join(' · ');
-    if (THIN_COMPETITION.test(league) || /\bamateur\b/i.test(league)) continue;
+    if (THIN_COMPETITION.test(league) || isVirtualRow(raw, league)) continue;
     const options = planOptions(raw, { league });
     if (options.length) games.push({ league, options });
   }
@@ -8259,6 +8269,7 @@ async function buildFootballSlip({
   const pool = [...byId.values()].filter(
     (event) =>
       leagueMatches(event) &&
+      !isVirtualGame(event) &&
       !excludedEventIds.has(String(event.id)) &&
       !excludedEventIds.has(String(event.id).replace(/^sporty:/, '')),
   );
@@ -8385,6 +8396,7 @@ async function buildFootballSlip({
         (row) =>
           Number.isFinite(row.fair) &&
           Date.parse(row.start) > soon &&
+          !isVirtualGame(row) &&
           !excludedEventIds.has(row.id) &&
           !excludedEventIds.has(String(row.id).replace(/^sporty:/, '')) &&
           leagueMatches({ ...row, league: null }),

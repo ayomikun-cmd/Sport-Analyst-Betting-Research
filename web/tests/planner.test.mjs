@@ -5,14 +5,20 @@ import worker, { lagosDay } from '../worker.js';
 const KICKOFF = Date.now() + 26 * 3_600_000;
 const GAMES = 40;
 const outcome = (id, odds, desc) => ({ id, odds, desc, isActive: 1, probability: String(0.96 / Number(odds)) });
-const raw = (index) => ({
+const raw = (index, virtual = false) => ({
   eventId: `sr:match:${100 + index}`,
   homeTeamName: `Home ${index}`,
   awayTeamName: `Away ${index}`,
   estimateStartTime: KICKOFF,
   sport: {
     id: 'sr:sport:1',
-    category: { name: 'Testland', tournament: { id: 'sr:tournament:9', name: index === 39 ? 'Women Cup' : 'Cup' } },
+    category: {
+      name: 'Testland',
+      tournament: {
+        id: 'sr:tournament:9',
+        name: index === 39 ? 'Women Cup' : index === 0 && virtual ? 'Virtual Cup' : 'Cup',
+      },
+    },
   },
   markets: [
     {
@@ -28,13 +34,13 @@ const raw = (index) => ({
   ],
 });
 
-function mockSportyBet({ closed = [] } = {}) {
+function mockSportyBet({ closed = [], virtual = false } = {}) {
   const original = globalThis.fetch;
   const seen = { minted: [] };
   globalThis.fetch = async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input.url);
     if (url.pathname.endsWith('/pcUpcomingEvents')) {
-      const events = Array.from({ length: GAMES }, (_, index) => raw(index));
+      const events = Array.from({ length: GAMES }, (_, index) => raw(index, virtual));
       return Response.json({ data: { totalNum: GAMES, tournaments: [{ id: 'sr:tournament:9', events }] } });
     }
     if (url.pathname.endsWith('/eventResultList')) return Response.json({ data: { totalNum: 0, tournaments: [] } });
@@ -167,6 +173,26 @@ test('"best 5 likely teams to draw" books the five likeliest draws, replacing a 
     assert.equal(build.bookingCode.code, 'MADE01');
     assert.match(build.bookingCodeMessage, /closed 1 pick/);
     assert.match(data.answer, /likeliest to draw/);
+  } finally {
+    mock.restore();
+  }
+});
+
+test('computer-played games are never planned or picked to draw', async () => {
+  const mock = mockSportyBet({ virtual: true });
+  const later = lagosDay(KICKOFF + 86_400_000);
+  try {
+    const draws = await post('/api/ask', {
+      question: `give me the best 5 likely teams to draw from ${lagosDay()} to ${later}`,
+    });
+    // Game 0 is the likeliest draw on the list, and virtual here.
+    assert.deepEqual(
+      draws.data.build.picks.map((pick) => pick.eventId).sort(),
+      [1, 2, 3, 4, 5].map((n) => `sporty:sr:match:${100 + n}`),
+    );
+    const plan = await post('/api/plan', { stake: 100, win: 50_000, startDay: lagosDay(), endDay: later });
+    assert.equal(plan.status, 200, JSON.stringify(plan.data));
+    assert.equal(plan.data.games, 38);
   } finally {
     mock.restore();
   }

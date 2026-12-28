@@ -371,12 +371,6 @@ export function ledgerCsv(rows) {
 }
 
 /**
- * store: { getJson, setJson, addMember, members, append, list }
- * fetchResults(startMs, endMs, wantedIds) → SportyBet results-list events
- * fetchForm(fixture) → { home, away, h2h } as of kickoff, or null when the
- *   teams cannot be found
- */
-/**
  * Bet types whose settled results sit clearly away from their price. Options
  * on one match rise and fall together, so a match counts once per bet type.
  * A type needs 100 matches and a gap too wide to be luck across all the types
@@ -451,6 +445,12 @@ export function marketRecord(rows, limit = 40) {
     .slice(0, limit);
 }
 
+/**
+ * store: { getJson, setJson, addMember, members, append, list }
+ * fetchResults(startMs, endMs, wantedIds) → SportyBet results-list events
+ * fetchForm(fixture) → { home, away, h2h } as of kickoff, or null when the
+ *   teams cannot be found
+ */
 export function createLedger({
   store,
   fetchResults,

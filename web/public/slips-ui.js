@@ -1,6 +1,15 @@
 /* Sport Analyst — plan a slip from a stake, and keep an eye on open slips (client) */
 
-import { dayWindow, newsNames, slipChanges, slipSnapshot, spentThisWeek, storedSlips } from './slips-state.js';
+import {
+  MAX_SLIPS,
+  dayWindow,
+  filledSnapshot,
+  newsNames,
+  slipChanges,
+  slipSnapshot,
+  spentThisWeek,
+  storedSlips,
+} from './slips-state.js';
 import { normalizeRecords } from './record-store.js';
 
 const SLIPS_KEY = 'sa.slips';
@@ -93,7 +102,7 @@ function renderLimit() {
   const spent = weekSpent();
   out.textContent = limit
     ? spent >= limit
-      ? `You have used ${naira(spent)} of your ${naira(limit)} for this week. New codes are off until Monday, or until you change the limit.`
+      ? `You have used ${naira(spent)} of your ${naira(limit)} for this week. New codes from this planner are off until Monday, or until you change the limit.`
       : `${naira(spent)} of ${naira(limit)} used this week, going by the bets in My record.`
     : 'Optional. Counts the bets in My record from Monday to Sunday.';
 }
@@ -260,8 +269,17 @@ const loadSlips = () => storedSlips(read(SLIPS_KEY, []));
 /** Adds a code to the list without a fuss: used when this app makes one. */
 function trackSlip(code) {
   const clean = String(code || '').toUpperCase();
-  const slips = loadSlips();
+  let slips = loadSlips();
   if (!/^[A-Z0-9-]{4,24}$/.test(clean) || slips.some((row) => row.code === clean)) return;
+  // A full list gives up a finished slip, never one that is still open.
+  if (slips.length >= MAX_SLIPS) {
+    const done = [...slips].reverse().find((row) => ['won', 'lost'].includes(checks.get(row.code)?.status));
+    if (!done) {
+      toast(`My slips holds ${MAX_SLIPS}. Remove one to follow ${clean}.`);
+      return;
+    }
+    slips = slips.filter((row) => row !== done);
+  }
   write(SLIPS_KEY, storedSlips([{ code: clean, added: new Date().toISOString(), legs: null, told: [] }, ...slips]));
   renderSlips();
   checkSlips();
@@ -372,7 +390,7 @@ async function checkSlips() {
         const kept = loadSlips().map((slip) => {
           const check = found.get(slip.code);
           if (!check || check.error) return slip;
-          const before = slip.legs || slipSnapshot(check);
+          const before = slip.legs ? filledSnapshot(slip.legs, check) : slipSnapshot(check);
           check.changes = check.status === 'waiting' ? slipChanges(before, check) : [];
           const fresh = check.changes.filter((change) => !slip.told.includes(change.id));
           if (fresh.length) alerts.push({ code: slip.code, fresh });

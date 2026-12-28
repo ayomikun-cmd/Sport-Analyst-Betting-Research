@@ -38,6 +38,21 @@ export function slipSnapshot(slip) {
   );
 }
 
+/** Fills in what could not be read when the slip was saved, so news that was
+ * simply missing then is not reported as new. */
+export function filledSnapshot(before, slip) {
+  const now = slipSnapshot(slip);
+  return Object.fromEntries(
+    Object.entries(before).map(([eventId, saved]) => {
+      const read = now[eventId];
+      return [
+        eventId,
+        saved.absent || !read?.absent ? saved : { ...saved, absent: read.absent, against: read.against },
+      ];
+    }),
+  );
+}
+
 /** Changes on matches that have not started. Each has a stable id, so the same
  * change is announced once. */
 export function slipChanges(before, slip) {

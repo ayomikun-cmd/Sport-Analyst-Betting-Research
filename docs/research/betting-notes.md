@@ -1,7 +1,7 @@
 # Betting research notes
 
 What we have checked, with the evidence, so later slips and features start from
-it. Last updated 26 December 2026.
+it. Last updated 29 December 2026.
 
 ## Rules for building a slip
 
@@ -41,6 +41,32 @@ proven edge. Even at 34.5%, six draws in a row is about 1 in 590.
 
 Teams priced at 55-65% won 62.0% (271 cases) and at 65% or more won 81.4% (167).
 Teams priced at 45-55% won only 44.9% (472).
+
+## Finding draws
+
+Tested on 38,733 matches in 22 leagues, 2021 to 2026 (football-data.co.uk).
+
+- **The bookmaker's draw price is the best guide,** and it is right on average at
+  every level. The five likeliest a day by price drew 32% of the time against
+  31% expected.
+- **Recent draws add nothing.** Picking the teams with the most draws lately hit
+  26-27%, which is worse than going by price. A team's or league's draw rate did
+  not help either once the price was known.
+- So the lead in the table above did not hold on the larger set: close,
+  low-scoring games draw more often, and the price already says so.
+- The likeliest draws are mostly in small leagues: Egypt, Iraq, Algeria, Tanzania
+  and Gambia. The finder reads all of them and shows recent results only as
+  background.
+- Five likely draws together land about 1 time in 330.
+
+**Sources.** FotMob's terms forbid automated use, SofaScore refuses it, and
+Flashscore's robots file rules out its results pages, so none is used. Results
+come from SportyBet's own results list, which covers every league it sells.
+
+## NBA
+
+Recent form has no use (see above). Each pick is priced by SportyBet and
+DraftKings, the lower chance counts, and players listed out are shown.
 
 ## 3 goals in a row: No
 
@@ -96,6 +122,9 @@ Championship 80% (220 of 276), League One 79% (193 of 244), League Two 81%
   and announces two 6/6 wins (23 October and 25 December). Losing slips are not
   tallied there, so the win rate is unknown. Wins on X only are not counted.
 - Many posts carry bookmaker sign-up links.
+- Two codes from 28 December were checked: 3 of the 8 games with a result drew,
+  about what the prices expect, and both codes lost. Two results were not found.
+- Of 122 games on Bet9ja checked against SportyBet, the converter now carries 121.
 
 **What to reuse:** the type of match (close teams, low goal line, draw at about
 2.4 to 3.2). **What not to copy:** treating a 6/6 as proof the method pays.
@@ -118,4 +147,4 @@ to edit codes, 2,000 naira a day for researched picks.
 ## Ideas not built
 
 - Read Bet9ja codes in Tipsters, so a Bet9ja tipster gets a fair record.
-- A draw finder using the groups above, tracked on the scorecard from day one.
+- Making Bet9ja codes. They can be read, but not created.
