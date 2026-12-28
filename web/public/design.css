@@ -372,7 +372,7 @@ main.wrap { padding-top: 10px; }
   overflow-wrap: anywhere;
 }
 .ask-message:has(> .report-head) { white-space: normal; }
-.ask-message > .answer { white-space: pre-wrap; }
+.ask-message > .report-head { margin-top: 12px; }
 .ask-message .who {
   display: flex;
   align-items: center;

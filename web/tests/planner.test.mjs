@@ -165,6 +165,7 @@ test('"best 5 likely teams to draw" books the five likeliest draws, replacing a 
     assert.equal(build.marketPreference, 'draw');
     assert.equal(build.picks.length, 5);
     assert.ok(build.picks.every((pick) => pick.pick === 'Draw' && pick.why.length));
+    assert.ok(build.picks.every((pick) => Date.parse(pick.oddsUpdated) > 0));
     // Shorter price, likelier draw: games 0-5 without the closed 1.
     assert.deepEqual(
       build.picks.map((pick) => pick.eventId).sort(),
