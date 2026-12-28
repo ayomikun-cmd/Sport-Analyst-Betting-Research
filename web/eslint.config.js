@@ -23,6 +23,7 @@ export default [
       'push.js',
       'streak.js',
       'bonus.js',
+      'draws.js',
       'value.js',
       'team-news.js',
       'public/sw.js',

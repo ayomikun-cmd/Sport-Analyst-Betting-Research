@@ -52,6 +52,7 @@ import {
 } from './live.js';
 import { createPushHub } from './push.js';
 import { readBonusPlan } from './bonus.js';
+import { DRAW_LIMITS, drawOption, drawReasons, formBook, parseDrawAsk, rankDraws, resultRows } from './draws.js';
 import { createTeamNews, newsForPick, newsLeague } from './team-news.js';
 import {
   PLAN_LIMITS,
@@ -2033,6 +2034,17 @@ export function parseAskBuildRequest(question, { now = Date.now() } = {}) {
     };
   }
   const target = askOddsTarget(text);
+  const drawAsk = parseDrawAsk(text);
+  if (drawAsk) {
+    return {
+      ...(target >= 1.2 && target <= 5000 && !drawAsk.legs
+        ? { target }
+        : { target: 1.2, legs: drawAsk.legs || DRAW_LIMITS.legs }),
+      marketPreference: 'draw',
+      ...(askedChance ? { minChance: askedChance } : {}),
+      ...cardRange,
+    };
+  }
   if (!(target >= 1.2 && target <= 5000)) return null;
   // "safest 60 odds football slip for this weekend" is a build too: it carries
   // its own target and range without a verb. Requiring the range keeps
@@ -2293,6 +2305,11 @@ function askBuildAnswer(build, buildSport) {
       ? `The slip was split into ${splitCodes} verified SportyBet booking codes (one code holds ${MAX_SHARE_SELECTIONS} legs); no bet was placed.`
       : 'A verified SportyBet booking code is ready to review; no bet was placed.'
     : build.bookingCodeMessage || 'No verified bookmaker booking code was created.';
+  if (build.marketPreference === 'draw') {
+    const short = build.legsRequested > picks.length ? ` Only ${picks.length} draws were on sale for those days.` : '';
+    const missed = build.legsRequested || build.reachedTarget ? '' : ` That is short of your ${build.target} odds.`;
+    return `I looked at ${build.considered} matches and took the ${picks.length} likeliest to draw ${dateRange}: ${result} combined odds.${missed}${short} Each one draws about ${averageFair}% of the time, so all ${picks.length} landing together is about 1 in ${Math.round(100 / build.winChance).toLocaleString('en')}. ${codeStatus}`;
+  }
   if (build.legsRequested) {
     const got = picks.length;
     const marketName = build.marketLabel || 'Both Teams to Receive a Card';
@@ -2554,14 +2571,18 @@ async function handleAsk(request, env) {
   }
   // A card slip names its market, not a fixture: "both teams to receive a card"
   // must not be read as a team search.
-  if (buildRequest && (!fixtureQuery || buildRequest.legs || buildRequest.minChance) && !unsupportedBuildSport) {
+  const namesMarket = buildRequest?.legs || buildRequest?.minChance || buildRequest?.marketPreference === 'draw';
+  if (buildRequest && (!fixtureQuery || namesMarket) && !unsupportedBuildSport) {
     const result = await askBuildShortlist(request, env, {
       ...buildRequest,
       // Ask builds lead with the market's own probability: the punter asked for a
       // slip they can live with, not the longest shot the feed will carry.
       profile: buildRequest.profile || 'accuracy',
       // Counted markets are football markets, whatever the search scope says.
-      sport: COUNTED_MARKETS[buildRequest.marketPreference] ? 'football' : buildSport,
+      sport:
+        COUNTED_MARKETS[buildRequest.marketPreference] || buildRequest.marketPreference === 'draw'
+          ? 'football'
+          : buildSport,
       day:
         buildRequest.startDay ||
         (/\btomorrow\b/i.test(question)
@@ -2893,7 +2914,13 @@ async function handleTipsters(request, env, pathname) {
           return null;
         })
       : null;
-    return json({ ...(await service.refreshAll()), ledger: ledgerSettled, edits: editsSettled });
+    const drawsLogged = ledger
+      ? await logDailyDraws(env).catch((error) => {
+          logError('Daily draws failed:', error);
+          return null;
+        })
+      : null;
+    return json({ ...(await service.refreshAll()), ledger: ledgerSettled, edits: editsSettled, draws: drawsLogged });
   }
   if (request.method === 'GET' && !rest) return json({ tipsters: await service.list(), monthStart: monthStart() });
   if (request.method === 'GET') {
@@ -4890,7 +4917,12 @@ async function resolveBet9jaCode(code) {
   const payload = await res.json().catch(() => null);
   if (!res.ok || !payload) return { ok: false, message: `Bet9ja returned ${res.status}` };
   if (payload.R !== 'OK') {
-    return { ok: false, message: payload?.D?.ERROR_MESSAGE || 'Bet9ja could not read that booking code.' };
+    return {
+      ok: false,
+      message:
+        payload?.D?.ERROR_MESSAGE ||
+        'Bet9ja no longer has that booking code. It deletes a code once its games are over, so check the spelling or ask for a new one.',
+    };
   }
 
   const rows = payload?.D?.O || {};
@@ -5053,7 +5085,46 @@ function matchSportyFixture(events, leg) {
       best = event;
     }
   }
-  return bestScore >= 4.5 ? best : null;
+  if (bestScore >= 4.5) return best;
+  // One side agrees fully at the same kickoff, and the other is the same name
+  // written differently: initials ("QPR") or one letter out ("Arbil", "Erbil").
+  return (
+    events.find((event) => {
+      if (!Number.isFinite(kickoff) || !event.start || Math.abs(kickoff - event.start) > 10 * 60_000) return false;
+      const eventHome = teamTokens(event.home);
+      const eventAway = teamTokens(event.away);
+      return (
+        (sameTokens(homeTokens, eventHome) && nearName(awayTokens, eventAway)) ||
+        (sameTokens(awayTokens, eventAway) && nearName(homeTokens, eventHome))
+      );
+    }) || null
+  );
+}
+
+/** One name holds every word of the other, at the same age level. */
+function sameTokens(a, b) {
+  const [short, long] = a.base.length <= b.base.length ? [a.base, b.base] : [b.base, a.base];
+  return short.length > 0 && (a.age || '') === (b.age || '') && short.every((token) => long.includes(token));
+}
+
+function nearName(a, b) {
+  if (!a.base.length || !b.base.length || (a.age || '') !== (b.age || '')) return false;
+  const initials = (tokens) => tokens.map((token) => token[0]).join('');
+  if (a.base.length === 1 && b.base.length > 2 && a.base[0] === initials(b.base)) return true;
+  if (b.base.length === 1 && a.base.length > 2 && b.base[0] === initials(a.base)) return true;
+  const [left, right] = [a.base.join(' '), b.base.join(' ')];
+  if (Math.min(left.length, right.length) < 5 || Math.abs(left.length - right.length) > 1) return false;
+  // At most one letter added, dropped or changed.
+  let start = 0;
+  while (start < left.length && left[start] === right[start]) start += 1;
+  let end = 0;
+  while (
+    end < Math.min(left.length, right.length) - start &&
+    left[left.length - 1 - end] === right[right.length - 1 - end]
+  ) {
+    end += 1;
+  }
+  return Math.max(left.length, right.length) - start - end <= 1;
 }
 
 function isPeriodMarket(label) {
@@ -6147,6 +6218,7 @@ const BUILD_MARKET_PREFERENCES = new Set([
   'draw-no-bet',
   'team-to-score',
   'three-in-a-row-no',
+  'draw',
   'both-teams-card',
   'each-keeper-save',
   'shots-over',
@@ -7096,7 +7168,7 @@ async function handleBuild(request, env) {
   const minChance = minChanceGiven ? minChanceRaw : null;
   const countedPreference = COUNTED_MARKETS[marketPreference] || null;
   const askedLegs = Math.min(Math.max(Math.floor(Number(body.legs) || 0), 0), MAX_COUNTED_LEGS);
-  const legs = askedLegs >= 2 ? askedLegs : 0;
+  const legs = askedLegs >= 2 || (askedLegs && marketPreference === 'draw') ? askedLegs : 0;
   // A minimum-chance counted build takes every leg at or above the floor
   // instead of guessing a leg count, so it has no odds target either.
   const chanceCard = Boolean(minChance && countedPreference && !legs);
@@ -7173,6 +7245,19 @@ async function handleBuild(request, env) {
     });
   }
 
+  if (marketPreference === 'draw') {
+    const draws = await buildDrawSlip({
+      env,
+      startDay,
+      endDay,
+      legs: legs || (target > 1.2 ? 0 : DRAW_LIMITS.legs),
+      target,
+      minChance,
+      excludedEventIds,
+    });
+    return json(draws.body, draws.status);
+  }
+
   const football = await buildFootballSlip({
     env,
     target,
@@ -7188,6 +7273,251 @@ async function handleBuild(request, env) {
   });
 
   return json(football.body, football.status);
+}
+
+/* ------------------------------------------------------------ draw finder */
+
+const RESULT_DAYS = 28;
+const RESULT_TTL_SECONDS = 40 * 86_400;
+
+/** Every finished match on one Lagos day, from SportyBet's own results. */
+async function resultsForDay(env, day) {
+  const cacheKey = `results:${day}`;
+  const held = memoGet(cacheKey);
+  if (held) return held;
+  const store = storeFromEnv(env);
+  const storeKey = `sport-analyst:cache:results:v1:${day}`;
+  const shared = store?.getJson ? await store.getJson(storeKey).catch(() => null) : null;
+  if (Array.isArray(shared)) {
+    memoSet(cacheKey, shared, 6 * 60 * 60_000);
+    return shared;
+  }
+  const start = Date.parse(`${day}T00:00:00Z`) - LAGOS_OFFSET_MS;
+  const events = await fetchSportyResults(start, start + 86_400_000);
+  const rows = resultRows(events).filter((row) => !THIN_COMPETITION.test(row[4]));
+  memoSet(cacheKey, rows, 6 * 60 * 60_000);
+  // Late games can finish and be entered hours after midnight, so a day is
+  // only kept for good once it is well past.
+  const settled = Date.now() - (start + 86_400_000) > 12 * 60 * 60_000;
+  if (store?.setJsonEx && rows.length) {
+    await store
+      .setJsonEx(storeKey, rows, settled ? RESULT_TTL_SECONDS : 3 * 60 * 60)
+      .catch((error) => logError('Results cache write failed:', error));
+  }
+  return rows;
+}
+
+/** Recent form for every league SportyBet covers, however small. */
+async function recentFormBook(env) {
+  const today = lagosDay();
+  const days = Array.from({ length: RESULT_DAYS }, (_, index) => addIsoDays(today, -(index + 1)));
+  let failed = 0;
+  const rows = await mapLimit(days, 6, (day) =>
+    resultsForDay(env, day).catch((error) => {
+      failed += 1;
+      if (failed === 1) logError('Past results failed:', error);
+      return [];
+    }),
+  );
+  return { book: formBook(rows), matches: rows.flat().length, failed };
+}
+
+/** Every draw on sale from startDay to endDay, likeliest first. */
+async function drawPool(startDay, endDay) {
+  const dayEnd = Date.parse(`${endDay}T00:00:00Z`) - LAGOS_OFFSET_MS + 86_400_000;
+  const hours = Math.ceil((dayEnd - Date.now()) / 3_600_000);
+  if (!(hours > 0)) return [];
+  const raws = await fetchSportyUpcoming({ marketId: '1,18', timeline: String(Math.min(hours, 168)) });
+  const soon = Date.now() + 5 * 60_000;
+  const options = [];
+  for (const raw of raws) {
+    const kickoff = Number(raw.estimateStartTime);
+    if (!(kickoff > soon) || lagosDay(kickoff) < startDay || lagosDay(kickoff) > endDay) continue;
+    const category = raw.sport?.category;
+    const league = [category?.name, category?.tournament?.name].filter(Boolean).join(' · ');
+    // Small leagues stay in: that is where draws are priced likeliest.
+    if (THIN_COMPETITION.test(league)) continue;
+    const option = drawOption(raw, league);
+    if (option) options.push(option);
+  }
+  return rankDraws(options);
+}
+
+const drawPick = (option, extra = {}) => ({
+  eventId: `sporty:${option.eventId}`,
+  event: `${option.home} vs ${option.away}`,
+  home: option.home,
+  away: option.away,
+  league: option.league,
+  kickoff: option.kickoff,
+  sport: 'football',
+  source: 'sportybet',
+  market: '1X2',
+  pick: 'Draw',
+  price: option.odds,
+  fair: Number((option.chance * 100).toFixed(1)),
+  probabilityType: 'de-vigged probability',
+  sportySelection: { eventId: option.eventId, marketId: '1', specifier: null, outcomeId: '2' },
+  ...extra,
+});
+
+const drawFixture = (option) => ({
+  eventId: option.eventId,
+  event: `${option.home} vs ${option.away}`,
+  home: option.home,
+  away: option.away,
+  league: option.league,
+  kickoff: option.kickoff,
+  market: {
+    home: Number(option.homeChance.toFixed(4)),
+    draw: Number(option.chance.toFixed(4)),
+    away: Number(option.awayChance.toFixed(4)),
+    over25: option.under25 ? Number((1 - option.under25).toFixed(4)) : null,
+    btts: null,
+  },
+});
+
+/** How many of a day's likeliest draws go on the record, picked or not. */
+const DRAWS_LOGGED = 20;
+
+async function buildDrawSlip({ env, startDay, endDay, legs, target, minChance, excludedEventIds }) {
+  let pool;
+  try {
+    pool = await drawPool(startDay, endDay);
+  } catch (error) {
+    logError('Draw prices failed:', error);
+    return { status: 502, body: { error: 'SportyBet could not be reached. Try again shortly.' } };
+  }
+  const excluded = new Set([...excludedEventIds].map((id) => id.replace(/^sporty:/, '')));
+  const options = pool.filter(
+    (option) => !excluded.has(option.eventId) && (!minChance || option.chance * 100 >= minChance),
+  );
+  if (!options.length) {
+    const floor =
+      minChance && pool.length
+        ? ` at ${minChance}% or better; the likeliest is ${Math.round(pool[0].chance * 100)}%`
+        : '';
+    return { status: 404, body: { error: `No draw is on sale on SportyBet for those days${floor}.` } };
+  }
+  const wanted = Math.min(legs || DRAW_LIMITS.maxLegs, DRAW_LIMITS.maxLegs);
+  const chosen = [];
+  let product = 1;
+  for (const option of options) {
+    if (chosen.length >= wanted || (!legs && product >= target)) break;
+    chosen.push(option);
+    product *= option.odds;
+  }
+
+  const [form, plan] = await Promise.all([recentFormBook(env), sportyBonusPlan()]);
+  const describe = async (rows) =>
+    (
+      await withTeamNews(
+        env,
+        rows.map((option) => drawPick(option)),
+      )
+    ).map((pick, index) => ({
+      ...pick,
+      why: drawReasons(rows[index], form.book),
+    }));
+
+  // A leg SportyBet refuses is replaced by the next likeliest draw.
+  let bookingCode = null;
+  let bookingCodeMessage = 'SportyBet could not create the booking code.';
+  let replaced = 0;
+  let spare = chosen.length;
+  for (let round = 0; round < 4 && chosen.length; round += 1) {
+    try {
+      bookingCode = await createSportyBetBookingCode(chosen.map((option) => drawPick(option).sportySelection));
+      bookingCodeMessage = `Native SportyBet booking code created.${replaced ? ` SportyBet closed ${replaced} pick(s) while the code was being made; the next likeliest took their place.` : ''}`;
+      break;
+    } catch (error) {
+      const rejected = Array.isArray(error?.rejectedIndexes) ? error.rejectedIndexes : [];
+      if (!rejected.length) {
+        logError('Draw slip booking failed:', error);
+        bookingCodeMessage = String(error?.message || 'SportyBet could not create the booking code.');
+        break;
+      }
+      for (const index of [...rejected].sort((a, b) => b - a)) {
+        const next = options[spare];
+        spare += 1;
+        replaced += 1;
+        if (next) chosen[index] = next;
+        else chosen.splice(index, 1);
+      }
+    }
+  }
+  if (!chosen.length) return { status: 502, body: { error: 'SportyBet closed every one of those draws. Try again.' } };
+
+  const picks = (await describe(chosen)).sort((a, b) => a.kickoff.localeCompare(b.kickoff));
+  const worth = slipWorth(
+    chosen.map((option) => ({
+      odds: option.odds,
+      chance: option.chance,
+      sportId: 'sr:sport:1',
+      tournamentId: option.tournamentId,
+    })),
+    plan,
+  );
+  const logged = [...new Set([...chosen, ...pool.slice(0, DRAWS_LOGGED)])];
+  await recordToLedger(env, {
+    source: 'draws',
+    code: bookingCode?.code || null,
+    picks,
+    candidates: logged.map((option) => drawPick(option)),
+    fixtures: logged.map(drawFixture),
+  });
+  const newsChecked = picks.filter((pick) => pick.news.checked).length;
+  const average = picks.reduce((total, pick) => total + pick.fair, 0) / picks.length;
+  const reachedTarget = legs ? chosen.length >= Math.min(legs, DRAW_LIMITS.maxLegs) : worth.odds >= target;
+  const formNote = form.matches
+    ? `Recent results come from ${form.matches.toLocaleString('en')} matches in the last ${RESULT_DAYS} days and are background only: in a test on 38,733 past matches, picking teams that had been drawing did no better than chance, while the bookmaker's draw price held up.`
+    : 'Recent results could not be read, so only the prices are shown.';
+  return {
+    status: 200,
+    body: {
+      worth: worthNumbers(worth, 100),
+      newsChecked,
+      target: legs ? Number(worth.odds.toFixed(2)) : target,
+      legsRequested: legs || null,
+      minChance: minChance || null,
+      marketLabel: 'Draw',
+      marketPreference: 'draw',
+      profile: 'accuracy',
+      sport: 'football',
+      reachedTarget,
+      riskyFallback: false,
+      winChance: Number((worth.chance * 100).toPrecision(3)),
+      day: startDay === endDay ? startDay : null,
+      startDay,
+      endDay,
+      combined: Number(worth.odds.toFixed(2)),
+      picks,
+      considered: pool.length,
+      fixtures: pool.length,
+      leagues: [],
+      requestedLeagues: [],
+      bookingCode,
+      bookingCodes: [],
+      bookingCodeMessage,
+      note: `The ${picks.length} likeliest draws out of ${pool.length} matches in ${new Set(pool.map((option) => option.league)).size} leagues. Each one lands about ${Math.round(average)}% of the time, so expect roughly ${((average / 100) * picks.length).toFixed(1)} of the ${picks.length} to come in. ${formNote} Team news was checked for ${newsChecked} of ${picks.length}; small leagues have no news source.`,
+    },
+  };
+}
+
+/** Puts the day's likeliest draws on the record whether or not anyone asks, so
+ * the finder is judged on every day and not only the days it was used. */
+async function logDailyDraws(env) {
+  const day = lagosDay();
+  const options = (await drawPool(day, day)).slice(0, DRAWS_LOGGED);
+  if (!options.length) return 0;
+  await recordToLedger(env, {
+    source: 'draws-daily',
+    code: null,
+    picks: options.slice(0, DRAW_LIMITS.legs).map((option) => drawPick(option)),
+    candidates: options.map((option) => drawPick(option)),
+    fixtures: options.map(drawFixture),
+  });
+  return options.length;
 }
 
 /* ------------------------------------------- planning a slip from a stake */
