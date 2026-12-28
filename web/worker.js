@@ -9690,6 +9690,59 @@ async function handlePublicConvert(request, fromRaw, toRaw, codeRaw, wantsJson, 
   return send(payload.ok ? 200 : response.status || 422, payload);
 }
 
+/* TEMP DIAGNOSTIC: remove after checking what the live host receives. */
+async function handleDebugSporty(url) {
+  const id = url.searchParams.get('eventId') || 'sr:match:72897482';
+  const target = `${SPORTYBET_BASE}/event?productId=3&eventId=${encodeURIComponent(id)}`;
+  const variants = [
+    ['current', { ...SPORTYBET_HEADERS }],
+    [
+      'web-headers',
+      {
+        ...SPORTYBET_HEADERS,
+        platform: 'web',
+        operid: '2',
+        operidclient: '2',
+        clientid: 'web',
+        'accept-language': 'en-US,en;q=0.9',
+      },
+    ],
+  ];
+  const attempts = [];
+  for (const [name, headers] of variants) {
+    for (const redirect of ['follow', 'manual']) {
+      try {
+        const res = await fetch(target, { headers, redirect, signal: AbortSignal.timeout(12_000) });
+        const text = await res.text();
+        let parsed = null;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          parsed = null;
+        }
+        attempts.push({
+          name,
+          redirect,
+          status: res.status,
+          location: res.headers.get('location'),
+          contentType: res.headers.get('content-type'),
+          server: res.headers.get('server'),
+          length: text.length,
+          start: text.slice(0, 240),
+          topKeys: parsed ? Object.keys(parsed) : null,
+          bizCode: parsed?.bizCode ?? null,
+          bizMessage: parsed?.bizMessage ?? parsed?.message ?? null,
+          dataKeys: parsed?.data ? Object.keys(parsed.data) : null,
+          markets: Array.isArray(parsed?.data?.markets) ? parsed.data.markets.length : null,
+        });
+      } catch (error) {
+        attempts.push({ name, redirect, error: String(error?.message || error) });
+      }
+    }
+  }
+  return json({ id, attempts });
+}
+
 async function route(request, env) {
   const url = new URL(request.url);
   const { pathname } = url;
@@ -9799,6 +9852,7 @@ async function route(request, env) {
     });
   }
 
+  if (pathname === '/api/debug-sporty' && request.method === 'GET') return handleDebugSporty(url);
   if (pathname === '/api/canary' && request.method === 'GET') return handleCanary(request, env);
   if (pathname === '/api/share' || pathname.startsWith('/api/share/')) return handleShare(request, env, pathname);
   if (pathname === '/api/odds' && request.method === 'GET') return handleOdds(url, env);
