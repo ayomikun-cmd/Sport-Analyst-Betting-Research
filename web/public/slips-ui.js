@@ -1,0 +1,499 @@
+/* Sport Analyst — plan a slip from a stake, and keep an eye on open slips (client) */
+
+import { dayWindow, newsNames, slipChanges, slipSnapshot, spentThisWeek, storedSlips } from './slips-state.js';
+import { normalizeRecords } from './record-store.js';
+
+const SLIPS_KEY = 'sa.slips';
+const LIMIT_KEY = 'sa.weekLimit';
+const NBA_KEY = 'sa.nbaWatch';
+const RECORD_KEY = 'sport-analyst.record.v1';
+const CHECK_EVERY_MS = 12 * 60_000;
+
+const $ = (selector) => document.querySelector(selector);
+const escapeHtml = (value) =>
+  String(value ?? '').replace(
+    /[&<>"']/g,
+    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch],
+  );
+const naira = (value) => `₦${Math.round(Number(value) || 0).toLocaleString('en')}`;
+const odds = (value) =>
+  Number(value).toLocaleString(
+    'en',
+    value >= 1000 ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+  );
+const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+const when = (iso) =>
+  iso
+    ? new Date(iso).toLocaleString([], {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '';
+
+/** "1 in 1,300": easier to picture than 0.077%. */
+function oneIn(chance) {
+  if (!(chance > 0)) return 'too small to show';
+  const n = 1 / chance;
+  if (n < 2) return `${Math.round(chance * 100)}%`;
+  if (n < 10) return `1 in ${n.toFixed(1)}`;
+  const step = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 1);
+  return `1 in ${(Math.round(n / step) * step).toLocaleString('en')}`;
+}
+
+let toastTimer;
+function toast(message) {
+  const el = $('#toast');
+  if (!el) return;
+  el.textContent = message;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 4000);
+}
+
+async function api(path, body) {
+  const res = await fetch(
+    path,
+    body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : undefined,
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function read(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+function write(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/* ------------------------------------------------------------ weekly limit */
+
+const weekLimit = () => {
+  const limit = Number(read(LIMIT_KEY, 0));
+  return limit > 0 ? limit : 0;
+};
+const weekSpent = () => spentThisWeek(normalizeRecords(read(RECORD_KEY, [])).records);
+
+function renderLimit() {
+  const out = $('#plan-limit-status');
+  const limit = weekLimit();
+  const spent = weekSpent();
+  out.textContent = limit
+    ? spent >= limit
+      ? `You have used ${naira(spent)} of your ${naira(limit)} for this week. New codes are off until Monday, or until you change the limit.`
+      : `${naira(spent)} of ${naira(limit)} used this week, going by the bets in My record.`
+    : 'Optional. Counts the bets in My record from Monday to Sunday.';
+}
+
+/** Why this stake breaks the weekly limit, or null when it fits. */
+function overLimit(stake) {
+  const limit = weekLimit();
+  if (!limit) return null;
+  const left = limit - weekSpent();
+  if (stake <= left) return null;
+  return left > 0
+    ? `That stake goes past your weekly limit. You have ${naira(left)} left this week.`
+    : `You have reached your ${naira(limit)} limit for this week.`;
+}
+
+/* -------------------------------------------------------------- the planner */
+
+let plan = null;
+let latestPlan = 0;
+
+const PLAN_NAMES = {
+  likely: ['Likely picks only', 'Every pick is 55% or better.'],
+  fewer: ['Fewest games', 'Fewer games at longer odds. Each pick is 40% or better.'],
+  smaller: ['A tenth of the win', 'What a smaller win does to your chances.'],
+};
+
+function newsLine(news) {
+  if (!news) return '';
+  if (!news.checked) return `<p class="slip-news">${escapeHtml(news.reason || 'Team news was not checked.')}</p>`;
+  const names = newsNames(news);
+  return `<p class="slip-news">${names ? `Missing or doubtful: ${escapeHtml(names)}` : 'No absences listed.'} <a href="${escapeHtml(news.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(news.source)}</a></p>`;
+}
+
+function planPickHtml(pick) {
+  return `<li class="edit-leg">
+    <div class="edit-match"><b>${escapeHtml(pick.event)}</b><span>${escapeHtml(pick.league)} · ${escapeHtml(when(pick.kickoff))}</span></div>
+    <div class="edit-pick"><span>${escapeHtml(pick.label)}<small>${Math.round(pick.fair)}% likely</small></span><span class="edit-price">${odds(pick.price)}</span></div>
+    ${newsLine(pick.news)}
+  </li>`;
+}
+
+function codeHtml({ code, url }) {
+  return `<div class="booking-result">
+    <div><span class="booking-label">SportyBet code</span><strong class="booking-code">${escapeHtml(code)}</strong></div>
+    <div class="row">
+      <button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(code)}">Copy code</button>
+      <a class="btn btn-red btn-sm" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Open SportyBet ↗</a>
+      <button class="btn btn-ghost btn-sm" type="button" data-placed="${escapeHtml(code)}">I placed this bet</button>
+    </div>
+  </div>`;
+}
+
+function planSlipHtml(slip, index) {
+  const [name, about] = PLAN_NAMES[slip.id] || [slip.id, ''];
+  const bonus = slip.bonusPays ? `, ${naira(slip.bonusPays)} of it SportyBet's win bonus` : '';
+  return `<article class="panel plan-slip">
+    <h3>${escapeHtml(name)}</h3>
+    <p class="hint">${escapeHtml(about)}</p>
+    <div class="stat-row">
+      <div><b>${escapeHtml(oneIn(slip.chance))}</b><span>chance of winning</span></div>
+      <div><b>${naira(slip.pays)}</b><span>pays on ${naira(plan.stake)}</span></div>
+      <div><b>${slip.legs}</b><span>games</span></div>
+      <div><b>${naira(slip.worth)}</b><span>what ₦100 is worth</span></div>
+    </div>
+    <p class="hint">Total odds ${odds(slip.odds)}${escapeHtml(bonus)}.</p>
+    ${slip.booked ? codeHtml(slip.booked) : `<button class="btn btn-red btn-sm" type="button" data-book-plan="${index}">Get the code</button>`}
+    <details class="edit-left"${slip.open ? ' open' : ''}><summary>See the ${plural(slip.legs, 'game')}</summary><ul class="edit-legs">${slip.picks.map(planPickHtml).join('')}</ul></details>
+  </article>`;
+}
+
+function renderPlan() {
+  const out = $('#plan-out');
+  out.hidden = false;
+  const { original } = plan;
+  const intro = original
+    ? `<p class="edit-summary"><b>${escapeHtml(original.code)}</b> has ${plural(original.legs, 'game')}, pays ${naira(original.pays)} on ${naira(plan.stake)} and wins about ${escapeHtml(oneIn(original.chance))}. ₦100 on it is worth about ${naira(original.worth)}. These pay at least the same:</p>`
+    : '';
+  const checked = plan.newsOnly
+    ? 'Every game has team news: picks that rely on a side missing several regulars were left out.'
+    : 'Some games are in leagues with no team news source; those say so.';
+  out.innerHTML = `${intro}<div class="plan-slips">${plan.slips.map(planSlipHtml).join('')}</div>
+    <p class="hint">Chances come from SportyBet's own prices with its cut taken out. "What ₦100 is worth" is the average you would get back for each ₦100 over many bets like this one, so it is always under ₦100. ${checked}${plan.bonusRead ? '' : " SportyBet's win bonus could not be read, so it is left out."}</p>`;
+}
+
+async function runPlan(request) {
+  const requestId = ++latestPlan;
+  const out = $('#plan-out');
+  const button = $('#plan-run');
+  out.hidden = false;
+  out.innerHTML = '<p class="hint" role="status">Reading SportyBet prices and team news. About 10 seconds…</p>';
+  button.disabled = true;
+  try {
+    const data = await api('/api/plan', request);
+    if (requestId !== latestPlan) return;
+    plan = data;
+    renderPlan();
+  } catch (error) {
+    if (requestId === latestPlan) out.innerHTML = `<p class="empty-state">${escapeHtml(error.message)}</p>`;
+  } finally {
+    if (requestId === latestPlan) button.disabled = false;
+  }
+}
+
+function submitPlan(event) {
+  event.preventDefault();
+  const stake = Number($('#plan-stake').value);
+  const win = Number($('#plan-win').value);
+  if (!(stake >= 1)) return toast('Add your stake');
+  if (!(win > stake)) return toast('The win has to be more than the stake');
+  const { startDay, endDay } = dayWindow($('#plan-days').value);
+  runPlan({ stake, win, startDay, endDay });
+}
+
+/** Slips that pay the same as a code with fewer games. */
+function planForCode(code) {
+  $('#plan').scrollIntoView({ behavior: 'smooth' });
+  runPlan({ code, stake: Number($('#plan-stake').value) || 100 });
+}
+
+async function bookPlan(index, button) {
+  const slip = plan?.slips[index];
+  if (!slip) return;
+  const blocked = overLimit(plan.stake);
+  if (blocked) return toast(blocked);
+  const booking = plan;
+  button.disabled = true;
+  button.textContent = 'Making the code…';
+  try {
+    const data = await api('/api/plan/code', {
+      stake: booking.stake,
+      selections: slip.picks.map((pick) => pick.sportySelection),
+    });
+    slip.booked = data.bookingCode;
+    slip.open = Boolean(button.closest('.plan-slip')?.querySelector('details')?.open);
+    // The code's own prices are the ones that count.
+    if (data.slip) Object.assign(slip, data.slip);
+    trackSlip(data.bookingCode.code);
+  } catch (error) {
+    toast(error.message);
+  }
+  if (plan === booking) renderPlan();
+}
+
+function placed(code) {
+  const slip = plan?.slips.find((row) => row.booked?.code === code);
+  if (!slip) return;
+  document.dispatchEvent(
+    new CustomEvent('sa:add-bet', {
+      detail: { slip: `${slip.legs}-game slip ${code}`, odds: Math.max(slip.odds, 1.01), stake: plan.stake, code },
+    }),
+  );
+}
+
+/* ---------------------------------------------------------------- my slips */
+
+let checks = new Map();
+let overlaps = [];
+let checkedAt = null;
+let checking = null;
+let games = null;
+
+const loadSlips = () => storedSlips(read(SLIPS_KEY, []));
+
+/** Adds a code to the list without a fuss: used when this app makes one. */
+function trackSlip(code) {
+  const clean = String(code || '').toUpperCase();
+  const slips = loadSlips();
+  if (!/^[A-Z0-9-]{4,24}$/.test(clean) || slips.some((row) => row.code === clean)) return;
+  write(SLIPS_KEY, storedSlips([{ code: clean, added: new Date().toISOString(), legs: null, told: [] }, ...slips]));
+  renderSlips();
+  checkSlips();
+}
+
+const STATUS = {
+  waiting: ['Not started', ''],
+  running: ['In play', ''],
+  won: ['Won', 'good'],
+  lost: ['Lost', 'warn'],
+};
+
+function slipHtml(slip) {
+  const check = checks.get(slip.code);
+  const [label, tone] = STATUS[check?.status] || [check?.error ? 'Not read' : 'Checking…', ''];
+  const changes = check?.changes || [];
+  const { worth } = check || {};
+  return `<li class="slip-row">
+    <div class="slip-head"><strong class="booking-code">${escapeHtml(slip.code)}</strong><span class="tag ${tone}">${label}</span>
+      <button class="btn btn-ghost btn-sm" type="button" data-drop-slip="${escapeHtml(slip.code)}" aria-label="Remove ${escapeHtml(slip.code)}">Remove</button></div>
+    ${check?.error ? `<p class="hint">${escapeHtml(check.error)}</p>` : ''}
+    ${
+      worth
+        ? `<p class="hint">${plural(worth.legs, 'game')} at ${odds(worth.odds)}, ${escapeHtml(oneIn(worth.chance))} to win. ₦100 on it is worth about ${naira(worth.worth)}. First game ${escapeHtml(when(check.firstKickoff))}.</p>`
+        : check?.lastKickoff
+          ? `<p class="hint">${plural(check.legs.length, 'game')}, last one ${escapeHtml(when(check.lastKickoff))}.</p>`
+          : ''
+    }
+    ${
+      changes.length
+        ? `<div class="warn-line slip-changes"><b>${plural(changes.length, 'change')} since you saved it</b><ul>${changes.map((change) => `<li>${escapeHtml(change.text)}</li>`).join('')}</ul><span>If you have not bet yet, you can still change it before ${escapeHtml(when(check.firstKickoff))}.</span></div>`
+        : ''
+    }
+    ${
+      check?.status === 'waiting'
+        ? `<div class="row">${changes.length ? `<button class="btn btn-red btn-sm" type="button" data-remake="${escapeHtml(slip.code)}">Make a new version</button>` : ''}${worth?.legs >= 6 ? `<button class="btn btn-ghost btn-sm" type="button" data-shorter="${escapeHtml(slip.code)}">Same payout, fewer games</button>` : ''}</div>`
+        : ''
+    }
+  </li>`;
+}
+
+function overlapHtml() {
+  if (!overlaps.length) return '';
+  const rows = overlaps
+    .slice(0, 8)
+    .map(
+      (row) =>
+        `<li><b>${escapeHtml(row.event)}</b><span>${row.slips.map((slip) => escapeHtml(slip.code)).join(', ')}${row.samePick ? '' : ' (different picks)'}</span></li>`,
+    )
+    .join('');
+  const same = overlaps.filter((row) => row.samePick).length;
+  return `<div class="panel slip-overlap"><h3>${plural(overlaps.length, 'game')} on more than one slip</h3>
+    <p class="hint">${same ? 'One bad result there loses every slip it is on, so these slips are not separate chances.' : 'The slips take different picks on these games, so one result can win one slip and lose another.'}</p>
+    <ul class="slip-shared">${rows}</ul>${overlaps.length > 8 ? `<p class="hint">And ${overlaps.length - 8} more.</p>` : ''}</div>`;
+}
+
+function renderGames() {
+  const out = $('#nba-status');
+  if (!read(NBA_KEY, null)?.on) {
+    out.textContent = '';
+    return;
+  }
+  if (!games) return;
+  const waiting = games.games.length - games.open;
+  out.textContent = games.games.length
+    ? `SportyBet has opened ${games.open} of the ${plural(games.games.length, 'NBA game')} in the next two days.${waiting ? ` ${waiting} still to come.` : ''}`
+    : 'No NBA games in the next two days.';
+}
+
+function renderSlips() {
+  const slips = loadSlips();
+  $('#slips-list').innerHTML = slips.length
+    ? `<ul class="slip-list">${slips.map(slipHtml).join('')}</ul>`
+    : '<p class="empty-state">No slips yet. Codes you make here are added for you, or add one above.</p>';
+  $('#slips-overlap').innerHTML = overlapHtml();
+  $('#slips-checked').textContent = checkedAt
+    ? `Checked ${new Date(checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Checked again every 12 minutes while this page is open, and each time you come back.`
+    : '';
+  $('#slips-alerts').hidden = !('Notification' in window) || Notification.permission !== 'default' || !slips.length;
+  renderGames();
+}
+
+async function notify(title, body, url) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    const registration = await navigator.serviceWorker.register('/sw.js');
+    await registration.showNotification(title, { body, icon: '/img/icon-192.png', tag: title, data: { url } });
+  } catch {
+    /* the change is still shown on the page */
+  }
+}
+
+async function checkSlips() {
+  if (checking) {
+    checking.again = true;
+    return;
+  }
+  const run = { again: false };
+  checking = run;
+  const slips = loadSlips();
+  const jobs = [];
+  if (slips.length) {
+    jobs.push(
+      api('/api/slips/check', { codes: slips.map((row) => row.code) }).then((data) => {
+        const found = new Map(data.slips.map((row) => [row.code, row]));
+        const alerts = [];
+        // Read again: a code may have been added or removed meanwhile.
+        const kept = loadSlips().map((slip) => {
+          const check = found.get(slip.code);
+          if (!check || check.error) return slip;
+          const before = slip.legs || slipSnapshot(check);
+          check.changes = check.status === 'waiting' ? slipChanges(before, check) : [];
+          const fresh = check.changes.filter((change) => !slip.told.includes(change.id));
+          if (fresh.length) alerts.push({ code: slip.code, fresh });
+          return { ...slip, legs: before, told: [...slip.told, ...fresh.map((change) => change.id)].slice(-60) };
+        });
+        write(SLIPS_KEY, kept);
+        checks = found;
+        overlaps = data.overlaps;
+        checkedAt = data.checkedAt;
+        for (const { code, fresh } of alerts) {
+          notify(`${code}: ${plural(fresh.length, 'change')}`, fresh[0].text, '/#slips');
+        }
+        if (alerts.length) toast(`${plural(alerts.length, 'slip')} changed. See My slips.`);
+      }),
+    );
+  } else {
+    checks = new Map();
+    overlaps = [];
+  }
+  const watch = read(NBA_KEY, null);
+  if (watch?.on) {
+    jobs.push(
+      api('/api/games-open').then((data) => {
+        games = data;
+        const open = data.games.filter((game) => game.open).map((game) => `${game.event}|${game.start}`);
+        const known = Array.isArray(watch.open) ? watch.open : null;
+        const fresh = known ? open.filter((id) => !known.includes(id)) : [];
+        if (read(NBA_KEY, null)?.on)
+          write(NBA_KEY, { on: true, open: [...new Set([...(known || []), ...open])].slice(-60) });
+        if (fresh.length) {
+          const text = `${plural(fresh.length, 'more NBA game')} open on SportyBet`;
+          notify(text, fresh.map((id) => id.split('|')[0]).join(', '), '/#ask');
+          toast(text);
+        }
+      }),
+    );
+  }
+  const failed = (await Promise.allSettled(jobs)).find((job) => job.status === 'rejected');
+  checking = null;
+  renderSlips();
+  if (failed) $('#slips-checked').textContent = `The last check failed: ${failed.reason.message}`;
+  if (run.again) checkSlips();
+}
+
+/* -------------------------------------------------------------------- setup */
+
+function init() {
+  if (!$('#plan-form')) return;
+  const limit = weekLimit();
+  if (limit) $('#plan-limit').value = limit;
+  renderLimit();
+  $('#plan-form').addEventListener('submit', submitPlan);
+  $('#plan-limit').addEventListener('change', (event) => {
+    const value = Number(event.target.value);
+    write(LIMIT_KEY, value > 0 ? value : 0);
+    renderLimit();
+  });
+  $('#plan-out').addEventListener('click', (event) => {
+    const book = event.target.closest('[data-book-plan]');
+    if (book) bookPlan(Number(book.dataset.bookPlan), book);
+    const bet = event.target.closest('[data-placed]');
+    if (bet) placed(bet.dataset.placed);
+  });
+
+  $('#slips-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const input = $('#slips-code');
+    const code = (input.value.match(/shareCode=([A-Za-z0-9-]+)/i)?.[1] || input.value).trim().toUpperCase();
+    if (!/^[A-Z0-9-]{4,24}$/.test(code)) return toast('Paste a SportyBet code or link');
+    if (loadSlips().some((row) => row.code === code)) return toast('That slip is already here');
+    trackSlip(code);
+    input.value = '';
+  });
+  $('#slips-list').addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const { dropSlip, remake, shorter } = button.dataset;
+    if (dropSlip) {
+      write(
+        SLIPS_KEY,
+        loadSlips().filter((row) => row.code !== dropSlip),
+      );
+      overlaps = overlaps
+        .map((row) => ({ ...row, slips: row.slips.filter((slip) => slip.code !== dropSlip) }))
+        .filter((row) => row.slips.length > 1);
+      renderSlips();
+    }
+    if (remake) {
+      $('#edit-code').value = remake;
+      const keep = $('input[name="edit-target"][value="keep"]');
+      keep.checked = true;
+      keep.dispatchEvent(new Event('change', { bubbles: true }));
+      $('#edit').scrollIntoView({ behavior: 'smooth' });
+    }
+    if (shorter) planForCode(shorter);
+  });
+  $('#slips-alerts').addEventListener('click', async () => {
+    await Notification.requestPermission();
+    renderSlips();
+  });
+  $('#slips-check').addEventListener('click', () => checkSlips());
+  const nba = $('#nba-watch');
+  nba.checked = Boolean(read(NBA_KEY, null)?.on);
+  nba.addEventListener('change', () => {
+    write(NBA_KEY, nba.checked ? { on: true, open: null } : { on: false });
+    renderGames();
+    if (nba.checked) checkSlips();
+  });
+
+  document.addEventListener('sa:code', (event) => trackSlip(event.detail?.code));
+  document.addEventListener('sa:plan-code', (event) => planForCode(event.detail?.code));
+  document.addEventListener('sa:record', renderLimit);
+  document.addEventListener('visibilitychange', () => {
+    const last = checkedAt ? Date.parse(checkedAt) : 0;
+    if (!document.hidden && Date.now() - last > CHECK_EVERY_MS / 2) checkSlips();
+  });
+  setInterval(() => {
+    if (loadSlips().length || read(NBA_KEY, null)?.on) checkSlips();
+  }, CHECK_EVERY_MS);
+  renderSlips();
+  if (loadSlips().length || nba.checked) checkSlips();
+}
+
+init();

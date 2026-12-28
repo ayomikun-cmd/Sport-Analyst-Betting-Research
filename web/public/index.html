@@ -29,6 +29,8 @@
         >
         <nav class="nav" id="nav" aria-label="Primary navigation">
           <a href="#ask" class="active">Ask</a>
+          <a href="#plan">Plan</a>
+          <a href="#slips">My slips</a>
           <a href="#edit">Edit</a>
           <a href="#scan">Convert</a>
           <a href="#feed">Fixtures</a>
@@ -68,6 +70,7 @@
               <span class="label">Builder market</span>
               <select class="select" id="ask-market">
                 <option value="any">Builder default</option>
+                <option value="draw">Draws (full time)</option>
                 <option value="both-teams-card">Both teams to receive a card</option>
                 <option value="shots-over">Shots Over/Under · Over</option>
                 <option value="shots-on-target-over">Shots on Target Over/Under · Over</option>
@@ -128,9 +131,8 @@
               <button class="chip" data-q="Which upcoming football games have recent corner data?">
                 Corner research
               </button>
-              <button class="chip" data-q="Which upcoming football games look most draw-prone from the prices?">
-                Draw candidates
-              </button>
+              <button class="chip" data-q="Give me the best 5 likely teams to draw today">Best 5 draws today</button>
+              <button class="chip" data-q="Pick the 4 safest NBA games for tonight">NBA tonight</button>
               <button class="chip" data-q="What alternatives to match winner are available for today’s football games?">
                 Other markets
               </button>
@@ -139,9 +141,81 @@
         </div>
       </section>
 
-      <section id="edit" class="section reveal">
+      <section id="plan" class="section reveal">
         <div class="section-head">
           <span class="sec-index" aria-hidden="true">02</span>
+          <h2>Start from your stake</h2>
+          <p class="hint">
+            Say what you want to risk and what you want back. You get a few slips to compare, with the real chance of
+            each and SportyBet's win bonus counted.
+          </p>
+        </div>
+        <div class="convert-card">
+          <form id="plan-form">
+            <label class="field"
+              ><span class="label">Stake (₦)</span
+              ><input class="input" id="plan-stake" type="number" min="1" max="1000000" step="any" value="100" />
+            </label>
+            <label class="field"
+              ><span class="label">Win (₦)</span
+              ><input class="input" id="plan-win" type="number" min="2" step="any" placeholder="e.g. 1000000" />
+            </label>
+            <label class="field"
+              ><span class="label">When</span
+              ><select class="select" id="plan-days">
+                <option value="7">Next 7 days</option>
+                <option value="3">Next 3 days</option>
+                <option value="today">Today</option>
+                <option value="tomorrow">Tomorrow</option>
+              </select>
+            </label>
+            <label class="field"
+              ><span class="label">Weekly limit (₦)</span
+              ><input class="input" id="plan-limit" type="number" min="0" step="any" placeholder="No limit" />
+            </label>
+            <p class="hint" id="plan-limit-status" role="status"></p>
+            <button class="btn btn-red" id="plan-run" type="submit">Show my options</button>
+          </form>
+        </div>
+        <div id="plan-out" aria-live="polite" hidden></div>
+      </section>
+
+      <section id="slips" class="section reveal">
+        <div class="section-head">
+          <span class="sec-index" aria-hidden="true">03</span>
+          <h2>My slips</h2>
+          <p class="hint">
+            Your open codes side by side: games they share, odds that moved, closed picks and players newly out, while
+            there is still time to change them. Kept in this browser.
+          </p>
+        </div>
+        <div class="convert-card">
+          <form id="slips-form">
+            <label class="field" for="slips-code"><span class="label">SportyBet code or link</span></label>
+            <div class="row">
+              <input class="input" id="slips-code" placeholder="Paste code or link" autocomplete="off" spellcheck="false" />
+              <button class="btn btn-red" type="submit">Add</button>
+            </div>
+          </form>
+        </div>
+        <div class="panel">
+          <div id="slips-list"></div>
+          <div class="row">
+            <button class="btn btn-ghost btn-sm" type="button" id="slips-check">Check now</button>
+            <button class="btn btn-ghost btn-sm" type="button" id="slips-alerts" hidden>Turn on alerts</button>
+          </div>
+          <p class="hint" id="slips-checked" role="status"></p>
+          <label class="edit-check"
+            ><input type="checkbox" id="nba-watch" /><span>Tell me when SportyBet opens more NBA games</span></label
+          >
+          <p class="hint" id="nba-status" role="status"></p>
+        </div>
+        <div id="slips-overlap"></div>
+      </section>
+
+      <section id="edit" class="section reveal">
+        <div class="section-head">
+          <span class="sec-index" aria-hidden="true">04</span>
           <h2>Edit my code</h2>
           <p class="hint">
             Paste your SportyBet code. Every match is checked for a pick where SportyBet keeps a smaller cut, then you
@@ -202,7 +276,7 @@
 
       <section id="scan" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">03</span>
+          <span class="sec-index" aria-hidden="true">05</span>
           <h2>Convert a booking code</h2>
           <p class="hint">Paste a code or slip link, then rebuild it on a supported book.</p>
         </div>
@@ -350,7 +424,7 @@
 
       <section id="feed" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">04</span>
+          <span class="sec-index" aria-hidden="true">06</span>
           <h2>Upcoming fixtures</h2>
           <p class="hint">Choose a price to add it to your slip, or open a match for research.</p>
           <div class="chips" id="league-chips"></div>
@@ -376,7 +450,7 @@
 
       <section id="lab" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">05</span>
+          <span class="sec-index" aria-hidden="true">07</span>
           <h2>Slip lab</h2>
           <p class="hint">Audit a slip, calculate typed odds, and price a stake.</p>
         </div>
@@ -450,7 +524,7 @@
 
       <section id="record" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">06</span>
+          <span class="sec-index" aria-hidden="true">08</span>
           <h2>My record</h2>
           <p class="hint">Kept in this browser. Settle bets to keep the ROI honest.</p>
         </div>
@@ -528,7 +602,7 @@
 
       <section id="tipsters" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">07</span>
+          <span class="sec-index" aria-hidden="true">09</span>
           <h2>Tipsters</h2>
           <p class="hint">
             Records kept honestly: a code counts only if it was posted before its first match kicked off, and it is
@@ -592,6 +666,18 @@
                 aria-label="SportyBet code"
               /><button class="btn btn-red" type="submit">Post</button>
             </div>
+            <details class="edit-left" id="tipster-keys">
+              <summary>Posting keys</summary>
+              <p class="hint">
+                A handle can only be used with its key. If the key is lost, so is the handle, so keep the file somewhere
+                safe and private.
+              </p>
+              <div id="tipster-key-list"></div>
+              <div class="row">
+                <button class="btn btn-ghost btn-sm" type="button" id="tipster-key-restore">Restore from file</button>
+                <input id="tipster-key-file" type="file" accept="application/json,.json" hidden />
+              </div>
+            </details>
           </form>
         </div>
         <div id="tipster-detail" class="panel empty-state" style="margin-top: 14px">
@@ -726,5 +812,6 @@
     <script type="module" src="/tipsters-ui.js"></script>
     <script type="module" src="/live-ui.js"></script>
     <script type="module" src="/edit-ui.js"></script>
+    <script type="module" src="/slips-ui.js"></script>
   </body>
 </html>

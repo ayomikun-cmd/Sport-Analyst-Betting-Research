@@ -2551,6 +2551,19 @@ async function handleAsk(request, env) {
       ...(askBuildDateRange(question) || {}),
     };
   }
+  if (
+    !buildRequest &&
+    uiMarket === 'draw' &&
+    /\b(build|give|find|show|slip|games?|picks?|legs?|teams?|\d+)\b/i.test(question)
+  ) {
+    const count = Number((question.match(/\b(\d{1,2})\b/) || [])[1]);
+    buildRequest = {
+      target: 1.2,
+      legs: count >= 1 ? count : DRAW_LIMITS.legs,
+      marketPreference: 'draw',
+      ...(askBuildDateRange(question) || {}),
+    };
+  }
   if (buildRequest && COUNTED_MARKETS[buildRequest.marketPreference] && buildRequest.minChance && !buildRequest.legs) {
     buildRequest = { ...buildRequest, target: 1.2 };
   }
