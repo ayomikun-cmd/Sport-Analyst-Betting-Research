@@ -2700,10 +2700,10 @@ async function handleAsk(request, env) {
 /* ------------------------------------------------------- posts and codes */
 
 const CODE_SHAPE = /^[A-Za-z0-9-]{4,24}$/;
-// SportyBet shares carry more than 20 legs: a 39-leg share code resolved and a
-// 30-selection share was minted through POST /orders/share. Keep the same
-// 40-leg budget the slip research already uses.
-const MAX_SHARE_SELECTIONS = 40;
+// SportyBet shares carry more than 20 legs: a 39-leg share code resolved, a
+// 30-selection share was minted, and a 50-selection share POST returned one
+// booked code (P9HCQ0, 50 outcomes). A 50-game slip therefore fits one code.
+const MAX_SHARE_SELECTIONS = 50;
 
 function extractBookingCode(input) {
   const raw = String(input || '').trim();
@@ -7536,6 +7536,8 @@ async function buildFootballSlip({
   let bookingCodes = [];
   let bookingCodeMessage;
   const droppedPicks = [];
+  const removedPicks = [];
+  const addedPicks = [];
   const unsupportedBooks = ['Bet9ja', 'BetKing', 'GokaBet', '1xBet'];
   const nativeEligible = picked.length > 0 && picked.every((row) => row.sportySelection);
   if (!nativeEligible) {
@@ -7543,15 +7545,36 @@ async function buildFootballSlip({
     bookingCodeMessage = `SportyBet code not created: ${unsupported} selected leg(s) do not have a verified SportyBet event and outcome mapping. ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
   } else {
     // A SportyBet share code holds up to MAX_SHARE_SELECTIONS legs here, so a
-    // longer slip is split into several codes in kickoff order. A leg the book
-    // refuses is left out of its code and named, rather than failing the lot.
+    // longer slip is split into several codes in kickoff order. An asked leg
+    // count is kept: a leg the book refuses is replaced by the next best
+    // unused game at once, and only a slip with no spare is left shorter.
     const timed = picked
       .map((row, index) => ({ row, index, at: Date.parse(row.kickoff || '') }))
       .sort((a, b) => (Number.isFinite(a.at) && Number.isFinite(b.at) ? a.at - b.at : 0) || a.index - b.index)
       .map((entry) => entry.row);
+    const usedEvents = new Set(picked.map((row) => row.eventId).filter(Boolean));
+    const spareRows =
+      legs || chanceMode
+        ? [...candidates]
+            .filter((row) => row.sportySelection && !usedEvents.has(row.eventId))
+            .sort((a, b) => b.fair - a.fair)
+        : [];
+    let spareIndex = 0;
+    const takeReplacements = (count, refusedEvents) => {
+      const out = [];
+      while (out.length < count && spareIndex < spareRows.length) {
+        const row = spareRows[spareIndex];
+        spareIndex += 1;
+        if (!row || usedEvents.has(row.eventId) || refusedEvents.has(row.eventId)) continue;
+        usedEvents.add(row.eventId);
+        out.push(row);
+      }
+      return out;
+    };
     for (let start = 0; start < timed.length; start += MAX_SHARE_SELECTIONS) {
       let rows = timed.slice(start, start + MAX_SHARE_SELECTIONS);
       let dropped = [];
+      let replaced = [];
       let code = null;
       let errorText = null;
       for (let attempt = 0; attempt < 6 && rows.length; attempt += 1) {
@@ -7564,9 +7587,14 @@ async function buildFootballSlip({
           if (rejected.length && rejected.length < rows.length) {
             const dropSet = new Set(rejected);
             const bounced = rows.filter((_, index) => dropSet.has(index));
-            dropped = dropped.concat(bounced);
-            droppedPicks.push(...bounced);
-            rows = rows.filter((_, index) => !dropSet.has(index));
+            removedPicks.push(...bounced);
+            const refusedEvents = new Set(bounced.map((row) => row.eventId).filter(Boolean));
+            const replacements = takeReplacements(bounced.length, refusedEvents);
+            replaced = replaced.concat(bounced.slice(0, replacements.length));
+            addedPicks.push(...replacements);
+            droppedPicks.push(...bounced.slice(replacements.length));
+            dropped = dropped.concat(bounced.slice(replacements.length));
+            rows = rows.filter((_, index) => !dropSet.has(index)).concat(replacements);
             continue;
           }
           errorText = String(error?.message || 'SportyBet could not create this code.').slice(0, 200);
@@ -7583,6 +7611,7 @@ async function buildFootballSlip({
         from: kickoffs.length ? new Date(Math.min(...kickoffs)).toISOString() : null,
         to: kickoffs.length ? new Date(Math.max(...kickoffs)).toISOString() : null,
         dropped: dropped.map((row) => ({ event: row.event, market: row.market, pick: row.pick })),
+        replaced: replaced.map((row) => ({ event: row.event, market: row.market, pick: row.pick })),
         ...(errorText ? { error: errorText } : {}),
       });
     }
@@ -7591,8 +7620,16 @@ async function buildFootballSlip({
     if (bookingCode) {
       const made = bookingCodes.filter((entry) => entry.code).length;
       const droppedCount = bookingCodes.reduce((sum, entry) => sum + entry.dropped.length, 0);
+      const replacedCount = bookingCodes.reduce((sum, entry) => sum + entry.replaced.length, 0);
       const failed = bookingCodes.find((entry) => entry.error);
-      bookingCodeMessage = `${made > 1 ? `${made} SportyBet booking codes created (split because one code holds ${MAX_SHARE_SELECTIONS} legs).` : 'Native SportyBet booking code created.'}${droppedCount ? ` SportyBet refused ${droppedCount} leg(s); they were left out of the codes and the slip.` : ''}${failed ? ` One code failed: ${failed.error}` : ''} ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
+      const refusedNote = !(droppedCount + replacedCount)
+        ? ''
+        : !droppedCount
+          ? ` SportyBet refused ${replacedCount} leg(s); each was replaced by the next best game so the slip keeps ${timed.length} legs.`
+          : !replacedCount
+            ? ` SportyBet refused ${droppedCount} leg(s); they were left out of the codes and the slip.`
+            : ` SportyBet refused ${droppedCount + replacedCount} leg(s); ${replacedCount} were replaced by the next best game and ${droppedCount} were left out of the codes and the slip.`;
+      bookingCodeMessage = `${made > 1 ? `${made} SportyBet booking codes created (split because one code holds ${MAX_SHARE_SELECTIONS} legs).` : 'Native SportyBet booking code created.'}${refusedNote}${failed ? ` One code failed: ${failed.error}` : ''} ${unsupportedBooks.join(', ')} codes still cannot be minted.`;
     } else {
       const failed = bookingCodes.find((entry) => entry.error);
       if (failed) logError('SportyBet booking code creation failed:', failed.error);
@@ -7601,10 +7638,11 @@ async function buildFootballSlip({
   }
 
   // A leg SportyBet refused while minting a code is gone from the slip too, so
-  // the picks and the numbers shown with them match the codes above.
-  if (droppedPicks.length) {
-    const droppedSet = new Set(droppedPicks);
-    picked = picked.filter((row) => !droppedSet.has(row));
+  // the picks and the numbers shown with them match the codes above. A refused
+  // leg with a spare is swapped for that game, and the swap is in the code.
+  if (removedPicks.length || addedPicks.length) {
+    const removedSet = new Set(removedPicks);
+    picked = picked.filter((row) => !removedSet.has(row)).concat(addedPicks);
     combined = picked.reduce((product, row) => product * row.price, 1);
     winChance = picked.length ? picked.reduce((chance, row) => chance * (row.fair / 100), 1) : 0;
     reachedTarget = combined >= target;

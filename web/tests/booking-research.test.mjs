@@ -792,7 +792,7 @@ test('trim creates a new code from the exact kept SportyBet selection', async ()
   }
 });
 
-test('trim keeps a slip above 20 legs and still creates a SportyBet code under the 40-leg limit', async () => {
+test('trim keeps a slip above 20 legs and still creates a SportyBet code under the share-code limit', async () => {
   const originalFetch = globalThis.fetch;
   const selections = Array.from({ length: 24 }, (_, index) => ({
     eventId: `sr:match:${80001 + index}`,

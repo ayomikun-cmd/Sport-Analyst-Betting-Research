@@ -166,8 +166,8 @@ test('shots on target over build uses the book de-vig, one leg per game, and rea
   }
 });
 
-test('a shots slip past 40 legs is split into separate SportyBet codes', async () => {
-  const events = Array.from({ length: 41 }, (_, index) =>
+test('a shots slip past 50 legs is split into separate SportyBet codes', async () => {
+  const events = Array.from({ length: 51 }, (_, index) =>
     fixture(201 + index, `Team${index + 1}`, [line('8.5', '1.42', '2.60', '900394')]),
   );
   const { batches } = setup({
@@ -194,24 +194,24 @@ test('a shots slip past 40 legs is split into separate SportyBet codes', async (
     );
     const data = await response.json();
     assert.equal(response.status, 200, JSON.stringify(data));
-    assert.equal(data.picks.length, 41);
+    assert.equal(data.picks.length, 51);
     assert.equal(data.bookingCodes.length, 2);
     assert.deepEqual(
       data.bookingCodes.map((entry) => ({ code: entry.code, legs: entry.legs })),
       [
-        { code: 'SPLIT1', legs: 40 },
+        { code: 'SPLIT1', legs: 50 },
         { code: 'SPLIT2', legs: 1 },
       ],
     );
     assert.equal(data.bookingCode.code, 'SPLIT1');
     assert.deepEqual(
       batches.map((batch) => batch.length),
-      [40, 1],
+      [50, 1],
     );
     assert.ok(batches.flat().every((selection) => selection.marketId === '900394'));
     assert.match(data.bookingCodeMessage, /2 SportyBet booking codes created/);
     assert.match(data.note, /split into 2 SportyBet code/);
-    assert.equal(data.legsRequested, 41, 'the all-games ask reports the legs it actually found');
+    assert.equal(data.legsRequested, 51, 'the all-games ask reports the legs it actually found');
   } finally {
     delete globalThis.fetch;
   }
@@ -274,7 +274,7 @@ test('a refused leg is removed from a single-code slip and the numbers are recom
 });
 
 test('a refused leg is removed from a split slip so the slip matches its codes', async () => {
-  const events = Array.from({ length: 41 }, (_, index) =>
+  const events = Array.from({ length: 51 }, (_, index) =>
     fixture(401 + index, `Split${index + 1}`, [line('8.5', '1.42', '2.60', '900394')]),
   );
   const { batches } = setup({
@@ -302,18 +302,18 @@ test('a refused leg is removed from a split slip so the slip matches its codes',
     );
     const data = await response.json();
     assert.equal(response.status, 200, JSON.stringify(data));
-    assert.equal(data.picks.length, 40, 'the refused leg is gone from the slip');
+    assert.equal(data.picks.length, 50, 'the refused leg is gone from the slip');
     const refusedEvent = batches[0][0].eventId;
     assert.ok(data.picks.every((pick) => pick.sportySelection.eventId !== refusedEvent));
     assert.deepEqual(
       batches.map((batch) => batch.length),
-      [40, 39, 1],
+      [50, 49, 1],
       'the first code was retried without the refused leg, then the second code was made',
     );
     assert.deepEqual(
       data.bookingCodes.map((entry) => ({ code: entry.code, legs: entry.legs })),
       [
-        { code: 'SPLIT1', legs: 39 },
+        { code: 'SPLIT1', legs: 49 },
         { code: 'SPLIT2', legs: 1 },
       ],
     );
@@ -330,10 +330,74 @@ test('a refused leg is removed from a split slip so the slip matches its codes',
     assert.equal(data.target, expectedCombined);
     assert.equal(data.winChance, expectedChance);
     assert.equal(data.reachedTarget, true);
-    assert.equal(data.bookingCodes[0].combined, Number((1.42 ** 39).toFixed(2)));
+    assert.equal(data.bookingCodes[0].combined, Number((1.42 ** 49).toFixed(2)));
     assert.equal(data.bookingCodes[1].combined, 1.42);
     assert.match(data.bookingCodeMessage, /2 SportyBet booking codes created/);
     assert.match(data.bookingCodeMessage, /refused 1 leg\(s\); they were left out of the codes and the slip/);
+  } finally {
+    delete globalThis.fetch;
+  }
+});
+
+test('a 50-game slip stays 50 games in one code when SportyBet refuses a leg', async () => {
+  const events = Array.from({ length: 55 }, (_, index) =>
+    fixture(501 + index, `Spare${index + 1}`, [line('8.5', '1.42', '2.60', '900394')]),
+  );
+  const { batches } = setup({
+    feedEvents: events,
+    pools: events.map((event) => ({ ...event, markets: resultMarket })),
+    trees: {},
+    codes: ['FIFTY1'],
+    reject: (selections, call) => (call === 0 ? [selections[0]] : null),
+  });
+  try {
+    const { default: worker } = await import('../worker.js?shots-build-backfill');
+    const response = await worker.fetch(
+      new Request('https://sa.test/api/build', {
+        method: 'POST',
+        headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          target: 1.2,
+          startDay: day,
+          endDay: day,
+          legs: 50,
+          marketPreference: 'shots-over',
+        }),
+      }),
+      {},
+    );
+    const data = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(data));
+    assert.equal(data.picks.length, 50, 'the refused leg is replaced so the ask is still 50 games');
+    assert.equal(new Set(data.picks.map((pick) => pick.eventId)).size, 50, 'one leg per game');
+    const refusedEvent = batches[0][0].eventId;
+    assert.ok(data.picks.every((pick) => pick.sportySelection.eventId !== refusedEvent));
+    assert.deepEqual(
+      batches.map((batch) => batch.length),
+      [50, 50],
+      'the one code was retried with 50 legs, including the replacement',
+    );
+    assert.deepEqual(
+      batches[1].map((selection) => selection.eventId).sort(),
+      data.picks.map((pick) => pick.sportySelection.eventId).sort(),
+      'the booked code holds exactly the slip picks',
+    );
+    assert.equal(data.bookingCodes.length, 1, 'a 50-game slip fits one SportyBet code');
+    assert.equal(data.bookingCodes[0].code, 'FIFTY1');
+    assert.equal(data.bookingCodes[0].legs, 50);
+    assert.equal(data.bookingCodes[0].dropped.length, 0);
+    assert.equal(data.bookingCodes[0].replaced.length, 1);
+    const kept = data.picks;
+    const expectedCombined = Number(kept.reduce((product, pick) => product * pick.price, 1).toFixed(2));
+    const expectedChance = Number((kept.reduce((chance, pick) => chance * (pick.fair / 100), 1) * 100).toFixed(2));
+    assert.equal(data.combined, expectedCombined);
+    assert.equal(data.winChance, expectedChance);
+    assert.equal(data.legsRequested, 50);
+    assert.equal(data.bookingCodes[0].combined, expectedCombined);
+    assert.match(
+      data.bookingCodeMessage,
+      /refused 1 leg\(s\); each was replaced by the next best game so the slip keeps 50 legs/,
+    );
   } finally {
     delete globalThis.fetch;
   }
