@@ -56,4 +56,9 @@ export default [
       globals: globals.node,
     },
   },
+  {
+    // Parts of these run inside the page.
+    files: ['tests/browser/*.mjs'],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
+  },
 ];

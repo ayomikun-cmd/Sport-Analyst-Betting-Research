@@ -143,6 +143,9 @@ reports actual prices, but conversational analysis and narrated fixture
 research are unavailable; the page displays this configuration status.
 
 Run `npm test` for focused checks and `npm run check` for JavaScript syntax validation.
+`npm run test:browser` clicks through the site in the installed Chrome at phone and
+computer width, with recorded answers. `RECORD=http://localhost:8787 npm run test:browser`
+records them again from a running local copy (set `CODE` in the test to a slip that is still open).
 Run `npm run lint` and `npm run format:check` before opening a change; these are
 also enforced by the Worker GitHub Actions workflow. On mobile, use the fixed
 bottom navigation to move between Feed, Discover, Convert, Alerts and Me.

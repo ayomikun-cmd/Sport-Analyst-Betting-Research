@@ -494,6 +494,8 @@ const isVirtualRow = (raw, league) =>
 
 /** Wait before asking SportyBet once more for a list that came back empty. */
 export const LIST_RETRY = { waits: [1200] };
+/** Gaps left between requests to SportyBet that follow each other. Tests drop them. */
+export const PAUSES = { reprice: 250, resultDays: 3000 };
 const RATE_LIMITED = 19411;
 const RATE_PAUSE_MS = 30_000;
 let pausedUntil = 0;
@@ -8158,7 +8160,7 @@ async function handleReprice(request) {
         // The book drops the odd request in a burst; one retry separates a
         // transient miss from a market that really is gone.
         try {
-          await new Promise((resolve) => setTimeout(resolve, 250));
+          await new Promise((resolve) => setTimeout(resolve, PAUSES.reprice));
           tree = await sportyEventTree(id);
         } catch {
           repriced.push({
@@ -8640,7 +8642,7 @@ const formDays = () => {
 /** The daily job collects a few missing days, slowly. Reading four weeks at
  * once takes over 90 requests, which is what made SportyBet limit the site. */
 const RESULT_DAYS_A_RUN = 6;
-async function collectMissingResults(env, pauseMs = 3000) {
+async function collectMissingResults(env, pauseMs = PAUSES.resultDays) {
   let collected = 0;
   for (const day of formDays()) {
     if (collected >= RESULT_DAYS_A_RUN) break;
