@@ -52,6 +52,10 @@ const SWAP_IDS = new Set([
   '29',
 ]);
 
+/** Every market an edit reads: the ones it may move to, and the 1X2s that
+ * double chance is worked out from. */
+export const EDIT_MARKETS = new Set([...SWAP_IDS, '1', '60', '83']);
+
 /** Double chance prices overlap, so they are read from the matching 1X2. */
 const DOUBLE_CHANCE_SOURCE = { 10: '1', 63: '60', 85: '83' };
 

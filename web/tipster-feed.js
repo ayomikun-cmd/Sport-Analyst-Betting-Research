@@ -29,6 +29,8 @@ export const FEED_LIMITS = {
   workMs: 20_000,
   retryMs: 1.5 * MINUTE,
   tries: 3,
+  // A busy bookmaker is worth more tries: what it already sent is saved.
+  busyTries: 8,
   // A code is worth reading only while its games can still be played.
   freshMs: 24 * 60 * MINUTE,
   // An alert about a post older than this is not news.
@@ -259,7 +261,7 @@ export function createTipsterFeed({
       result = { ok: false, retry: true, error: 'This could not be read just now.' };
     }
     if (!result.ok) row.error = result.error;
-    if (!result.ok && result.retry && row.tries < limits.tries) {
+    if (!result.ok && result.retry && row.tries < (result.busy ? limits.busyTries : limits.tries)) {
       row.nextTry = now() + limits.retryMs;
       return null;
     }
@@ -391,7 +393,15 @@ export function createTipsterFeed({
 
   function expire(state) {
     for (const post of state.posts) {
-      if (now() - Date.parse(post.postedAt) < limits.freshMs) continue;
+      if (now() - Date.parse(post.postedAt) < limits.freshMs) {
+        // Given up on while SportyBet was busy: it still has tries left.
+        for (const row of parts(post)) {
+          if (row.state === 'failed' && /limiting requests/.test(row.error) && row.tries < limits.busyTries) {
+            row.state = 'waiting';
+          }
+        }
+        continue;
+      }
       for (const row of parts(post)) {
         if (!settled(row)) Object.assign(row, { state: 'failed', error: row.error || 'Not read in time.' });
       }
