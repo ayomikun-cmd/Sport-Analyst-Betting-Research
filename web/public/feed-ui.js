@@ -62,10 +62,29 @@ function ago(iso) {
 
 /* ---------------------------------------------------------------- tickets */
 
+/** A punter's own edits of one slip are shown together, with ours under them. */
+function editsRow({ codes, whole }) {
+  const read = codes.filter(isRead);
+  const settled = codes.every((row) => ['won', 'lost'].includes(row.result?.status));
+  const won = codes.find((row) => row.result?.status === 'won');
+  return {
+    ...(read[0] || codes[0]),
+    edits: codes,
+    starts: read
+      .map((row) => row.starts)
+      .filter(Boolean)
+      .sort()[0],
+    result: settled ? (won || codes[0]).result : null,
+    versions: whole?.versions || [],
+    joined: whole?.state === 'done' ? whole.code : null,
+  };
+}
+
 /** Every slip in a post, as one row each. A slip cut into codes is one slip.
  * When one code already holds the games of the others, they stay apart. */
 function slipsOf(post) {
   const { whole, codes } = post;
+  if (post.editOf && codes.length > 1) return [editsRow(post)];
   if (whole?.state !== 'done') return codes;
   if (!codes.some((row) => row.code === whole.code)) return [whole];
   return codes.map((row) => (row.code === whole.code ? { ...row, versions: whole.versions } : row));
@@ -96,16 +115,60 @@ const copyButton = (code) =>
   `<button class="copy" type="button" data-copy="${escapeHtml(code)}" aria-label="Copy ${escapeHtml(code)}">⧉</button>`;
 
 function editChip(post, row, version) {
-  const label = `${shortOdds(version.target).replace('.00', '')} odds`;
+  // An edit that fell short is shown by the odds it has, not by the ones asked for.
+  const size = version.same || version.reached === false ? version.odds || version.target : version.target;
+  const label = `${shortOdds(size).replace(/\.\d+$/, (part) => (size < 10 ? part : ''))} odds`;
   if (version.state === 'waiting') return `<span class="edit-chip busy">Cutting to ${label}…</span>`;
   if (version.state !== 'done') return '';
-  return `<button class="edit-chip" type="button" data-slip="${escapeHtml(post.id)}" data-code="${escapeHtml(row.code)}" data-at="${version.target}">
-    <b>${label}</b><span class="mono">${escapeHtml(version.code)}</span><small>${version.swaps ? `${version.swaps} swapped` : games(version.legs)}</small></button>`;
+  return `<button class="edit-chip" type="button" data-slip="${escapeHtml(post.id)}" data-code="${escapeHtml(row.joined || row.code)}" data-at="${version.target}">
+    <b>${label}</b><span class="mono">${escapeHtml(version.code)}</span><small>${version.same && version.chance ? oneIn(version.chance) : version.swaps ? `${version.swaps} swapped` : games(version.legs)}</small></button>`;
 }
+
+/** Our option next to the punter's own edit at the same odds. Nothing is said
+ * unless ours pays about as much and is likelier. */
+function betterLine(name, row) {
+  const ours = (row.versions || []).find((version) => version.same && version.state === 'done');
+  if (!ours?.chance) return '';
+  const rivals = (row.edits || [row]).filter((one) => one.chance && one.odds);
+  const [closest] = rivals.sort((a, b) => Math.abs(a.odds - ours.odds) - Math.abs(b.odds - ours.odds));
+  if (!closest || ours.chance <= closest.chance || ours.odds < closest.odds * 0.97) return '';
+  return `Same odds, better chance: ours is ${oneIn(ours.chance)}, ${name}'s ${closest.code} is ${oneIn(closest.chance)}.`;
+}
+
+function editsTicketHtml(post, row, status) {
+  const name = punterById(post.source)?.name || post.source;
+  const better = betterLine(name, row);
+  const chips = row.versions.map((version) => editChip(post, row, version)).join('');
+  const line = (one) => {
+    const result = { won: 'Won', lost: 'Lost' }[one.result?.status];
+    const about = isRead(one)
+      ? [`${shortOdds(one.odds)} odds`, oneIn(one.chance).replace('about ', '')].filter(Boolean).join(' · ')
+      : one.state === 'failed'
+        ? 'Could not be opened'
+        : 'Reading…';
+    return `<li><strong>${escapeHtml(one.code)}</strong>${copyButton(one.code)}<span>${escapeHtml(result || about)}</span>${isRead(one) ? `<button class="btn btn-ghost btn-sm" type="button" data-slip="${escapeHtml(post.id)}" data-code="${escapeHtml(one.code)}">See slip</button>` : ''}</li>`;
+  };
+  return `<li class="ticket edits ${status}">
+    <div class="ticket-main">
+      ${ticketWho(post)}
+      <p class="ticket-tag">${escapeHtml(name)}'s edits on ${escapeHtml(post.editOf)}</p>
+      <ul class="ticket-lines">${row.edits.map(line).join('')}</ul>
+      <p class="ticket-when">${CLOCK}${escapeHtml(startLine(row, status))}</p>
+    </div>
+    ${chips ? `<div class="ticket-edits"><span>${better ? 'Our better options' : 'Our edits'}</span>${chips}${better ? `<p class="hint">${escapeHtml(better)}</p>` : ''}</div>` : ''}
+  </li>`;
+}
+
+const ticketWho = (post) => {
+  const name = punterById(post.source)?.name;
+  return `<div class="ticket-who">${avatar(name)}<div><b>${escapeHtml(name || post.source)}</b><a href="${escapeHtml(post.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ago(post.postedAt))} · see post ↗</a></div></div>`;
+};
 
 function ticketHtml(post, row) {
   const punter = punterById(post.source);
   const status = statusOf(row);
+  if (row.edits) return editsTicketHtml(post, row, status);
+  const better = betterLine(punter?.name || '', row);
   const book = row.book || (post.whole === row ? 'SportyBet' : 'Code');
   const code = row.sporty?.code || row.code;
   const canOpen = isRead(row) && (book !== 'Bet9ja' || row.sporty);
@@ -120,7 +183,8 @@ function ticketHtml(post, row) {
   const edits = (row.versions || []).map((version) => editChip(post, row, version)).join('');
   return `<li class="ticket ${status}">
     <div class="ticket-main">
-      <div class="ticket-who">${avatar(punter?.name)}<div><b>${escapeHtml(punter?.name || post.source)}</b><a href="${escapeHtml(post.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ago(post.postedAt))} · see post ↗</a></div></div>
+      ${ticketWho(post)}
+      ${post.editOf ? `<p class="ticket-tag">${escapeHtml(punter?.name || '')}'s edit on ${escapeHtml(post.editOf)}</p>` : ''}
       <div class="ticket-code"><span class="book ${book === 'Bet9ja' ? 'bet9ja' : ''}">${escapeHtml(row.from ? `${row.from.length} codes joined` : book)}</span><strong>${escapeHtml(row.code)}</strong>${copyButton(row.code)}</div>
       ${row.sporty ? `<div class="ticket-code"><span class="book">SportyBet copy</span><strong>${escapeHtml(row.sporty.code)}</strong>${copyButton(row.sporty.code)}</div>` : ''}
       <p class="ticket-when">${CLOCK}${escapeHtml(startLine(row, status))}</p>
@@ -132,7 +196,7 @@ function ticketHtml(post, row) {
       }
     </div>
     <div class="ticket-stub">${stub}</div>
-    ${edits ? `<div class="ticket-edits"><span>Our edits</span>${edits}</div>` : ''}
+    ${edits ? `<div class="ticket-edits"><span>${better ? 'Our better options' : 'Our edits'}</span>${edits}${better ? `<p class="hint">${escapeHtml(better)}</p>` : ''}</div>` : ''}
   </li>`;
 }
 
@@ -256,7 +320,7 @@ function sheetHtml(slip) {
     </section>`;
   };
   return `${jumps}<section class="sv-step" data-part="original">
-      <h3>${escapeHtml(original.from ? `The ${original.from.length} codes joined into one slip` : 'The original slip')}</h3>
+      <h3>${escapeHtml(original.from ? `The ${original.from.length} codes joined into one slip` : slip.editOf ? `${slip.name}'s edit on ${slip.editOf}` : 'The original slip')}</h3>
       ${original.copy ? `<p class="edit-summary">${escapeHtml(original.book)} code ${escapeHtml(original.code)}</p>${codeBar('Same slip on SportyBet', original.copy.code, `${original.copy.legs} of ${games(original.legs)} · ${oddsText(original.copy.odds)} odds`)}` : codeBar(`${original.book} code`, original.code, detail)}
       ${original.from ? `<p class="hint">Posted as ${original.from.map(escapeHtml).join(', ')}.</p>` : ''}
       ${missingHtml(original.missing)}
@@ -318,7 +382,7 @@ function newsRows() {
   const rows = [];
   for (const post of data.posts.filter((row) => isFollowed(row.source) && row.ready)) {
     const name = punterById(post.source)?.name || post.source;
-    const slips = slipsOf(post);
+    const slips = post.editOf ? post.codes : slipsOf(post);
     const [row] = slips;
     if (row) {
       const about =
@@ -331,7 +395,9 @@ function newsRows() {
         id: post.id,
         at: post.postedAt,
         name,
-        title: `${name} posted ${slips.length === 1 ? 'a slip' : `${slips.length} slips`}`,
+        title: post.editOf
+          ? `${name} posted ${plural(slips.length, 'edit')} on ${post.editOf}`
+          : `${name} posted ${slips.length === 1 ? 'a slip' : `${slips.length} slips`}`,
         body: about,
         post: post.id,
         code: isRead(row) ? row.code : null,

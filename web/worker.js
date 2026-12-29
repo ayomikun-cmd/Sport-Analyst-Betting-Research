@@ -3479,6 +3479,10 @@ const firstStart = (legs) =>
     .filter(Boolean)
     .sort()[0] || null;
 
+/** How likely a whole slip is to win, in percent, from SportyBet's own chances. */
+const slipChance = (legs) =>
+  Number((legs.reduce((total, leg) => total * legWorth(leg).chance, 100) || 0).toPrecision(3)) || null;
+
 async function readFeedSlip(code) {
   const slip = await resolveSportyCode(code);
   if (!slip.ok) {
@@ -3492,6 +3496,7 @@ async function readFeedSlip(code) {
     legs: slip.legs.length,
     left: left.length,
     starts: firstStart(slip.legs),
+    chance: left.length === slip.legs.length ? slipChance(left) : null,
     events: slip.legs.map((leg) => leg.event || ''),
     picks: slip.legs.map(slipPick),
   };
@@ -3583,14 +3588,15 @@ async function editFeedCode(env, code, target) {
   }
   // Team news is always read before a slip is offered.
   const check = await ownCall(handleSlipsCheck, env, { codes: [data.bookingCode.code] }).catch(() => null);
-  const legs = check?.data?.slips?.[0]?.legs || [];
+  const { legs = [], worth } = check?.data?.slips?.[0] || {};
   return {
     ok: true,
     code: data.bookingCode.code,
     url: data.bookingCode.url,
     odds: data.combined,
     legs: data.legs.length,
-    chance: data.chance,
+    // Counted as it is for the punter's own slip, so the two can be compared.
+    chance: worth?.chance ? Number((worth.chance * 100).toPrecision(3)) : data.chance,
     swaps: data.swaps,
     reached: data.reached,
     picks: data.legs.map((leg) => ({

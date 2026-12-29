@@ -432,6 +432,53 @@ test('a slip read before start times were kept gets one from a second read', asy
   assert.equal(again.work().filter((call) => call === 'read AB12CD').length, 1);
 });
 
+test("a punter's own edits are named as edits, with one of ours at the same odds", async () => {
+  const codes = '104 odds - Z0JU6Z<br/>74 odds - TYLNR2';
+  const pages = {
+    ...quiet,
+    mooretips: message('mooretips', 1, 'x'),
+    thirty9bilns:
+      message('thirty9bilns', 5095, 'Edits on 200 million👇🏾', { minutesAgo: 7 }) + message('thirty9bilns', 5096, codes),
+  };
+  const { feed, work } = setup(pages, {
+    readSlip: (code) => ({
+      ok: true,
+      odds: code === 'Z0JU6Z' ? 108.9 : 73.2,
+      legs: 18,
+      left: 18,
+      events: [],
+      chance: 0.4,
+    }),
+    merge: () => ({ ok: true, code: 'WHOLE1', url: 'u', legs: 34, odds: 4826 }),
+  });
+  const { posts } = await feed.tick();
+  assert.equal(posts[0].editOf, '200 million');
+  assert.match(posts[0].alert.title, /posted 2 edits on 200 million/);
+  assert.deepEqual(
+    posts[0].whole.versions.map(({ target, same, state }) => [target, Boolean(same), state]),
+    [
+      [109, true, 'done'],
+      [1000, false, 'done'],
+    ],
+  );
+  assert.ok(work().includes('edit WHOLE1 109'));
+  assert.equal(posts[0].codes[0].chance, 0.4);
+});
+
+test('a post read before its label was understood is named as an edit later', async () => {
+  const store = createMemoryStore();
+  const post = message('thirty9bilns', 5096, '104 odds - Z0JU6Z');
+  const slip = { readSlip: () => ({ ok: true, odds: 104, legs: 18, left: 18, events: [], chance: 0.4 }) };
+  const first = setup({ ...quiet, thirty9bilns: post }, { store, ...slip });
+  assert.equal((await first.feed.tick()).posts[0].editOf, null);
+  const label = message('thirty9bilns', 5095, 'Edits on 200 million', { minutesAgo: 7 });
+  const again = setup({ ...quiet, thirty9bilns: label + post }, { store, ...slip });
+  again.clock.now = NOW + 10 * 60_000;
+  const [found] = (await again.feed.tick()).posts;
+  assert.equal(found.editOf, '200 million');
+  assert.equal(found.codes[0].versions[0].code, 'E104');
+});
+
 test('followers are read from the channel page', () => {
   const page = (count) => `<span class="counter_value">${count}</span> <span class="counter_type">subscribers</span>`;
   assert.deepEqual(
