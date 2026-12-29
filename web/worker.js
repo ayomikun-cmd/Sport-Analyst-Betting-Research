@@ -3473,6 +3473,23 @@ async function convertFeedCode(env, code) {
 }
 
 /** One slip from several codes: one pick a match, only matches still to start. */
+/** Books what SportyBet still sells. One refused pick would otherwise cost the
+ * whole slip, so refused picks are left out and handed back. */
+async function bookWhatIsSold(rows, selectionOf) {
+  try {
+    return { bookingCode: await createSportyBetBookingCode(rows.map(selectionOf)), kept: rows, refused: [] };
+  } catch (error) {
+    const rejected = new Set(error?.rejectedIndexes || []);
+    const kept = rows.filter((_, index) => !rejected.has(index));
+    if (!rejected.size || !kept.length) throw error;
+    return {
+      bookingCode: await createSportyBetBookingCode(kept.map(selectionOf)),
+      kept,
+      refused: rows.filter((_, index) => rejected.has(index)),
+    };
+  }
+}
+
 async function mergeFeedCodes(codes) {
   const slips = await mapLimit(codes, 3, (code) => resolveSportyCode(code));
   if (slips.some((slip) => !slip.ok)) {
@@ -3483,9 +3500,9 @@ async function mergeFeedCodes(codes) {
     if (!leg.open || !(Date.parse(leg.kickoff) > Date.now() + EDIT_LIMITS.startBufferMs)) continue;
     if (!picks.has(leg.eventId)) picks.set(leg.eventId, leg);
   }
-  const legs = [...picks.values()].sort((a, b) => a.odds - b.odds).slice(0, MAX_SHARE_SELECTIONS);
-  if (legs.length < 2) return { ok: false, error: 'Its games have started.' };
-  const booked = await createSportyBetBookingCode(legs.map((leg) => leg.sourceSelection));
+  const wanted = [...picks.values()].sort((a, b) => a.odds - b.odds).slice(0, MAX_SHARE_SELECTIONS);
+  if (wanted.length < 2) return { ok: false, error: 'Its games have started.' };
+  const { bookingCode: booked, kept: legs, refused } = await bookWhatIsSold(wanted, (leg) => leg.sourceSelection);
   const odds = Number(legs.reduce((total, leg) => total * leg.odds, 1).toFixed(2));
   return {
     ok: true,
@@ -3495,6 +3512,11 @@ async function mergeFeedCodes(codes) {
     odds,
     starts: firstStart(legs),
     picks: legs.map(slipPick),
+    missing: refused.map((leg) => ({
+      event: leg.event,
+      pick: `${leg.market}: ${leg.selection}`,
+      reason: 'SportyBet would not accept this pick.',
+    })),
   };
 }
 
@@ -6567,19 +6589,20 @@ async function handleCombine(request) {
   }
 
   try {
-    const bookingCode = await createSportyBetBookingCode(eligible.map((item) => item.selection));
+    const { bookingCode, kept, refused } = await bookWhatIsSold(eligible, (item) => item.selection);
     return json({
       sourceCodes: codes,
       bookingCode,
-      legs: eligible.map(({ leg }) => ({
+      legs: kept.map(({ leg }) => ({
         event: leg.event,
         market: leg.market,
         selection: leg.selection,
         odds: leg.odds,
       })),
-      combined: Number(combined.toFixed(2)),
+      combined: Number(kept.reduce((total, item) => total * (item.leg.odds || 1), 1).toFixed(2)),
       duplicates,
       started,
+      refused: refused.map(({ leg }) => leg.event || 'Refused selection'),
       note: 'Duplicate selections were removed and already-started events were excluded. Review the new SportyBet slip and its current prices before placing any bet.',
     });
   } catch (error) {

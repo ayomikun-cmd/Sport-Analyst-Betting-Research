@@ -443,6 +443,7 @@ export function createTipsterFeed({
       odds: made.odds,
       legs: made.legs,
       starts: made.starts || null,
+      missing: made.missing || [],
     });
     await keepSlip(made.code, made);
     whole.versions = targets
@@ -479,9 +480,9 @@ export function createTipsterFeed({
   function expire(state) {
     for (const post of state.posts) {
       if (now() - Date.parse(post.postedAt) < limits.freshMs) {
-        // Given up on while SportyBet was busy: it still has tries left.
+        // Given up on over something that passes: it still has tries left.
         for (const row of parts(post)) {
-          if (row.state === 'failed' && /limiting requests/.test(row.error) && row.tries < limits.busyTries) {
+          if (row.state === 'failed' && /limiting requests|just now/.test(row.error) && row.tries < limits.busyTries) {
             row.state = 'waiting';
           }
         }

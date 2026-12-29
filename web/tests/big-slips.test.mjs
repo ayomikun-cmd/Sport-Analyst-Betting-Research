@@ -85,6 +85,27 @@ test('codes that add up to more than 20 games can be combined', async () => {
   assert.equal(data.legs.length, 30);
 });
 
+test('one refused pick does not cost the whole combined slip', async () => {
+  const slips = { AAAA11: ids(6).slice(0, 3), BBBB22: ids(6).slice(3) };
+  const gone = ids(6)[4];
+  let asked = 0;
+  const reply = (url, init) => {
+    if (init?.method === 'POST') {
+      asked += 1;
+      const { selections } = JSON.parse(init.body);
+      if (selections.some((row) => row.eventId === gone)) {
+        return Response.json({ bizCode: 10000, data: {}, unavailableOutcomes: [{ eventId: gone }] });
+      }
+    }
+    return mint(url, init) || (slips[url.pathname.slice(-6)] && share(slips[url.pathname.slice(-6)]));
+  };
+  const { status, data } = await call('/api/combine', { codes: ['AAAA11', 'BBBB22'] }, reply);
+  assert.equal(status, 200, JSON.stringify(data).slice(0, 200));
+  assert.equal(asked, 2);
+  assert.equal(data.legs.length, 5);
+  assert.equal(data.refused.length, 1);
+});
+
 test('a link pasted in capitals still gives its code', async () => {
   const reply = (url, init) => mint(url, init) || (url.pathname.endsWith('/AAAA11') ? share(ids(3)) : null);
   const link = 'HTTPS://WWW.SPORTYBET.COM/NG/?SHARECODE=AAAA11';
