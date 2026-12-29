@@ -1,31 +1,25 @@
-/* Sport Analyst — codes from followed tipsters (client) */
+/* Sport Analyst — the Feed and Alerts tabs (client) */
+
+import { avatar, follows, getPunters, isFollowed, punterById, setPunters, toggleFollow } from './punters.js';
+import { editGamesHtml, editSummary, escapeHtml, gamesHtml, oddsText, oneIn, plural, shortOdds } from './slip-view.js';
+import { go } from './views.js';
 
 const SEEN_KEY = 'sa.tipfeed.seen';
+const READ_KEY = 'sa.alerts.read';
 const EVERY_MS = 2 * 60_000;
 const BUSY_MS = 30_000;
+// Fewer settled slips than this say more about luck than about the punter.
+const ENOUGH = 5;
+const TOP_PUNTERS = 3;
 const $ = (selector) => document.querySelector(selector);
-const escapeHtml = (value) =>
-  String(value ?? '').replace(
-    /[&<>"']/g,
-    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch],
-  );
-const odds = (value) =>
-  Number(value).toLocaleString('en', value >= 100 ? { maximumFractionDigits: 0 } : { maximumFractionDigits: 2 });
-const games = (count) => `${count} ${count === 1 ? 'game' : 'games'}`;
-const when = (iso) =>
-  new Date(iso).toLocaleString([], {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+const games = (count) => plural(count, 'game');
 const slipUrl = (code) => `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(code)}`;
 
 let data = null;
 let pushKey = null;
 let subscribed = false;
 let timer;
+let tab = 'following';
 
 let toastTimer;
 function toast(message) {
@@ -47,136 +41,142 @@ async function api(path, body) {
   return payload;
 }
 
-/** "about 1 in 1,300" is easier to picture than 0.077%. */
-function oneIn(chancePercent) {
-  if (!(chancePercent > 0)) return '';
-  const n = 100 / chancePercent;
-  if (n < 2) return `about ${Math.round(chancePercent)}% to win`;
-  const step = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 1);
-  return `about 1 in ${(Math.round(n / step) * step).toLocaleString('en')} to win`;
+/* ------------------------------------------------------------------ dates */
+
+const dayStart = (value) => new Date(value).setHours(0, 0, 0, 0);
+function dayName(iso) {
+  const days = Math.round((dayStart(iso) - dayStart(Date.now())) / 86_400_000);
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Tomorrow';
+  if (days === -1) return 'Yesterday';
+  return new Date(iso).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' });
+}
+const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+function ago(iso) {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 24 * 60) return `${Math.round(minutes / 60)}h ago`;
+  return dayName(iso);
 }
 
-function codeRow({ label, code, detail, sporty = true }) {
-  return `<div class="tip-code">
-    <div><span class="booking-label">${escapeHtml(label)}</span><strong class="booking-code">${escapeHtml(code)}</strong><span class="hint">${escapeHtml(detail)}</span></div>
-    <div class="row"><button class="btn btn-ghost btn-sm" type="button" data-copy="${escapeHtml(code)}">Copy</button>${
-      sporty
-        ? `<button class="btn btn-ghost btn-sm" type="button" data-follow="${escapeHtml(code)}">Follow in My slips</button><a class="btn btn-red btn-sm" href="${escapeHtml(slipUrl(code))}" target="_blank" rel="noopener noreferrer">Open ↗</a>`
-        : ''
-    }</div>
-  </div>`;
+/* ---------------------------------------------------------------- tickets */
+
+/** Every slip in a post, as one row each. A slip cut into codes is one slip.
+ * When one code already holds the games of the others, they stay apart. */
+function slipsOf(post) {
+  const { whole, codes } = post;
+  if (whole?.state !== 'done') return codes;
+  if (!codes.some((row) => row.code === whole.code)) return [whole];
+  return codes.map((row) => (row.code === whole.code ? { ...row, versions: whole.versions } : row));
 }
 
-const problem = (text) => `<p class="hint tip-problem">${escapeHtml(text)}</p>`;
+const isRead = (row) => row.state === 'done' || Boolean(row.sporty);
 
-function versionHtml(version) {
-  const label = `Cut to about ${odds(version.target)} odds`;
-  if (version.state === 'waiting') return `<p class="hint">${label}: working on it…</p>`;
-  if (version.state !== 'done') return problem(`${label}: ${version.error || 'not possible.'}`);
-  const detail = [
-    `${odds(version.odds)} odds`,
-    games(version.legs),
-    version.swaps ? `${version.swaps} ${version.swaps === 1 ? 'pick' : 'picks'} swapped` : '',
-    oneIn(version.chance),
-  ].filter(Boolean);
-  const notes = [
-    version.reached === false ? `The games left only reach ${odds(version.odds)} odds.` : '',
-    ...(version.warnings || []),
-    `Team news checked for ${version.newsChecked || 0} of ${games(version.legs)}.`,
-  ].filter(Boolean);
-  return `${codeRow({ label, code: version.code, detail: detail.join(' · ') })}<p class="hint">${notes.map(escapeHtml).join('<br />')}</p>`;
+function statusOf(row) {
+  if (row.result?.status === 'won' || row.result?.status === 'lost') return row.result.status;
+  if (!isRead(row)) return row.state === 'failed' ? 'closed' : 'reading';
+  if (row.starts && Date.parse(row.starts) <= Date.now()) return 'live';
+  return row.left === 0 ? 'live' : 'open';
 }
 
-function missingHtml(missing) {
-  if (!missing?.length) return '';
-  return `<details class="tip-missing"><summary>${games(missing.length)} not on the SportyBet code</summary><ul>${missing
-    .map(
-      (leg) =>
-        `<li><b>${escapeHtml(leg.event)}</b> ${escapeHtml(leg.pick)}<br /><span class="hint">${escapeHtml(leg.reason)}</span></li>`,
-    )
-    .join('')}</ul></details>`;
+function startLine(row, status) {
+  if (status === 'won' || status === 'lost') return 'Settled';
+  if (status === 'reading') return 'Reading the slip…';
+  if (status === 'live') return 'Games have started';
+  if (status === 'closed') return row.book === 'Bet9ja' ? 'Bet9ja slip' : 'Could not be opened';
+  return row.starts ? `Starts ${dayName(row.starts)} ${clock(row.starts)}` : '';
 }
 
-function slipHtml(row) {
-  const versions = (row.versions || []).map(versionHtml).join('');
-  if (row.book === 'Bet9ja') {
-    const theirs = codeRow({
-      label: 'Bet9ja code',
-      code: row.code,
-      detail: row.legs ? `${games(row.legs)} · ${odds(row.odds)} odds` : '',
-      sporty: false,
-    });
-    if (row.sporty) {
-      return `${theirs}${codeRow({
-        label: 'Same slip on SportyBet',
-        code: row.sporty.code,
-        detail: `${row.sporty.legs} of ${games(row.legs)} · ${odds(row.sporty.odds)} odds`,
-      })}${missingHtml(row.missing)}${versions}`;
-    }
-    if (row.state !== 'failed') return `${theirs}<p class="hint">Making the SportyBet copy…</p>`;
-    return `${theirs}${problem(row.error)}<div class="row"><button class="btn btn-red btn-sm" type="button" data-picture>Convert from a screenshot</button></div>`;
-  }
-  if (row.state !== 'done') {
-    const label = row.book ? `${row.book} code` : 'Code';
-    return `${codeRow({ label, code: row.code, detail: '', sporty: false })}${row.state === 'failed' ? problem(row.error) : '<p class="hint">Reading it…</p>'}`;
-  }
-  const left = row.left === row.legs ? games(row.legs) : `${row.left} of ${games(row.legs)} still to start`;
-  return `${codeRow({
-    label: 'SportyBet code',
-    code: row.code,
-    detail: row.left ? `${left} · ${odds(row.odds)} odds` : `${games(row.legs)} · all have started`,
-  })}${versions}`;
+const copyButton = (code) =>
+  `<button class="copy" type="button" data-copy="${escapeHtml(code)}" aria-label="Copy ${escapeHtml(code)}">⧉</button>`;
+
+function editChip(post, row, version) {
+  const label = `${shortOdds(version.target).replace('.00', '')} odds`;
+  if (version.state === 'waiting') return `<span class="edit-chip busy">Cutting to ${label}…</span>`;
+  if (version.state !== 'done') return '';
+  return `<button class="edit-chip" type="button" data-slip="${escapeHtml(post.id)}" data-code="${escapeHtml(row.code)}" data-at="${version.target}">
+    <b>${label}</b><span class="mono">${escapeHtml(version.code)}</span><small>${version.swaps ? `${version.swaps} swapped` : games(version.legs)}</small></button>`;
 }
 
-function wholeHtml(whole) {
-  if (!whole) return '';
-  if (whole.state === 'waiting') return '<p class="hint">Joining these codes into one slip…</p>';
-  if (whole.state !== 'done') return problem(`These codes could not be joined into one slip: ${whole.error || ''}`);
-  return `${codeRow({
-    label: `All ${whole.from.length} codes as one slip`,
-    code: whole.code,
-    detail: `${games(whole.legs)} · ${odds(whole.odds)} odds`,
-  })}${(whole.versions || []).map(versionHtml).join('')}`;
-}
-
-function postHtml(post) {
-  const source = data.sources.find((row) => row.id === post.source);
-  const each = post.codes.map(slipHtml).join('');
-  const codes = post.whole
-    ? `${wholeHtml(post.whole)}<details class="tip-missing"><summary>The ${post.codes.length} codes he posted</summary>${each}</details>`
-    : each;
-  return `<li class="panel tip-post">
-    <div class="tip-head"><b>${escapeHtml(source?.name || post.source)}</b><span class="hint">${escapeHtml(when(post.postedAt))}</span><a class="hint" href="${escapeHtml(post.url)}" target="_blank" rel="noopener noreferrer">See post ↗</a></div>
-    ${codes || (post.working ? '<p class="hint">Reading the picture…</p>' : '')}
-    ${post.pictureError ? problem(post.pictureError) : ''}
+function ticketHtml(post, row) {
+  const punter = punterById(post.source);
+  const status = statusOf(row);
+  const book = row.book || (post.whole === row ? 'SportyBet' : 'Code');
+  const code = row.sporty?.code || row.code;
+  const canOpen = isRead(row) && (book !== 'Bet9ja' || row.sporty);
+  const stub =
+    status === 'won' || status === 'lost'
+      ? `<b class="stub-result">${status === 'won' ? 'Won' : 'Lost'}</b><span>${row.odds > 1 ? `${shortOdds(row.odds)} odds` : games(row.legs)}</span>`
+      : canOpen
+        ? `<b>${row.left === 0 ? '—' : shortOdds((row.sporty || row).odds)}</b><span>odds</span><b class="stub-legs">${row.legs}</b><span>${row.legs === 1 ? 'game' : 'games'}</span>`
+        : book === 'Bet9ja'
+          ? '<button class="btn btn-red btn-sm" type="button" data-picture>Convert</button>'
+          : `<span>${status === 'reading' ? '…' : '—'}</span>`;
+  const edits = (row.versions || []).map((version) => editChip(post, row, version)).join('');
+  return `<li class="ticket ${status}">
+    <div class="ticket-main">
+      <div class="ticket-who">${avatar(punter?.name)}<div><b>${escapeHtml(punter?.name || post.source)}</b><a href="${escapeHtml(post.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ago(post.postedAt))} · see post ↗</a></div></div>
+      <div class="ticket-code"><span class="book ${book === 'Bet9ja' ? 'bet9ja' : ''}">${escapeHtml(row.from ? `${row.from.length} codes joined` : book)}</span><strong>${escapeHtml(row.code)}</strong>${copyButton(row.code)}</div>
+      ${row.sporty ? `<div class="ticket-code"><span class="book">SportyBet copy</span><strong>${escapeHtml(row.sporty.code)}</strong>${copyButton(row.sporty.code)}</div>` : ''}
+      <p class="ticket-when">${escapeHtml(startLine(row, status))}</p>
+      ${row.state === 'failed' ? `<p class="hint">${escapeHtml(book === 'Bet9ja' ? 'Open it on Bet9ja, screenshot the slip, then tap Convert.' : row.error || '')}</p>` : ''}
+      ${
+        canOpen
+          ? `<div class="ticket-actions"><button class="btn btn-ghost btn-sm" type="button" data-slip="${escapeHtml(post.id)}" data-code="${escapeHtml(row.code)}">See slip</button><a class="btn btn-red btn-sm" href="${escapeHtml(slipUrl(code))}" target="_blank" rel="noopener noreferrer">SportyBet ↗</a></div>`
+          : ''
+      }
+    </div>
+    <div class="ticket-stub">${stub}</div>
+    ${edits ? `<div class="ticket-edits"><span>Our edits</span>${edits}</div>` : ''}
   </li>`;
 }
 
-function render() {
-  const list = $('#tipfeed-list');
-  // Keep opened lists open when new data arrives.
-  const open = new Set([...list.querySelectorAll('details[open]')].map((el) => el.dataset.key));
-  list.innerHTML = data.posts.length
-    ? `<ul class="tip-posts">${data.posts.map(postHtml).join('')}</ul>`
-    : `<p class="empty-state">${
-        data.sources.some((source) => source.checkedAt)
-          ? 'No new codes in the last few days.'
-          : 'Looking for new codes…'
-      }</p>`;
-  list.querySelectorAll('.tip-post').forEach((item, post) =>
-    item.querySelectorAll('details').forEach((el, index) => {
-      el.dataset.key = `${data.posts[post].id}:${index}`;
-      el.open = open.has(el.dataset.key);
-    }),
-  );
-  renderAlerts();
+/** The punters with the best win rate, once they have enough settled slips. */
+function topPunters() {
+  return getPunters()
+    .filter((row) => row.stats?.settled >= ENOUGH && row.stats.winRate > 0)
+    .sort((a, b) => b.stats.winRate - a.stats.winRate)
+    .slice(0, TOP_PUNTERS);
 }
 
-function renderAlerts() {
-  const supported = 'Notification' in window && 'serviceWorker' in navigator;
-  const granted = supported && Notification.permission === 'granted';
-  const button = $('#tipfeed-alert');
-  button.hidden = !supported || Notification.permission === 'denied' || (granted && (subscribed || !pushKey));
+function emptyText() {
+  if (tab === 'following' && !follows().length) return 'You do not follow anyone yet. Pick some punters in Discover.';
+  if (tab === 'top') {
+    return topPunters().length
+      ? 'The top punters have no slips like this right now.'
+      : `Nobody has ${ENOUGH} settled slips and a win yet. Results are read every half hour.`;
+  }
+  return data.sources.some((source) => source.checkedAt) ? 'No slips like this right now.' : 'Looking for new codes…';
+}
+
+function render() {
+  const top = topPunters().map((row) => row.id);
+  const wanted = { following: isFollowed, all: () => true, top: (id) => top.includes(id) }[tab];
+  const only = $('#tipfeed-status').value;
+  const rows = data.posts
+    .filter((post) => wanted(post.source))
+    .flatMap((post) => slipsOf(post).map((row) => ({ post, row })))
+    .filter(({ row }) => {
+      const status = statusOf(row);
+      if (only === 'open') return ['open', 'reading', 'closed'].includes(status);
+      return only === 'settled' ? ['won', 'lost'].includes(status) : true;
+    });
+  const failed = data.posts.filter((post) => wanted(post.source) && !post.codes.length && post.pictureError);
+  $('#tipfeed-list').innerHTML = rows.length
+    ? `<ul class="tickets">${rows.map(({ post, row }) => ticketHtml(post, row)).join('')}</ul>`
+    : `<p class="panel empty-state">${escapeHtml(emptyText())}</p>`;
+  if (failed.length && only !== 'settled') {
+    $('#tipfeed-list').insertAdjacentHTML(
+      'beforeend',
+      `<p class="hint">${plural(failed.length, 'picture')} could not be read: ${failed
+        .map(
+          (post) =>
+            `<a href="${escapeHtml(post.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(punterById(post.source)?.name || '')}, ${escapeHtml(ago(post.postedAt))}</a>`,
+        )
+        .join(' · ')}</p>`,
+    );
+  }
   const broken = data.sources.filter((source) => source.problem).map((source) => source.name);
   const checked = data.sources
     .map((source) => source.checkedAt)
@@ -184,43 +184,223 @@ function renderAlerts() {
     .sort()
     .at(-1);
   $('#tipfeed-note').textContent = [
-    broken.length ? `Could not read ${broken.join(' and ')} just now.` : '',
-    subscribed
-      ? 'Alerts are on, even with this page closed.'
-      : granted
-        ? 'Alerts are on while this site is open in a tab.'
-        : supported && Notification.permission === 'denied'
-          ? 'Alerts are blocked. Allow notifications for this site in your browser settings.'
-          : '',
-    checked ? `Checked ${new Date(checked).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : '',
+    checked ? `Checked ${ago(checked)}` : 'Checking…',
+    broken.length ? `could not read ${broken.join(' and ')}` : '',
   ]
     .filter(Boolean)
-    .join(' ');
+    .join(' · ');
+  renderAlerts();
 }
 
-function readSeen() {
+/* ------------------------------------------------------------- slip sheet */
+
+function codeBar(label, code, detail) {
+  return `<div class="tip-code">
+    <div><span class="booking-label">${escapeHtml(label)}</span><strong class="booking-code">${escapeHtml(code)}</strong><span class="hint">${escapeHtml(detail)}</span></div>
+    <div class="row"><button class="btn btn-ghost btn-sm" type="button" data-copy="${escapeHtml(code)}">Copy</button><button class="btn btn-ghost btn-sm" type="button" data-follow="${escapeHtml(code)}">Save to my slips</button><a class="btn btn-red btn-sm" href="${escapeHtml(slipUrl(code))}" target="_blank" rel="noopener noreferrer">Open ↗</a></div>
+  </div>`;
+}
+
+function missingHtml(missing) {
+  if (!missing.length) return '';
+  return `<details class="sv-block"><summary>${games(missing.length)} not on the SportyBet copy</summary><ul class="sv-games">${missing
+    .map(
+      (leg) =>
+        `<li class="sv-game"><div class="sv-top"><b>${escapeHtml(leg.event)}</b></div><div class="sv-tags"><span>${escapeHtml(leg.pick)}</span><span class="sv-why">${escapeHtml(leg.reason)}</span></div></li>`,
+    )
+    .join('')}</ul></details>`;
+}
+
+const targetText = (target) => Number(target).toLocaleString('en');
+
+function sheetHtml(slip) {
+  const { original, versions } = slip;
+  const settled = { won: 'Won', lost: 'Lost' }[original.result?.status];
+  const detail = [
+    games(original.legs),
+    original.odds > 1 ? `${oddsText(original.odds)} odds` : '',
+    original.left && original.left < original.legs ? `${original.left} still to start when read` : '',
+    settled || '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const jumps = versions.length
+    ? `<nav class="sv-jumps" aria-label="Parts of this slip"><button type="button" data-jump="original">Original</button>${versions
+        .map((row) => `<button type="button" data-jump="${row.target}">Edit to ${targetText(row.target)}</button>`)
+        .join('')}</nav>`
+    : '';
+  const step = (version) => {
+    const notes = [
+      version.reached === false ? `The games left only reach ${oddsText(version.odds)} odds.` : '',
+      ...(version.warnings || []),
+      `Team news checked for ${version.newsChecked || 0} of ${games(version.legs)}.`,
+    ].filter(Boolean);
+    return `<section class="sv-step" data-part="${version.target}">
+      <h3>Our edit to about ${targetText(version.target)} odds</h3>
+      ${codeBar('SportyBet code', version.code, [`${oddsText(version.odds)} odds`, games(version.legs), oneIn(version.chance)].filter(Boolean).join(' · '))}
+      <p class="edit-summary">${escapeHtml(editSummary(version))}</p>
+      ${editGamesHtml(version)}
+      <p class="hint">${notes.map(escapeHtml).join('<br />')}</p>
+    </section>`;
+  };
+  return `${jumps}<section class="sv-step" data-part="original">
+      <h3>${escapeHtml(original.from ? `The ${original.from.length} codes joined into one slip` : 'The original slip')}</h3>
+      ${original.copy ? `<p class="edit-summary">${escapeHtml(original.book)} code ${escapeHtml(original.code)}</p>${codeBar('Same slip on SportyBet', original.copy.code, `${original.copy.legs} of ${games(original.legs)} · ${oddsText(original.copy.odds)} odds`)}` : codeBar(`${original.book} code`, original.code, detail)}
+      ${original.from ? `<p class="hint">Posted as ${original.from.map(escapeHtml).join(', ')}.</p>` : ''}
+      ${missingHtml(original.missing)}
+      ${original.picks.length ? gamesHtml(original.picks) : '<p class="hint">Its games could not be read just now. Open the code on SportyBet to see them.</p>'}
+    </section>${versions.map(step).join('')}`;
+}
+
+let sheetFor = null;
+async function openSlip(post, code, at) {
+  const sheet = $('#slip-sheet');
+  const body = $('#slip-sheet-body');
+  const key = `${post} ${code}`;
+  sheetFor = key;
+  const known = data?.posts.find((row) => row.id === post);
+  $('#slip-sheet-title').textContent = known
+    ? `${punterById(known.source)?.name || ''} · ${ago(known.postedAt)}`
+    : 'Slip';
+  body.innerHTML = '<div class="skeleton" style="height:220px"></div>';
+  if (!sheet.open) sheet.showModal();
+  body.scrollTop = 0;
   try {
-    const seen = JSON.parse(localStorage.getItem(SEEN_KEY));
-    return Array.isArray(seen) ? seen : null;
+    const slip = await api(`/api/feed/slip?post=${encodeURIComponent(post)}&code=${encodeURIComponent(code)}`);
+    if (sheetFor !== key) return;
+    body.innerHTML = sheetHtml(slip);
+    if (at) jump(at);
+  } catch (error) {
+    if (sheetFor === key) body.innerHTML = `<p class="empty-state">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function jump(part) {
+  const body = $('#slip-sheet-body');
+  const target = body.querySelector(`[data-part="${part}"]`);
+  // 56px is the bar of buttons that stays at the top.
+  if (target) body.scrollTo({ top: target.offsetTop - 56, behavior: 'smooth' });
+}
+
+/* ----------------------------------------------------------------- alerts */
+
+function saved(key) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key));
+    return Array.isArray(value) ? value : null;
   } catch {
     return null;
   }
+}
+function keep(key, ids) {
+  try {
+    localStorage.setItem(key, JSON.stringify([...new Set(ids)].slice(0, 200)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** News about followed punters: new slips, and slips that won. */
+function newsRows() {
+  const rows = [];
+  for (const post of data.posts.filter((row) => isFollowed(row.source) && row.ready)) {
+    const name = punterById(post.source)?.name || post.source;
+    const slips = slipsOf(post);
+    const [row] = slips;
+    if (row) {
+      const about =
+        isRead(row) && row.left !== 0
+          ? `${games(row.legs)} at ${oddsText((row.sporty || row).odds)} odds${row.starts ? `. First game ${dayName(row.starts)} ${clock(row.starts)}` : ''}`
+          : isRead(row)
+            ? `${games(row.legs)}, already started`
+            : `${row.book || 'Code'} ${row.code}`;
+      rows.push({
+        id: post.id,
+        at: post.postedAt,
+        name,
+        title: `${name} posted ${slips.length === 1 ? 'a slip' : `${slips.length} slips`}`,
+        body: about,
+        post: post.id,
+        code: isRead(row) ? row.code : null,
+      });
+    }
+    for (const won of slips.filter((slip) => slip.result?.status === 'won')) {
+      rows.push({
+        id: `won:${won.code}`,
+        at: won.result.settledAt || post.postedAt,
+        name,
+        won: true,
+        title: `${name}'s slip won`,
+        body: `${won.code} · ${games(won.legs)}${won.odds > 1 ? ` at ${oddsText(won.odds)} odds` : ''}`,
+        post: post.id,
+        code: won.code,
+      });
+    }
+  }
+  return rows.sort((a, b) => (a.at < b.at ? 1 : -1));
+}
+
+function renderAlerts() {
+  const rows = newsRows();
+  // The first visit starts with a clean slate instead of days of old news.
+  if (!saved(READ_KEY) && rows.length) {
+    keep(
+      READ_KEY,
+      rows.filter((row) => Date.now() - Date.parse(row.at) > 12 * 3_600_000).map((row) => row.id),
+    );
+  }
+  const read = new Set(saved(READ_KEY) || []);
+  const unread = rows.filter((row) => !read.has(row.id)).length;
+  document.querySelectorAll('[data-unread]').forEach((badge) => {
+    badge.hidden = !unread;
+    badge.textContent = unread > 9 ? '9+' : unread;
+  });
+  $('#alerts-count').textContent = unread ? `${unread} unread` : 'All read';
+  $('#alerts-read').hidden = !unread;
+  const days = new Map();
+  for (const row of rows) days.set(dayName(row.at), [...(days.get(dayName(row.at)) || []), row]);
+  $('#alerts-list').innerHTML = rows.length
+    ? [...days]
+        .map(
+          ([day, list]) =>
+            `<h3 class="alert-day">${escapeHtml(day)}</h3><ul class="alert-rows">${list
+              .map(
+                (
+                  row,
+                ) => `<li><button type="button" class="alert-row${read.has(row.id) ? '' : ' unread'}" data-news="${escapeHtml(row.id)}" data-post="${escapeHtml(row.post)}" data-news-code="${escapeHtml(row.code || '')}">
+                ${row.won ? '<span class="avatar won" aria-hidden="true">✓</span>' : avatar(row.name)}
+                <span><b>${escapeHtml(row.title)}</b><small>${escapeHtml(row.body)}</small></span><time>${escapeHtml(clock(row.at))}</time></button></li>`,
+              )
+              .join('')}</ul>`,
+        )
+        .join('')
+    : `<p class="panel empty-state">${follows().length ? 'Nothing new from the punters you follow.' : 'Follow punters in Discover to hear when they post.'}</p>`;
+  renderSwitch();
+}
+
+function renderSwitch() {
+  const supported = 'Notification' in window && 'serviceWorker' in navigator;
+  const granted = supported && Notification.permission === 'granted';
+  const denied = supported && Notification.permission === 'denied';
+  $('#tipfeed-alert').hidden = !supported || denied || (granted && (subscribed || !pushKey));
+  $('#alerts-note').textContent = subscribed
+    ? 'Alerts are on for the punters you follow, even with this page closed.'
+    : granted
+      ? 'Alerts show while this site is open in a tab.'
+      : denied
+        ? 'Alerts are blocked. Allow notifications for this site in your browser settings.'
+        : '';
 }
 
 /** Announces posts that are ready and new to this browser. The first visit
  * only takes note of what is already there. */
 async function announce() {
-  const seen = readSeen();
+  const seen = saved(SEEN_KEY);
   const ready = data.posts.filter((post) => post.ready && post.alert);
-  const fresh = seen ? ready.filter((post) => !seen.includes(post.id)) : [];
-  try {
-    localStorage.setItem(
-      SEEN_KEY,
-      JSON.stringify([...new Set([...ready.map((post) => post.id), ...(seen || [])])].slice(0, 120)),
-    );
-  } catch {
-    return; // without storage every check would announce the same posts
-  }
+  const fresh = seen ? ready.filter((post) => !seen.includes(post.id) && isFollowed(post.source)) : [];
+  // Without storage every check would announce the same posts.
+  if (!keep(SEEN_KEY, [...ready.map((post) => post.id), ...(seen || [])])) return;
   for (const post of fresh.slice(0, 3)) {
     toast(post.alert.title);
     if (subscribed || !('Notification' in window) || Notification.permission !== 'granted') continue;
@@ -230,7 +410,7 @@ async function announce() {
         body: post.alert.body,
         icon: '/img/icon-192.png',
         tag: post.id,
-        data: { url: '/#tipster-feed' },
+        data: { url: '/#alerts' },
       });
     } catch {
       /* the post is still on the page */
@@ -238,15 +418,22 @@ async function announce() {
   }
 }
 
+/* ---------------------------------------------------------------- loading */
+
 async function refresh(path = '/api/feed/refresh') {
   clearTimeout(timer);
+  const button = $('#tipfeed-refresh');
+  button.disabled = true;
   try {
     data = await api(path);
+    setPunters(data.sources);
     render();
+    document.dispatchEvent(new CustomEvent('sa:punters'));
     await announce();
   } catch (error) {
-    if (!data) $('#tipfeed-list').innerHTML = `<p class="empty-state">${escapeHtml(error.message)}</p>`;
+    if (!data) $('#tipfeed-list').innerHTML = `<p class="panel empty-state">${escapeHtml(error.message)}</p>`;
   }
+  button.disabled = false;
   timer = setTimeout(refresh, data?.posts.some((post) => post.working) ? BUSY_MS : EVERY_MS);
 }
 
@@ -268,7 +455,12 @@ async function readPush() {
   } catch {
     pushKey = null;
   }
-  renderAlerts();
+  renderSwitch();
+}
+
+async function savePush(subscription) {
+  const body = { subscription: subscription.toJSON(), sources: follows() };
+  subscribed = (await api('/api/feed/subscribe', body)).subscribed;
 }
 
 async function turnOnAlerts() {
@@ -277,15 +469,83 @@ async function turnOnAlerts() {
   }
   if (pushKey) {
     const { pushManager } = await navigator.serviceWorker.ready;
-    const subscription =
+    await savePush(
       (await pushManager.getSubscription()) ||
-      (await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(pushKey) }));
-    subscribed = (await api('/api/feed/subscribe', { subscription: subscription.toJSON() })).subscribed;
+        (await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(pushKey) })),
+    );
   }
   toast('Alerts are on');
 }
 
+/** Alerts follow the list of punters, so a change there is sent on. */
+async function moveAlerts() {
+  if (!subscribed) return;
+  const subscription = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+  if (subscription) await savePush(subscription);
+}
+
+/* ----------------------------------------------------------------- events */
+
+async function copyCode(code) {
+  try {
+    await navigator.clipboard.writeText(code);
+    toast(`${code} copied`);
+  } catch {
+    toast('Copy unavailable. Select the code and copy it.');
+  }
+}
+
+function onClick(event) {
+  const hit = (selector) => event.target.closest(selector);
+  const copy = hit('[data-copy]');
+  if (copy) return copyCode(copy.dataset.copy);
+  const slip = hit('[data-slip]');
+  if (slip) return openSlip(slip.dataset.slip, slip.dataset.code, slip.dataset.at);
+  const track = hit('[data-follow]');
+  if (track) {
+    toast(`${track.dataset.follow} is in My slips`);
+    // Sent second: My slips shows its own message when its list is full.
+    return document.dispatchEvent(new CustomEvent('sa:code', { detail: { code: track.dataset.follow } }));
+  }
+  if (hit('[data-picture]')) return go('picture-convert');
+  const part = hit('[data-jump]');
+  if (part) return jump(part.dataset.jump);
+}
+
 function init() {
+  $('#tipfeed-list').addEventListener('click', onClick);
+  $('#tipfeed-refresh').addEventListener('click', () => refresh());
+  $('#tipfeed-status').addEventListener('change', () => data && render());
+  $('#tipfeed-tabs').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-feed-tab]');
+    if (!button) return;
+    tab = button.dataset.feedTab;
+    document
+      .querySelectorAll('[data-feed-tab]')
+      .forEach((row) => row.setAttribute('aria-pressed', String(row === button)));
+    if (data) render();
+  });
+
+  const sheet = $('#slip-sheet');
+  sheet.addEventListener('click', (event) => {
+    if (event.target === sheet || event.target.closest('[data-close]')) return sheet.close();
+    onClick(event);
+  });
+  // The back button leaves the slip as well as the tab.
+  window.addEventListener('hashchange', () => sheet.close());
+
+  $('#alerts-list').addEventListener('click', (event) => {
+    const row = event.target.closest('[data-news]');
+    if (!row) return;
+    keep(READ_KEY, [row.dataset.news, ...(saved(READ_KEY) || [])]);
+    renderAlerts();
+    if (row.dataset.newsCode) openSlip(row.dataset.post, row.dataset.newsCode);
+    else go('tipster-feed');
+  });
+  $('#alerts-read').addEventListener('click', () => {
+    keep(READ_KEY, [...newsRows().map((row) => row.id), ...(saved(READ_KEY) || [])]);
+    renderAlerts();
+  });
   $('#tipfeed-alert').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     button.disabled = true;
@@ -295,30 +555,36 @@ function init() {
       toast(error.message);
     } finally {
       button.disabled = false;
-      renderAlerts();
+      renderSwitch();
     }
   });
-  $('#tipfeed-list').addEventListener('click', async (event) => {
-    const follow = event.target.closest('[data-follow]');
-    if (follow) {
-      toast(`${follow.dataset.follow} is in My slips`);
-      // Sent second: My slips shows its own message when its list is full.
-      document.dispatchEvent(new CustomEvent('sa:code', { detail: { code: follow.dataset.follow } }));
-      return;
-    }
-    if (event.target.closest('[data-picture]')) {
-      document.querySelector('#picture-convert').scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
-    }
-    const copy = event.target.closest('[data-copy]');
-    if (!copy) return;
-    try {
-      await navigator.clipboard.writeText(copy.dataset.copy);
-      toast('Code copied');
-    } catch {
-      toast('Copy unavailable. Select the code and copy it.');
-    }
+
+  // Follow buttons are on several tabs, so one listener serves them all.
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-punter-follow]');
+    if (!button) return;
+    const id = button.dataset.punterFollow;
+    const name = punterById(id)?.name || 'this punter';
+    toast(toggleFollow(id) ? `Following ${name}` : `You no longer follow ${name}`);
   });
+  document.addEventListener('sa:follows', () => {
+    if (data) render();
+    moveAlerts().catch(() => null);
+  });
+
+  $('#ask-bar').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const input = $('#ask-bar-input');
+    const question = input.value.trim();
+    go('ask');
+    if (!question) return $('#ask-input').focus();
+    input.value = '';
+    $('#ask-input').value = question;
+    $('#ask-form').requestSubmit();
+    // The answer appears below the options, which fill a phone's screen.
+    $('#ask-thread').lastElementChild?.scrollIntoView({ behavior: 'instant', block: 'center' });
+  });
+
   // What is saved shows at once; looking for new posts can take a while.
   refresh('/api/feed').then(() => {
     readPush();

@@ -1,5 +1,6 @@
 /* Sport Analyst — client */
 
+import { go } from './views.js';
 import {
   askConversationTitle,
   askHistory,
@@ -264,15 +265,6 @@ async function api(path, options) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || data.detail || `HTTP ${res.status}`);
   return data;
-}
-
-function setActiveNav(hash) {
-  for (const link of [...$$('#nav a'), ...$$('#mobile-nav a')]) {
-    const active = link.getAttribute('href') === hash;
-    link.classList.toggle('active', active);
-    if (active) link.setAttribute('aria-current', 'location');
-    else link.removeAttribute('aria-current');
-  }
 }
 
 /* ----------------------------------------------------------------- boot */
@@ -1376,7 +1368,10 @@ async function runAsk(question, context = {}) {
       $('#conversion-code').value = data.convert.code;
       if ($('#conversion-target')) $('#conversion-target').value = data.convert.target;
       pictureSlip = null;
-      if (data.convert.run) runCodeConvert([]);
+      if (data.convert.run) {
+        go('scan');
+        runCodeConvert([]);
+      }
     }
     if (!data.answer) {
       state.askMessages.push({ role: 'assistant', content: data.aiError || 'No answer returned.' });
@@ -1501,7 +1496,7 @@ function bind() {
     const askAboutEvent = event.target.closest('[data-ask-event]');
     if (askAboutEvent) {
       const fixture = state.events.find((row) => row.id === askAboutEvent.dataset.askEvent);
-      $('#ask').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      go('ask');
       return runAsk('Research the selected match: price, recent form, head-to-head, corners, and what is missing.', {
         eventId: askAboutEvent.dataset.askEvent,
         eventName: fixture?.name || '',
@@ -1781,41 +1776,6 @@ function bind() {
     saveAskConversation();
     renderAskThread();
   });
-
-  $('#nav').addEventListener('click', (event) => {
-    const link = event.target.closest('a');
-    if (!link) return;
-    setActiveNav(link.getAttribute('href'));
-  });
-
-  $('#mobile-nav').addEventListener('click', (event) => {
-    const link = event.target.closest('a');
-    if (!link) return;
-    setActiveNav(link.getAttribute('href'));
-  });
-
-  const sections = [
-    ['ask', '#ask'],
-    ['plan', '#plan'],
-    ['slips', '#slips'],
-    ['tipster-feed', '#tipster-feed'],
-    ['edit', '#edit'],
-    ['scan', '#scan'],
-    ['feed', '#feed'],
-    ['live', '#live'],
-    ['tipsters', '#tipsters'],
-  ].map(([id, navTarget]) => ({ element: document.getElementById(id), navTarget }));
-  const observer = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        const section = sections.find((row) => row.element === entry.target);
-        if (section) setActiveNav(section.navTarget);
-      }
-    },
-    { rootMargin: '-45% 0px -50% 0px' },
-  );
-  sections.forEach(({ element }) => element && observer.observe(element));
 
   window.addEventListener('scroll', trackScroll, { passive: true });
   window.addEventListener('resize', trackScroll, { passive: true });

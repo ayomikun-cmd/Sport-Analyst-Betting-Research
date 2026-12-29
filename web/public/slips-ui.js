@@ -1,5 +1,6 @@
 /* Sport Analyst — plan a slip from a stake, and keep an eye on open slips (client) */
 
+import { go } from './views.js';
 import {
   MAX_SLIPS,
   dayWindow,
@@ -218,7 +219,7 @@ function submitPlan(event) {
 
 /** Slips that pay the same as a code with fewer games. */
 function planForCode(code) {
-  $('#plan').scrollIntoView({ behavior: 'smooth' });
+  go('plan');
   runPlan({ code, stake: Number($('#plan-stake').value) || 100 });
 }
 
@@ -493,7 +494,7 @@ function init() {
       const keep = $('input[name="edit-target"][value="keep"]');
       keep.checked = true;
       keep.dispatchEvent(new Event('change', { bubbles: true }));
-      $('#edit').scrollIntoView({ behavior: 'smooth' });
+      go('edit');
     }
     if (shorter) planForCode(shorter);
   });

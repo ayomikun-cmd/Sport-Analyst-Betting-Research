@@ -42,7 +42,9 @@ so instead of filling the space with confident-sounding text.
 | Telegram bot | Send a code, a screenshot or a question and get the answer in the chat: what is on a slip, cuts to any odds, riskiest picks, combined codes, a slip from another bookmaker, built slips, and alerts when followed tipsters post. Private chats only |
 | Convert a screenshot | Reads the picks on up to four screenshots of a slip from any bookmaker and rebuilds it as a SportyBet code. A pick is carried only when it is a known bet at a similar price; the rest are listed with the reason. Pictures are not kept |
 | Install as an app | The site installs from the browser on phones and computers, opens without a connection and puts alerts on a phone. Prices and codes are never saved for offline use |
-| Tipster codes | New codes from Moore Tips, Sammy Odims and 39billion, read from their public Telegram pages. A Bet9ja code gets a SportyBet copy; a picture of a slip is read by an image model and used only when its code opens the same slip; slips over 1,000 or 10,000 odds are also cut to those totals, and a slip posted as several codes is joined first |
+| Five tabs | Feed (Ask and punters' slips), Discover (punters and fixtures), Convert (convert, edit odds, build), Alerts, and Me (my slips, live, following). `public/views.js` shows one view at a time from the address |
+| Punters' slips | New codes from nine punters' public Telegram pages, as tickets with odds, first kickoff and result. Slips over 1,000 or 10,000 odds are also cut to those totals. "See slip" shows the original first, then each edit with what was kept, swapped and taken out. A Bet9ja code gets a SportyBet copy, a picture is used only when its code opens the same slip, and a slip posted as several codes is joined first |
+| Following and alerts | Follow punters to fill the Feed and Alerts, with a notice when they post and when a slip wins. Kept in the browser |
 | Games to add by hand | SportyBet stopped selling "both teams to receive a card", so Ask lists the likeliest matches with a fair price instead of making a code. Bet9ja and GOKAbet sell it, and their terms forbid automated tools, so nothing here reads their prices or books there |
 | Posting key backup | Download a tipster handle's key as a file and restore it in another browser |
 
@@ -136,7 +138,7 @@ research are unavailable; the page displays this configuration status.
 Run `npm test` for focused checks and `npm run check` for JavaScript syntax validation.
 Run `npm run lint` and `npm run format:check` before opening a change; these are
 also enforced by the Worker GitHub Actions workflow. On mobile, use the fixed
-bottom navigation to move between Ask, Convert, Fixtures, and Record.
+bottom navigation to move between Feed, Discover, Convert, Alerts and Me.
 
 ## Deploy the web app to Vercel
 
@@ -198,7 +200,10 @@ Lagos time so alerts go out when no page is open (GitHub can run it late).
   `GROQ_VISION_MODEL`), or with `GEMINI_API_KEY`.
 - Phone alerts with the page closed need the three `VAPID_*` keys below. Without
   them, alerts show only while the site is open in a tab.
-- `POST /api/feed/subscribe|unsubscribe|subscribed` take a push subscription.
+- `POST /api/feed/subscribe|unsubscribe|subscribed` take a push subscription;
+  subscribe also takes `sources`, the punters it is for.
+- `GET /api/feed/slip?post=&code=` returns a slip as posted and what each edit did.
+- A punter's results are read from their channel about every half hour.
 - Channels and target odds are in `FEED_SOURCES` in `tipster-feed.js`.
 
 ### Telegram bot
@@ -278,6 +283,11 @@ bonus.js               SportyBet's win bonus, read live and checked against real
 team-news.js           injuries and suspensions for a pick, and whether they count against it
 draws.js               the draw finder: ranks every draw on sale by its price
 nba.js                 NBA picks from two bookmakers' lines, and which games are on sale
+public/views.js        the five tabs, opened from the address
+public/feed-ui.js      the Feed and Alerts tabs, and the slip panel
+public/slip-view.js    a slip as posted, and what an edit did to it
+public/punters.js      which punters a person follows
+public/tipsters-ui.js  Discover: punters, records and following
 public/slips-ui.js     Start from your stake and My slips
 public/slips-state.js  what My slips stores, and what counts as a change
 public/index.html      the app shell

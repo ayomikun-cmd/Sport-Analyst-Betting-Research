@@ -1,7 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryStore } from '../tipsters.js';
-import { codeSpellings, createTipsterFeed, pictureAllowed, postAlert, sameSlip } from '../tipster-feed.js';
+import {
+  FEED_SOURCES,
+  bookOf,
+  changes,
+  channelFollowers,
+  codeSpellings,
+  createTipsterFeed,
+  letterCodes,
+  pictureAllowed,
+  postAlert,
+  sameSlip,
+} from '../tipster-feed.js';
 import { readSlipReply } from '../worker.js';
 
 const NOW = Date.parse('2026-12-29T10:00:00Z');
@@ -33,6 +44,9 @@ function setup(pages, overrides = {}) {
   };
   const feed = createTipsterFeed({
     store,
+    // Three channels are enough for these tests.
+    sources: overrides.sources || FEED_SOURCES.filter((source) => source.main),
+    record: overrides.record || null,
     now: () => clock.now,
     fetchText: log('page', (url) => {
       const page = pages[url.split('/').pop()];
@@ -75,7 +89,7 @@ test('a Moore Tips post becomes his Bet9ja code next to a SportyBet copy, and al
   assert.equal(sent.length, 1);
   assert.equal(sent[0][1].title, 'Moore Tips posted 2 codes');
   assert.match(sent[0][1].body, /675D96F → SportyBet SPORTY \(4 of 4 games, 9 odds\)/);
-  assert.equal(sent[0][1].url, '/#tipster-feed');
+  assert.equal(sent[0][1].url, '/#alerts');
 
   clock.now += 5 * 60_000;
   const before = work().length;
@@ -271,4 +285,139 @@ test('a cut that SportyBet was too busy for is picked up again, not lost', async
   busy = false;
   clock.now += 2 * 60_000;
   assert.equal((await feed.tick()).posts[0].codes[0].versions[0].code, 'E1000');
+});
+
+const only = (id) => ({ sources: FEED_SOURCES.filter((source) => source.id === id) });
+
+test('letters-only codes are read, words in capitals and other bookmakers are not shown', async () => {
+  assert.deepEqual(letterCodes('RCGPRH'), ['RCGPRH']);
+  assert.deepEqual(letterCodes('WAKE TO BOOM XNN49J, WZDJBE, W2T9W4', ['XNN49J', 'W2T9W4']), ['WZDJBE']);
+  assert.deepEqual(letterCodes('ACTIVE NOW GUYS HURRY'), []);
+  assert.deepEqual(['LQM11Y', '675QLT7', 'N1596HWD1', '773KJ', '7386241'].map(bookOf), [
+    'SportyBet',
+    'Bet9ja',
+    null,
+    null,
+    null,
+  ]);
+  const { feed, work } = setup(
+    {
+      mightychadox:
+        message('mightychadox', 1, 'LFF4VG CHADOX', { minutesAgo: 9 }) +
+        message('mightychadox', 2, 'N1596HWD1', { minutesAgo: 8 }) +
+        message('mightychadox', 3, '675QLT7', { minutesAgo: 7 }),
+    },
+    {
+      ...only('mightychadox'),
+      readSlip: (code) =>
+        code === 'LFF4VG' ? { ok: true, odds: 9, legs: 2, left: 2, events: [] } : { ok: false, error: 'No.' },
+    },
+  );
+  const view = await feed.tick();
+  assert.deepEqual(
+    view.posts.map((post) => post.codes.map((row) => [row.code, row.book])),
+    [[['675QLT7', 'Bet9ja']], [['LFF4VG', 'SportyBet']]],
+    'CHADOX did not open, so it is not a code',
+  );
+  assert.deepEqual(work().sort(), ['convert 675QLT7', 'read CHADOX', 'read LFF4VG']);
+});
+
+test('a slip comes back as posted, then with what each edit kept, swapped and took out', async () => {
+  const pick = (id, name, odds) => ({
+    id,
+    event: `Match ${id}`,
+    kickoff: '2026-12-29T18:00:00Z',
+    market: '1X2',
+    pick: name,
+    odds,
+  });
+  const posted = [pick('a', 'Home', 50), pick('b', 'Home', 5), pick('c', 'Draw', 8)];
+  const { feed } = setup(
+    { opoji1stson: message('opoji1stson', 1, 'NH6SWN') },
+    {
+      ...only('opoji1stson'),
+      readSlip: () => ({
+        ok: true,
+        odds: 2000,
+        legs: 3,
+        left: 3,
+        starts: posted[0].kickoff,
+        events: [],
+        picks: posted,
+      }),
+      edit: (code, target) => ({
+        ok: true,
+        code: `E${target}`,
+        url: 'u',
+        odds: 1003,
+        legs: 2,
+        swaps: 1,
+        chance: 0.05,
+        picks: [
+          posted[0],
+          { ...pick('b', 'Away', 4), from: { market: '1X2', pick: 'Home', odds: 5 }, why: 'Better value' },
+        ],
+        out: [{ id: 'c', reason: 'Not needed to reach your odds.' }],
+      }),
+    },
+  );
+  await feed.tick();
+  const slip = await feed.slip('opoji1stson:1', 'NH6SWN');
+  assert.deepEqual(slip.original.picks, posted);
+  const [edit] = slip.versions;
+  assert.deepEqual([edit.target, edit.code, edit.picks.length], [1000, 'E1000', 2]);
+  assert.equal(edit.picks[1].from.pick, 'Home');
+  assert.deepEqual(
+    edit.removed.map((row) => [row.event, row.reason]),
+    [['Match c', 'Not needed to reach your odds.']],
+  );
+  assert.equal(await feed.slip('opoji1stson:1', 'OTHER1'), null);
+
+  // An edit made before slips were saved is compared match by match.
+  const older = changes(posted, { guessed: true, picks: [posted[0], pick('b', 'Away', 4)] });
+  assert.deepEqual([older.picks[0].from, older.picks[1].from.pick, older.removed.length], [undefined, 'Home', 1]);
+});
+
+test('results come from the record, and a win is announced once to those who follow the punter', async () => {
+  let status = 'open';
+  const { feed, sent, clock } = setup(
+    { lordshipszn: message('lordshipszn', 1, '1K Odds - LQM11Y') },
+    {
+      ...only('lordshipszn'),
+      record: async ({ codes }) => {
+        assert.deepEqual(
+          codes.map((row) => row.code),
+          ['LQM11Y'],
+        );
+        return { stats: { won: 1, settled: 2 }, results: { LQM11Y: { status, settledAt: null } } };
+      },
+    },
+  );
+  await feed.subscribe('fan', { endpoint: 'https://push.test/1' }, ['lordshipszn', 'nobody']);
+  await feed.subscribe('other', { endpoint: 'https://push.test/2' });
+  const view = await feed.tick();
+  assert.equal(view.posts[0].codes[0].result.status, 'open');
+  assert.deepEqual(view.sources[0].stats, { won: 1, settled: 2 });
+  assert.deepEqual(
+    sent.map(([, alert]) => alert.title),
+    ['Lordship posted a code'],
+  );
+  status = 'won';
+  for (let round = 0; round < 3; round += 1) {
+    clock.now += 31 * 60_000;
+    await feed.tick();
+  }
+  assert.deepEqual(
+    sent.map(([, alert]) => alert.title),
+    ['Lordship posted a code', "Lordship's slip won"],
+  );
+});
+
+test('followers are read from the channel page', () => {
+  const page = (count) => `<span class="counter_value">${count}</span> <span class="counter_type">subscribers</span>`;
+  assert.deepEqual(
+    ['42.3K', '222K', '850', '1.2M'].map((count) => channelFollowers(page(count))),
+    [42_300, 222_000, 850, 1_200_000],
+  );
+  assert.equal(channelFollowers('<html>'), null);
 });

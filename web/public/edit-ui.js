@@ -1,5 +1,7 @@
 /* Sport Analyst — Edit my code and its scorecard (client) */
 
+import { editGamesHtml, editSummary, gamesHtml } from './slip-view.js';
+
 const HISTORY_KEY = 'sa.edits';
 const HISTORY_LIMIT = 20;
 const $ = (selector) => document.querySelector(selector);
@@ -15,17 +17,6 @@ const odds = (value) =>
   );
 const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const percent = (share) => (share === null || share === undefined ? '—' : `${Math.round(share * 100)}%`);
-const when = (iso) =>
-  iso
-    ? new Date(iso).toLocaleString([], {
-        weekday: 'short',
-        day: 'numeric',
-        month: 'short',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-    : '';
-
 let toastTimer;
 function toast(message) {
   const el = $('#toast');
@@ -79,14 +70,15 @@ function codeHtml({ code, url }) {
   </div>`;
 }
 
-function legHtml(leg) {
-  return `<li class="edit-leg${leg.from ? ' swapped' : ''}">
-    <div class="edit-match"><b>${escapeHtml(leg.event)}</b><span>${escapeHtml(when(leg.kickoff))}</span></div>
-    ${leg.from ? `<div class="edit-pick old"><span><span class="sr-only">Was </span>${escapeHtml(leg.from.pick)}<small>${escapeHtml(leg.from.market)}</small></span><span class="edit-price">${odds(leg.from.price)}</span></div>` : ''}
-    <div class="edit-pick"><span>${escapeHtml(leg.pick)}<small>${escapeHtml(leg.market)}</small></span><span class="edit-price">${odds(leg.price)}</span></div>
-    ${leg.why ? `<p class="edit-why">${escapeHtml(leg.why)}</p>` : ''}
-  </li>`;
-}
+/** The edit in the shape the slip view reads. */
+const editOf = (data) => ({
+  picks: data.legs.map((leg) => ({
+    ...leg,
+    odds: leg.price,
+    from: leg.from && { ...leg.from, odds: leg.from.price },
+  })),
+  removed: data.left,
+});
 
 function resultHtml(data) {
   const headline = data.target
@@ -100,18 +92,21 @@ function resultHtml(data) {
   const compare = data.swaps
     ? ` Your old picks on the same matches paid ${odds(data.sameMatches.combined)}, at ${oneIn(data.sameMatches.chance)}.`
     : ' None of your picks had a clearly better-value alternative at similar odds.';
-  return `${codeHtml(data.bookingCode)}
+  const edit = editOf(data);
+  return `<section class="sv-step">
+      <h3>Your original slip</h3>
+      <p class="edit-summary">${escapeHtml(data.code)} · ${plural(data.original.picks.length, 'match', 'matches')} · ${odds(data.original.combined)} total odds</p>
+      <details class="sv-block" open><summary>Every pick on it</summary>${gamesHtml(data.original.picks)}</details>
+    </section>
+    <section class="sv-step">
+    <h3>Our edit</h3>
+    ${codeHtml(data.bookingCode)}
     <div class="verdict"><b>${odds(data.combined)}</b><span>total odds · ₦100 pays ₦${Math.round(data.combined * 100).toLocaleString('en')} before any bonus or payout limit</span></div>
     <p class="edit-summary">${escapeHtml(headline)}</p>
     <p class="hint">Chance of every pick landing, going by SportyBet's own prices: ${escapeHtml(oneIn(data.chance))}.${escapeHtml(compare)}${escapeHtml(guessed)}</p>
-    <ul class="edit-legs">${data.legs.map(legHtml).join('')}</ul>
-    ${
-      data.left.length
-        ? `<details class="edit-left"><summary>${plural(data.left.length, 'match', 'matches')} left out</summary><ul>${data.left
-            .map((row) => `<li><b>${escapeHtml(row.event || row.pick)}</b><span>${escapeHtml(row.reason)}</span></li>`)
-            .join('')}</ul></details>`
-        : ''
-    }`;
+    <p class="edit-summary">${escapeHtml(editSummary(edit))}</p>
+    ${editGamesHtml(edit)}
+    </section>`;
 }
 
 const STATUS = { won: ['Won', 'good'], lost: ['Lost', 'warn'], open: ['Open', ''], unknown: ['No result', ''] };
