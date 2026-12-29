@@ -1,9 +1,8 @@
-/* Sport Analyst — plan a slip from a stake, and keep an eye on open slips (client) */
+/* Sport Analyst — keep an eye on open slips, and make shorter ones that pay the same (client) */
 
 import { go } from './views.js';
 import {
   MAX_SLIPS,
-  dayWindow,
   filledSnapshot,
   newsNames,
   slipChanges,
@@ -103,7 +102,7 @@ function renderLimit() {
   const spent = weekSpent();
   out.textContent = limit
     ? spent >= limit
-      ? `You have used ${naira(spent)} of your ${naira(limit)} for this week. New codes from this planner are off until Monday, or until you change the limit.`
+      ? `You have used ${naira(spent)} of your ${naira(limit)} for this week. New shorter slips are off until Monday, or until you change the limit.`
       : `${naira(spent)} of ${naira(limit)} used this week, counting the bets you marked as placed.`
     : 'Optional. Counts the bets you mark as placed, from Monday to Sunday.';
 }
@@ -121,6 +120,8 @@ function overLimit(stake) {
 
 /* -------------------------------------------------------------- the planner */
 
+// Payouts are shown for the smallest usual stake.
+const PLAN_STAKE = 100;
 let plan = null;
 let latestPlan = 0;
 
@@ -191,10 +192,9 @@ function renderPlan() {
 async function runPlan(request) {
   const requestId = ++latestPlan;
   const out = $('#plan-out');
-  const button = $('#plan-run');
   out.hidden = false;
   out.innerHTML = '<p class="hint" role="status">Reading SportyBet prices and team news. About 10 seconds…</p>';
-  button.disabled = true;
+  out.scrollIntoView({ behavior: 'instant', block: 'center' });
   try {
     const data = await api('/api/plan', request);
     if (requestId !== latestPlan) return;
@@ -202,25 +202,13 @@ async function runPlan(request) {
     renderPlan();
   } catch (error) {
     if (requestId === latestPlan) out.innerHTML = `<p class="empty-state">${escapeHtml(error.message)}</p>`;
-  } finally {
-    if (requestId === latestPlan) button.disabled = false;
   }
-}
-
-function submitPlan(event) {
-  event.preventDefault();
-  const stake = Number($('#plan-stake').value);
-  const win = Number($('#plan-win').value);
-  if (!(stake >= 1)) return toast('Add your stake');
-  if (!(win > stake)) return toast('The win has to be more than the stake');
-  const { startDay, endDay } = dayWindow($('#plan-days').value);
-  runPlan({ stake, win, startDay, endDay });
 }
 
 /** Slips that pay the same as a code with fewer games. */
 function planForCode(code) {
-  go('plan');
-  runPlan({ code, stake: Number($('#plan-stake').value) || 100 });
+  go('plan-out');
+  runPlan({ code, stake: PLAN_STAKE });
 }
 
 async function bookPlan(index, button) {
@@ -449,11 +437,9 @@ async function checkSlips() {
 /* -------------------------------------------------------------------- setup */
 
 function init() {
-  if (!$('#plan-form')) return;
   const limit = weekLimit();
   if (limit) $('#plan-limit').value = limit;
   renderLimit();
-  $('#plan-form').addEventListener('submit', submitPlan);
   $('#plan-limit').addEventListener('change', (event) => {
     const value = Number(event.target.value);
     write(LIMIT_KEY, value > 0 ? value : 0);

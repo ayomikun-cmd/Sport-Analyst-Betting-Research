@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Sport Analyst — Ask, build slips and research fixtures</title>
+    <title>Sport Analyst — Punters’ slips, conversions and AI slip building</title>
     <meta
       name="description"
       content="Ask about football fixtures, build a SportyBet slip, and discuss your selections using live prices."
@@ -68,103 +68,6 @@
           <button class="btn btn-ghost btn-sm" type="button" id="tipfeed-refresh">Refresh</button>
         </div>
         <div id="tipfeed-list"><div class="skeleton" style="height: 180px"></div></div>
-      </section>
-
-      <section id="ask" class="section" data-tab="feed" hidden>
-        <div class="section-head">
-          <a class="back-link" href="#tipster-feed">← Feed</a>
-          <h2>Ask Sport Analyst</h2>
-          <p class="hint">
-            Build a slip for a date range and target odds, ask follow-up questions about it, or research a fixture.
-            Prices and analysis use available data and name what is missing.
-          </p>
-        </div>
-        <div class="ask">
-          <div class="ask-toolbar">
-            <label class="ask-field ask-scope" for="ask-sport">
-              <span class="label">Search scope</span>
-              <select class="select" id="ask-sport">
-                <option value="all">All available sports</option>
-                <option value="football">Football</option>
-                <option value="nba">Basketball · NBA</option>
-                <option value="nfl">American football · NFL</option>
-                <option value="mlb">Baseball · MLB</option>
-                <option value="nhl">Hockey · NHL</option>
-              </select>
-            </label>
-            <label class="ask-field ask-market" for="ask-market">
-              <span class="label">Builder market</span>
-              <select class="select" id="ask-market">
-                <option value="any">Builder default</option>
-                <option value="draw">Draws (full time)</option>
-                <option value="both-teams-card">Both teams to receive a card</option>
-                <option value="shots-over">Shots Over/Under · Over</option>
-                <option value="shots-on-target-over">Shots on Target Over/Under · Over</option>
-              </select>
-            </label>
-            <label class="ask-field ask-chance" for="ask-min-chance">
-              <span class="label">Minimum chance %</span>
-              <input
-                class="input"
-                id="ask-min-chance"
-                type="number"
-                min="1"
-                max="99"
-                step="1"
-                placeholder="Card legs · e.g. 65"
-              />
-            </label>
-            <div class="ask-field ask-conversations">
-              <label for="ask-conversation" class="label">Saved conversations</label>
-              <div class="ask-conversation-controls">
-                <select class="select" id="ask-conversation" aria-label="Saved Ask conversations"></select>
-                <button class="btn btn-ghost btn-sm" type="button" id="ask-new-conversation">New chat</button>
-              </div>
-            </div>
-            <p class="hint ask-storage-status" id="ask-storage-status" role="status">
-              Conversations are saved in this browser only.
-            </p>
-          </div>
-          <div class="ask-thread" id="ask-thread" aria-live="polite">
-            <div class="ask-message assistant">
-              <span class="who">Sport Analyst</span>Tell me what you’re looking for. I can compare supported fixtures
-              and available markets; I won’t invent odds or promise outcomes.
-            </div>
-          </div>
-          <p class="hint ask-ai-status" id="ask-ai-status" role="status" hidden></p>
-          <form class="ask-form" id="ask-form">
-            <div class="ask-composer">
-              <textarea
-                class="textarea"
-                id="ask-input"
-                rows="1"
-                placeholder="e.g. Build a game from Friday to Sunday with about 200 odds. Then ask me anything about the slip."
-                autocomplete="off"
-                aria-label="Ask Sport Analyst"
-              ></textarea>
-              <button class="btn btn-red ask-send" type="submit" aria-label="Send question">Ask</button>
-            </div>
-          </form>
-          <div class="ask-suggest" id="ask-suggest">
-            <span class="ask-suggest-label">Try asking</span>
-            <div class="ask-suggest-list">
-              <button class="chip" data-q="Build a game from Friday to Sunday with about 200 odds">
-                Weekend · 200 odds
-              </button>
-              <button class="chip" data-q="Build both teams to receive a card legs at 65% and up">
-                Card legs · 65% and up
-              </button>
-              <button class="chip" data-q="Which upcoming football games have recent corner data?">
-                Corner research
-              </button>
-              <button class="chip" data-q="Give me the best 5 likely teams to draw today">Best 5 draws today</button>
-              <button class="chip" data-q="Pick the 4 safest NBA games for tonight">NBA tonight</button>
-              <button class="chip" data-q="What alternatives to match winner are available for today’s football games?">
-                Other markets
-              </button>
-            </div>
-          </div>
-        </div>
       </section>
 
       <nav class="subnav" data-subnav="discover" aria-label="Discover" hidden>
@@ -291,7 +194,7 @@
       <nav class="subnav" data-subnav="convert" aria-label="Convert" hidden>
         <a href="#scan">Convert</a>
         <a href="#edit">Edit odds</a>
-        <a href="#plan">Build</a>
+        <a href="#ask">Build</a>
       </nav>
 
       <section id="scan" class="section" data-tab="convert" hidden>
@@ -463,42 +366,92 @@
         </article>
       </section>
 
-      <section id="plan" class="section" data-tab="convert" hidden>
-        <div class="section-head">
-          <h2>Start from your stake</h2>
-          <p class="hint">
-            Say what you want to risk and what you want back. You get a few slips to compare, with the real chance of
-            each and SportyBet's win bonus counted.
-          </p>
-        </div>
-        <div class="convert-card">
-          <form id="plan-form">
-            <label class="field"
-              ><span class="label">Stake (₦)</span
-              ><input class="input" id="plan-stake" type="number" min="1" max="1000000" step="any" value="100" />
-            </label>
-            <label class="field"
-              ><span class="label">Win (₦)</span
-              ><input class="input" id="plan-win" type="number" min="2" step="any" placeholder="e.g. 1000000" />
-            </label>
-            <label class="field"
-              ><span class="label">When</span
-              ><select class="select" id="plan-days">
-                <option value="7">Next 7 days</option>
-                <option value="3">Next 3 days</option>
-                <option value="today">Today</option>
-                <option value="tomorrow">Tomorrow</option>
-              </select>
-            </label>
-            <label class="field"
-              ><span class="label">Weekly limit (₦)</span
-              ><input class="input" id="plan-limit" type="number" min="0" step="any" placeholder="No limit" />
-            </label>
-            <p class="hint" id="plan-limit-status" role="status"></p>
-            <button class="btn btn-red" id="plan-run" type="submit">Show my options</button>
+      <section id="ask" class="section" data-tab="convert" hidden>
+        <h2 class="sr-only">Build with our AI</h2>
+        <div class="ask">
+          <div class="chat-head">
+            <span class="chat-star" aria-hidden="true">✦</span>
+            <select class="select" id="ask-conversation" aria-label="Saved chats"></select>
+            <button class="btn btn-ghost btn-sm" type="button" id="ask-new-conversation">New chat</button>
+          </div>
+          <div class="ask-thread" id="ask-thread" aria-live="polite"></div>
+          <div class="ask-suggest" id="ask-suggest">
+            <div class="ask-suggest-list">
+              <button class="chip" type="button" data-q="Give me the best 50 odds today">
+                Give me the best 50 odds today
+              </button>
+              <button class="chip" type="button" data-q="Turn ₦100 into ₦100,000 this week">
+                Turn ₦100 into ₦100,000 this week
+              </button>
+              <button class="chip" type="button" data-q="Give me the best 5 likely teams to draw today">
+                Best 5 draws today
+              </button>
+              <button class="chip" type="button" data-convert>Convert a code or screenshot</button>
+            </div>
+          </div>
+          <p class="hint ask-ai-status" id="ask-ai-status" role="status" hidden></p>
+          <details class="chat-options">
+            <summary>Options</summary>
+            <div class="ask-toolbar">
+              <label class="ask-field ask-scope" for="ask-sport">
+                <span class="label">Search scope</span>
+                <select class="select" id="ask-sport">
+                  <option value="all">All available sports</option>
+                  <option value="football">Football</option>
+                  <option value="nba">Basketball · NBA</option>
+                  <option value="nfl">American football · NFL</option>
+                  <option value="mlb">Baseball · MLB</option>
+                  <option value="nhl">Hockey · NHL</option>
+                </select>
+              </label>
+              <label class="ask-field ask-market" for="ask-market">
+                <span class="label">Builder market</span>
+                <select class="select" id="ask-market">
+                  <option value="any">Builder default</option>
+                  <option value="draw">Draws (full time)</option>
+                  <option value="both-teams-card">Both teams to receive a card</option>
+                  <option value="shots-over">Shots Over/Under · Over</option>
+                  <option value="shots-on-target-over">Shots on Target Over/Under · Over</option>
+                </select>
+              </label>
+              <label class="ask-field ask-chance" for="ask-min-chance">
+                <span class="label">Minimum chance %</span>
+                <input
+                  class="input"
+                  id="ask-min-chance"
+                  type="number"
+                  min="1"
+                  max="99"
+                  step="1"
+                  placeholder="Card legs · e.g. 65"
+                />
+              </label>
+            </div>
+            <p class="hint ask-storage-status" id="ask-storage-status" role="status">
+              Conversations are saved in this browser only.
+            </p>
+          </details>
+          <form class="ask-form" id="ask-form">
+            <div class="ask-composer">
+              <button class="chat-picture" id="ask-picture" type="button" aria-label="Add screenshots to convert">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+                  <circle cx="9" cy="10" r="1.6" />
+                  <path d="m5 18 5-4.5 3 2.5 3-3 4 4" />
+                </svg>
+              </button>
+              <textarea
+                class="textarea"
+                id="ask-input"
+                rows="1"
+                placeholder="Type what you want"
+                autocomplete="off"
+                aria-label="Message our AI"
+              ></textarea>
+              <button class="btn btn-red ask-send" type="submit" aria-label="Send">Send</button>
+            </div>
           </form>
         </div>
-        <div id="plan-out" aria-live="polite" hidden></div>
       </section>
 
       <section id="alerts" class="section" data-tab="alerts" hidden>
@@ -556,6 +509,13 @@
           <p class="hint" id="nba-status" role="status"></p>
         </div>
         <div id="slips-overlap"></div>
+        <div id="plan-out" aria-live="polite" hidden></div>
+        <details class="panel slips-limit">
+          <summary>Weekly limit</summary>
+          <label class="field" for="plan-limit"><span class="label">Most to spend in a week (₦)</span></label>
+          <input class="input" id="plan-limit" type="number" min="0" step="any" placeholder="No limit" />
+          <p class="hint" id="plan-limit-status" role="status"></p>
+        </details>
       </section>
 
       <section id="live" class="section" data-tab="me" hidden>

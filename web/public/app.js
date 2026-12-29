@@ -724,6 +724,20 @@ async function runCodeConvert(swaps = codeConvertSwaps) {
   }
 }
 
+/** Opens the Convert page with a code filled in, and converts it. */
+function convertCode(code, run = true) {
+  $('#conversion-code').value = code;
+  pictureSlip = null;
+  go('scan');
+  if (run) runCodeConvert([]);
+}
+
+function showConversionNote(text) {
+  const out = $('#conversion-out');
+  out.className = 'panel empty-state';
+  out.textContent = text;
+}
+
 /** Reads screenshots piece by piece, then converts what was on them. */
 async function convertPictures(files) {
   if (!files.length) return;
@@ -876,7 +890,7 @@ function rotateAskPlaceholder() {
   if (!input) return;
   let index = 0;
   const show = () => {
-    input.placeholder = `Ask anything… try "${ASK_EXAMPLES[index % ASK_EXAMPLES.length]}"`;
+    input.placeholder = `Try "${ASK_EXAMPLES[index % ASK_EXAMPLES.length]}"`;
     index += 1;
   };
   show();
@@ -948,7 +962,7 @@ function buildLegRow(pick, build = null) {
       : pick.model?.disputed && pick.modelNote
         ? `<span class="hint">${escapeHtml(pick.modelNote)}</span>`
         : '';
-  return `<div class="leg"><span>${escapeHtml(pick.event)}<br />${pick.kickoff ? `<span class="leg-time">${escapeHtml(kickoff(pick.kickoff))}</span>` : ''}<span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span>${modelSwapLine}${modelFlagLine}${legNotesHtml(pick)}</span><span class="leg-price">${price(pick.price)}</span><span class="leg-tags">${modelTag}${resultTag}${pick.risky ? '<span class="tag bad" title="Under a 40% chance at the book’s prices, or priced above 4.00">risky</span>' : ''}</span></div>`;
+  return `<div class="leg"><span>${escapeHtml(pick.event)}<br />${pick.kickoff ? `<span class="leg-time">${escapeHtml(kickoff(pick.kickoff))}</span>` : ''}<span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml([pick.league, pick.market, pick.pick].filter(Boolean).join(' · '))}</span>${modelSwapLine}${modelFlagLine}${legNotesHtml(pick)}</span><span class="leg-price">${price(pick.price)}</span><span class="leg-tags">${modelTag}${resultTag}${pick.risky ? '<span class="tag bad" title="Under a 40% chance at the book’s prices, or priced above 4.00">risky</span>' : ''}</span></div>`;
 }
 
 /** The card stays short by default: a handful of legs plus a toggle. The
@@ -1149,7 +1163,7 @@ function renderAskThread() {
           return `<article class="ask-message ${role}"><span class="who">${label}</span>${topCodeHtml(build, trim)}${body}${buildHtml}${trimHtml}${splitHtml}</article>`;
         })
         .join('')
-    : '<div class="ask-message assistant"><span class="who">Sport Analyst</span>Tell me what you’re looking for. I can compare supported fixtures and available markets; I won’t invent odds or promise outcomes.</div>';
+    : '<div class="chat-hello"><span class="chat-star" aria-hidden="true">✦</span><b>Type what you want.</b><p class="hint">Ask for a slip by odds, by games or by what you want to win. You can also ask about a match. Codes to convert go to the Convert page.</p></div>';
   placeThread(thread, before);
   refreshOddsSnapshots();
   renderAskSuggestions();
@@ -1280,9 +1294,13 @@ async function repriceBuild(build, { safer = false } = {}) {
   }
 }
 
+let firstSuggestions = null;
 function renderAskSuggestions() {
   const box = $('#ask-suggest');
   if (!box) return;
+  firstSuggestions ??= box.innerHTML;
+  $('.ask').classList.toggle('empty', !state.askMessages.length);
+  if (!state.askMessages.length) box.innerHTML = firstSuggestions;
   const last = [...state.askMessages].reverse().find((message) => message.build || message.trim);
   const build = last?.build;
   if (!build?.picks?.length || build.byHand) return;
@@ -1366,13 +1384,8 @@ async function runAsk(question, context = {}) {
     announceCode(data.build);
     if (data.event) state.askEvent = { id: data.event.id, name: data.event.name };
     if (data.convert) {
-      $('#conversion-code').value = data.convert.code;
-      if ($('#conversion-target')) $('#conversion-target').value = data.convert.target;
-      pictureSlip = null;
-      if (data.convert.run) {
-        go('scan');
-        runCodeConvert([]);
-      }
+      convertCode(data.convert.code, data.convert.run);
+      if (!data.convert.run) showConversionNote(data.answer);
     }
     if (!data.answer) {
       state.askMessages.push({ role: 'assistant', content: data.aiError || 'No answer returned.' });
@@ -1584,6 +1597,7 @@ function bind() {
     }
   });
 
+  document.addEventListener('sa:convert-code', (event) => convertCode(event.detail.code));
   rotateAskPlaceholder();
   $('#ask-form').addEventListener('submit', (event) => {
     event.preventDefault();
@@ -1593,10 +1607,21 @@ function bind() {
     runAsk(question);
   });
 
+  $('#ask-picture').addEventListener('click', () => {
+    go('picture-convert');
+    $('#picture-files').click();
+  });
+
+  $('#ask-input').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    $('#ask-form').requestSubmit();
+  });
+
   $('#ask-suggest').addEventListener('click', (event) => {
+    if (event.target.closest('[data-convert]')) return go('scan');
     const chip = event.target.closest('[data-q]');
     if (!chip) return;
-    $('#ask-input').value = chip.dataset.q;
     runAsk(chip.dataset.q);
   });
 
