@@ -930,3 +930,12 @@ button.edit-chip:hover { border-color: var(--red); }
 @media (max-width: 880px) {
   .booking-result .btn { padding-inline: 7px; font-size: 12px; }
 }
+/* A punter's own edits of one slip, with ours under them */
+.ticket.edits { grid-template-columns: minmax(0, 1fr); }
+.ticket-tag { justify-self: start; margin: 0; padding: 4px 9px; border: 1px solid rgba(255, 190, 70, 0.4); border-radius: 7px; color: #ffcf7a; font-size: 12px; font-weight: 600; }
+.ticket-lines { display: grid; margin: 0; padding: 0; list-style: none; }
+.ticket-lines li { display: grid; grid-template-columns: 5.4em auto minmax(0, 1fr) auto; align-items: center; gap: 4px 9px; padding: 7px 0; border-top: 1px solid var(--line-soft); }
+.ticket-lines li:first-child { border-top: 0; }
+.ticket-lines strong { font-family: var(--mono); font-size: 16px; letter-spacing: 0.03em; }
+.ticket-lines span { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ticket-edits .hint { flex-basis: 100%; }

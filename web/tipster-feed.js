@@ -291,10 +291,17 @@ export function createTipsterFeed({
     const messages = parseTelegramPreview(html, source.channel);
     memory.followers = channelFollowers(html) || memory.followers || null;
     if (!messages.length) throw new Error('Telegram returned no posts');
-    for (const message of messages) {
-      if (message.id <= (memory.lastId || 0)) continue;
-      addPost(state, source, message);
-      memory.lastId = message.id;
+    for (const [index, message] of messages.entries()) {
+      if (message.id > (memory.lastId || 0)) {
+        addPost(state, source, message);
+        memory.lastId = message.id;
+      }
+      const post = state.posts.find((row) => row.id === `${source.id}:${message.id}`);
+      const editOf = post && !post.editOf && editNote(message, messages[index - 1]);
+      if (editOf) {
+        post.editOf = editOf;
+        if (post.planned) addSameOdds(post);
+      }
     }
   }
 
@@ -381,6 +388,7 @@ export function createTipsterFeed({
         left: slip.left,
         odds: slip.odds,
         starts: slip.starts || null,
+        chance: slip.chance || null,
       });
       await keepSlip(row.code, slip);
       return;
@@ -427,6 +435,16 @@ export function createTipsterFeed({
     await keepSlip(made.code, made);
   }
 
+  /** For a punter's own edits: one of ours at the odds of the longest of them. */
+  function addSameOdds(post) {
+    if (!post.editOf) return;
+    const read = post.codes.filter((row) => row.state === 'done' && row.left !== 0);
+    const from = post.whole?.state === 'done' ? post.whole : read.length === 1 ? read[0] : null;
+    const target = Math.round(Math.max(0, ...read.map((row) => (row.sporty || row).odds || 0)));
+    if (!from || target < 2 || from.versions?.some((version) => version.same)) return;
+    from.versions = [{ target, same: true, state: 'waiting' }, ...(from.versions || [])];
+  }
+
   /** What to cut down: each code that is long enough by itself, or else the
    * whole slip, when a post spreads it over several smaller codes. */
   function plan(post, targets) {
@@ -437,9 +455,10 @@ export function createTipsterFeed({
       targets.filter((target) => total > target * 1.05).map((target) => ({ target, state: 'waiting' }));
     for (const row of read) row.versions = versionsFor((row.sporty || row).odds);
     const sporty = read.filter((row) => row.book === 'SportyBet');
-    if (sporty.length > 1 && !sporty.some((row) => row.versions.length)) {
+    if (sporty.length > 1 && (post.editOf || !sporty.some((row) => row.versions.length))) {
       post.whole = { from: sporty.map((row) => row.code), state: 'waiting' };
     }
+    addSameOdds(post);
   }
 
   async function putTogether(post, targets) {
@@ -460,9 +479,10 @@ export function createTipsterFeed({
     whole.versions = targets
       .filter((target) => made.odds > target * 1.05)
       .map((target) => ({ target, state: 'waiting' }));
+    addSameOdds(post);
   }
 
-  /** Slips read before start times were kept get theirs from a second read. */
+  /** Slips read before start times and chances were kept get theirs from a second read. */
   async function addStart(row) {
     const slip = await readSlip(row.code).catch(() => null);
     if (!slip || slip.retry) {
@@ -471,6 +491,7 @@ export function createTipsterFeed({
     }
     row.nextTry = null;
     row.starts = slip.starts || null;
+    row.chance = slip.chance || null;
     if (slip.ok) await keepSlip(row.code, slip);
   }
 
@@ -495,7 +516,11 @@ export function createTipsterFeed({
     const undated = state.posts
       .flatMap((post) => post.codes)
       .find(
-        (row) => row.state === 'done' && row.book === 'SportyBet' && row.starts === undefined && !(row.nextTry > now()),
+        (row) =>
+          row.state === 'done' &&
+          row.book === 'SportyBet' &&
+          (row.starts === undefined || row.chance === undefined) &&
+          !(row.nextTry > now()),
       );
     return undated ? () => addStart(undated) : null;
   }
@@ -647,6 +672,7 @@ export function createTipsterFeed({
           url: post.url,
           postedAt: post.postedAt,
           text: post.text,
+          editOf: post.editOf || null,
           codes: shown(post.codes),
           whole: post.whole ? { ...post.whole, result: wholeResult(post) } : null,
           ready: post.alerted || finished(post),
@@ -713,6 +739,7 @@ export function createTipsterFeed({
         name: source?.name || post.source,
         postedAt: post.postedAt,
         url: post.url,
+        editOf: post.editOf || null,
         original: {
           code: row.code,
           book: row.book || 'SportyBet',
@@ -785,6 +812,16 @@ export function createTipsterFeed({
   };
 }
 
+/** "Edits on 200 million", said in the post itself or in the one just above it. */
+function editNote(message, before) {
+  const note = (text) =>
+    String(text || '')
+      .match(/\bedits?\s+(?:on|of|from)\s+([\p{L}\p{N}][\p{L}\p{N}., ]{0,30})/iu)?.[1]
+      .trim() || null;
+  const near = before && Date.parse(message.postedAt) - Date.parse(before.postedAt) < 30 * MINUTE;
+  return note(message.text) || (near && !codeCandidates(before.text).length ? note(before.text) : null);
+}
+
 const shown = (rows) => rows.filter((row) => row.state !== 'skipped');
 
 /** "42.3K subscribers" on a channel's page, as a number. */
@@ -843,7 +880,9 @@ export function postAlert(post, sources = FEED_SOURCES) {
         .map((version) => `${short(version.target)} odds: ${version.code}`),
     );
   return {
-    title: `${source.name} posted ${codes.length === 1 ? 'a code' : `${codes.length} codes`}`,
+    title: post.editOf
+      ? `${source.name} posted ${codes.length === 1 ? 'an edit' : `${codes.length} edits`} on ${post.editOf}`
+      : `${source.name} posted ${codes.length === 1 ? 'a code' : `${codes.length} codes`}`,
     body: [...versions, ...lines].join('\n').slice(0, 400),
   };
 }
