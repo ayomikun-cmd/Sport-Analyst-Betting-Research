@@ -1947,7 +1947,12 @@ async function chatCompletion(provider, { system, messages, maxTokens, effort, r
       // Which limit it was and by how much, without the account's details.
       const [, kind, limit, used, wanted] =
         detail.match(/on ([a-z ]+ \([A-Z]+\)): Limit (\d+), Used (\d+), Requested (\d+)/i) || [];
-      lastError.limit = kind ? { kind, limit: Number(limit), used: Number(used), wanted: Number(wanted) } : null;
+      lastError.limit = kind
+        ? { kind, limit: Number(limit), used: Number(used), wanted: Number(wanted) }
+        : detail
+            .replace(/\borg_\w+/g, 'account')
+            .replace(/https?:\S+/g, '')
+            .slice(0, 240);
       lastError.waitSeconds = Number(res.headers.get('retry-after')) || null;
     }
     // Retry server errors once. A rate limit moves straight to the next provider,
@@ -9644,6 +9649,33 @@ async function createSportyBetBookingCode(selections) {
  * side has to be priced from the fixture's own market tree. Cached for a
  * minute: prices move, but not inside one trim.
  */
+/** SportyBet's markets as the editors read them. */
+function marketTree(raw) {
+  return raw
+    .map((market) => {
+      const spec = String(market.specifier || '');
+      const total = (spec.match(/total=([0-9.]+)/) || [])[1];
+      const hcp = (spec.match(/hcp=(-?[0-9.]+)/) || [])[1];
+      const rawOutcomes = Array.isArray(market.outcomes) ? market.outcomes : [];
+      const outcomes = rawOutcomes
+        .map((row) => ({ id: String(row.id || ''), desc: String(row.desc || ''), odds: toDecimal(row.odds) }))
+        .filter((row) => row.id && row.desc && row.odds && row.odds > 1);
+      return {
+        id: String(market.id),
+        specifier: market.specifier ?? null,
+        desc: String(market.desc || ''),
+        total: total === undefined ? null : Number(total),
+        hcp: hcp === undefined ? null : Number(hcp),
+        outcomes,
+        // Missing status fields count as open, as the other readers treat them.
+        active:
+          Number(market.status ?? 0) === 0 && rawOutcomes.every((row) => Number(row.isActive ?? row.active ?? 1) === 1),
+        complete: outcomes.length === rawOutcomes.length,
+      };
+    })
+    .filter((market) => market.complete && market.outcomes.length >= 2);
+}
+
 /** One match's markets. The live host shares its address with other apps, so
  * SportyBet sometimes answers with its rate-limit message; a single match waits
  * and asks again. Long slips are read with readTrees, which keeps going. */
@@ -9674,30 +9706,7 @@ async function sportyEventTree(eventId, { attempts = 3 } = {}) {
     throw new SportyLimitError();
   }
 
-  const markets = raw
-    .map((market) => {
-      const spec = String(market.specifier || '');
-      const total = (spec.match(/total=([0-9.]+)/) || [])[1];
-      const hcp = (spec.match(/hcp=(-?[0-9.]+)/) || [])[1];
-      const rawOutcomes = Array.isArray(market.outcomes) ? market.outcomes : [];
-      const outcomes = rawOutcomes
-        .map((row) => ({ id: String(row.id || ''), desc: String(row.desc || ''), odds: toDecimal(row.odds) }))
-        .filter((row) => row.id && row.desc && row.odds && row.odds > 1);
-      return {
-        id: String(market.id),
-        specifier: market.specifier ?? null,
-        desc: String(market.desc || ''),
-        total: total === undefined ? null : Number(total),
-        hcp: hcp === undefined ? null : Number(hcp),
-        outcomes,
-        // Missing status fields count as open, as the other readers treat them.
-        active:
-          Number(market.status ?? 0) === 0 && rawOutcomes.every((row) => Number(row.isActive ?? row.active ?? 1) === 1),
-        complete: outcomes.length === rawOutcomes.length,
-      };
-    })
-    .filter((market) => market.complete && market.outcomes.length >= 2);
-
+  const markets = marketTree(raw);
   memoSet(key, markets, 60_000);
   return markets;
 }
@@ -9705,12 +9714,35 @@ async function sportyEventTree(eventId, { attempts = 3 } = {}) {
 /** How long a slip's matches may take to read, and how gently. Tests shorten it. */
 export const TREE_READS = { forMs: 35_000, together: 3, pauseMs: 1200, savedSeconds: 600 };
 
+const LEAGUES_PER_LIST = 4;
+
+/** The wanted markets of every match in a few leagues, in one request. */
+async function leagueTrees(sportId, tournamentIds, marketIds) {
+  const res = await fetchWithTimeout(
+    `${SPORTYBET_BASE}/pcEvents`,
+    {
+      method: 'POST',
+      headers: { ...SPORTYBET_HEADERS, 'content-type': 'application/json;charset=UTF-8' },
+      body: JSON.stringify([{ sportId, marketId: marketIds.join(','), tournamentId: [tournamentIds] }]),
+    },
+    20_000,
+  );
+  if (!res.ok) throw new Error(`SportyBet leagues ${res.status}`);
+  const payload = await res.json().catch(() => null);
+  if (isRateLimited(payload)) throw new SportyLimitError();
+  const events = (Array.isArray(payload?.data) ? payload.data : []).flatMap((league) => league?.events || []);
+  return events
+    .filter((event) => event?.eventId && event.markets)
+    .map((event) => [event.eventId, marketTree(event.markets)]);
+}
+
 /**
  * The markets of every match on a slip, for editing it. SportyBet limits the
- * live host part-way through a long slip, so refused matches are asked for again
- * until the time is up, and what was read is saved: pressing the button again
- * carries on from there and does not start over. Only markets an edit can use
- * are saved, because a full page is a thousand of them.
+ * live host after about twenty match pages, so the slip's leagues are read
+ * first: a few requests that carry the same prices for every match. Any match
+ * not on those lists is read by its own page. Refused requests are made again
+ * until the time is up, and what was read is saved, so pressing the button again
+ * carries on. Only markets an edit can use are kept; a page has a thousand.
  * Returns { trees, waiting }, where a tree is null when SportyBet has none.
  */
 async function readTrees(env, code, legs) {
@@ -9721,6 +9753,28 @@ async function readTrees(env, code, legs) {
   const own = new Map(legs.map((leg) => [leg.eventId, String(leg.sourceSelection.marketId)]));
   const until = Date.now() + TREE_READS.forMs;
   const before = trees.size;
+  const needed = legs.filter((leg) => !trees.has(leg.eventId) && leg.tournamentId && leg.sportId);
+  const lists = [];
+  for (const sportId of new Set(needed.map((leg) => leg.sportId))) {
+    const rows = needed.filter((leg) => leg.sportId === sportId);
+    const leagues = [...new Set(rows.map((leg) => leg.tournamentId))];
+    const marketIds = [...new Set([...EDIT_MARKETS, ...rows.map((leg) => own.get(leg.eventId))])];
+    for (let at = 0; at < leagues.length; at += LEAGUES_PER_LIST) {
+      lists.push(() => leagueTrees(sportId, leagues.slice(at, at + LEAGUES_PER_LIST), marketIds));
+    }
+  }
+  // Two goes at each list; a match page is the fallback for whatever is left.
+  await mapLimit(lists, TREE_READS.together, async (read) => {
+    for (let attempt = 0; attempt < 2 && Date.now() < until; attempt += 1) {
+      try {
+        for (const [id, tree] of await read()) if (own.has(id) && tree.length) trees.set(id, tree);
+        return;
+      } catch (error) {
+        logError('SportyBet league list failed:', error);
+        await new Promise((resolve) => setTimeout(resolve, TREE_READS.pauseMs));
+      }
+    }
+  });
   let waiting = [...own.keys()].filter((id) => !trees.has(id));
   while (waiting.length && Date.now() < until) {
     const refused = [];
