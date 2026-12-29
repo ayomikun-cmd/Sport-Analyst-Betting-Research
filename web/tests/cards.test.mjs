@@ -45,7 +45,24 @@ test('a card request SportyBet cannot book is answered with games to add by hand
     line('900304', '1.10', '6.00', { probability: String(home) }),
     line('900305', '1.10', '6.00', { probability: String(away) }),
   ];
-  const events = [match(1, pair(0.8, 0.8)), match(2, pair(0.9, 0.9)), match(3, pair(0.7, 0.7)), match(4, [])];
+  const events = [
+    match(1, pair(0.8, 0.8)),
+    match(2, pair(0.9, 0.9)),
+    match(3, pair(0.7, 0.7)),
+    match(4, []),
+    {
+      ...match(5, pair(0.95, 0.95)),
+      homeTeamName: 'Home SRL',
+      awayTeamName: 'Away SRL',
+      sport: {
+        id: 'sr:sport:1',
+        category: {
+          name: 'Simulated Reality League',
+          tournament: { id: 'sr:tournament:999', name: 'Premier League SRL' },
+        },
+      },
+    },
+  ];
   const minted = [];
   globalThis.fetch = async (input) => {
     const url = new URL(typeof input === 'string' ? input : input.url);
@@ -85,6 +102,8 @@ test('a card request SportyBet cannot book is answered with games to add by hand
     assert.equal(two.status, 200, JSON.stringify(two.data));
     assert.deepEqual(two.data.picks.map((pick) => pick.fair).sort(), [64, 81]);
     assert.equal(two.data.byHand, true);
+    assert.equal(two.data.considered, 3, 'the virtual SRL game is not in the card list');
+    assert.ok(two.data.picks.every((pick) => !/srl|simulated/i.test(`${pick.event} ${pick.league}`)));
     assert.equal(two.data.bookingCode, null);
     assert.equal(two.data.picks[0].price, null, 'SportyBet has no price to show');
     assert.match(two.data.bookingCodeMessage, /Both teams least Cards/);

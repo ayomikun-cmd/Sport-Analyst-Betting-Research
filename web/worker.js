@@ -8735,7 +8735,8 @@ async function buildCardList({ env, startDay, endDay, legs, minChance, excludedE
   const soon = Date.now() + 5 * 60_000;
   const matches = raws.filter((raw) => {
     const kickoff = Number(raw.estimateStartTime);
-    return kickoff > soon && lagosDay(kickoff) >= startDay && lagosDay(kickoff) <= endDay;
+    const league = [raw.sport?.category?.name, raw.sport?.category?.tournament?.name].filter(Boolean).join(' · ');
+    return kickoff > soon && lagosDay(kickoff) >= startDay && lagosDay(kickoff) <= endDay && !isVirtualRow(raw, league);
   });
   if (matches.some(sellsBothCarded)) return null;
   const pool = matches
