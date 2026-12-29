@@ -19,6 +19,7 @@ export default [
       'tipsters.js',
       'tipster-feed.js',
       'pick-match.js',
+      'telegram-bot.js',
       'ledger.js',
       'edit.js',
       'live.js',

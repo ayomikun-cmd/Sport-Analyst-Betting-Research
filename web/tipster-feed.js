@@ -140,6 +140,7 @@ const settled = (row) => ['done', 'failed', 'skipped'].includes(row.state);
  * merge       (codes) → { ok, code, url, odds, legs, error, retry }, one slip from several codes
  * edit        (code, target) → { ok, code, url, odds, legs, chance, swaps, reached, warnings, error, retry }
  * send        (subscription, payload) or null when phone alerts are off
+ * announce    (alert) for the Telegram bot, or null when there is none
  */
 export function createTipsterFeed({
   store,
@@ -150,6 +151,7 @@ export function createTipsterFeed({
   merge,
   edit,
   send = null,
+  announce = null,
   onError = () => null,
   sources = FEED_SOURCES,
   limits = FEED_LIMITS,
@@ -417,6 +419,12 @@ export function createTipsterFeed({
       if (!finished(post) && now() - Date.parse(post.seenAt) < limits.alertWaitMs) continue;
       post.alerted = true;
       const alert = postAlert(post, sources);
+      if (alert && announce) {
+        sent += await announce(alert).catch((error) => {
+          onError('Telegram alerts failed:', error);
+          return 0;
+        });
+      }
       if (!alert || !send) continue;
       for (const id of await store.members(SUBS_KEY)) {
         const record = await store.getJson(subKey(id));

@@ -64,6 +64,8 @@ import {
 import { marketKey } from './public/market-name.js';
 import { cleanSubscription, createPushHub, subscriptionId } from './push.js';
 import { createTipsterFeed } from './tipster-feed.js';
+import { createTelegramBot } from './telegram-bot.js';
+import { joinPieces, readingCheck } from './public/slip-picture.js';
 import { PICKS_PROMPT, PICK_MARKETS, matchPick, pictureLegs, pricesAgree, readPicksReply } from './pick-match.js';
 import { readBonusPlan } from './bonus.js';
 import { CARD_LIMITS, CARD_MARKETS, cardOption, cardReasons, sellsBothCarded } from './cards.js';
@@ -190,6 +192,7 @@ function logError(message, error) {
   const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error ?? 'Unknown error');
   const safeDetail = detail
     .replace(/\b(api[_-]?key|key|token|access[_-]?token|secret)=([^\s&"'<>]*)/gi, '$1=[redacted]')
+    .replace(/\bbot\d+:[\w-]+/gi, 'bot[redacted]')
     .replace(/(authorization:\s*bearer\s+|bearer\s+)[^\s,;]+/gi, '$1[redacted]');
   console.error(message, safeDetail.slice(0, 600));
 }
@@ -3507,6 +3510,7 @@ function tipsterFeed(env) {
     edit: (code, target) => editFeedCode(env, code, target),
     // His games start within hours, so an alert is still useful for a while.
     send: pushConfigured(env) ? pushSender(env, 2 * 3600) : null,
+    announce: env.TELEGRAM_BOT_TOKEN ? (alert) => telegramBot(env).announce(alert) : null,
     onError: logError,
   });
 }
@@ -3535,6 +3539,268 @@ async function handleFeed(request, env, pathname) {
   if (rest === 'subscribe') await feed.subscribe(id, subscription);
   if (rest === 'unsubscribe') await feed.unsubscribe(id);
   return json({ subscribed: await feed.subscribed(id) });
+}
+
+/* ------------------------------------------------------------ telegram bot */
+
+const SITE_URL = 'https://sport-analyst-betting-research-web.vercel.app';
+const TELEGRAM_FILE_LIMIT = 4_000_000;
+
+async function telegramApi(env, method, body = {}) {
+  const res = await fetchWithTimeout(
+    `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,
+    { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
+    15_000,
+  );
+  const payload = await res.json().catch(() => null);
+  if (!payload?.ok) {
+    const error = new Error(`Telegram ${method}: ${payload?.description || res.status}`);
+    error.status = payload?.error_code || res.status;
+    throw error;
+  }
+  return payload.result;
+}
+
+/** What Telegram sends with each update, so nobody else can post here. Made
+ * from the bot's own key, so there is no second secret to set up. */
+async function telegramSecret(env) {
+  const bytes = new TextEncoder().encode(`sport-analyst-webhook:${env.TELEGRAM_BOT_TOKEN}`);
+  return Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
+}
+
+async function telegramFile(env, fileId) {
+  const found = await telegramApi(env, 'getFile', { file_id: fileId });
+  if (!found.file_path || found.file_size > TELEGRAM_FILE_LIMIT) return null;
+  const type = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }[
+    found.file_path.split('.').pop().toLowerCase()
+  ];
+  if (!type) return null;
+  const res = await fetchWithTimeout(
+    `https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${found.file_path}`,
+    {},
+    20_000,
+  );
+  if (!res.ok) throw new Error(`Telegram file ${res.status}`);
+  const bytes = Buffer.from(await res.arrayBuffer());
+  return bytes.length > TELEGRAM_FILE_LIMIT ? null : { type, data: bytes.toString('base64') };
+}
+
+const convertedLegs = (perLeg) => ({
+  legs: perLeg
+    .filter((leg) => leg.status === 'carried')
+    .map((leg) => ({
+      event: leg.mappedEvent || leg.event,
+      label: `${leg.carriedAs.market}: ${leg.carriedAs.selection}`,
+      price: leg.carriedAs.odds,
+    })),
+  missing: perLeg
+    .filter((leg) => leg.status !== 'carried')
+    .map((leg) => ({ event: leg.event, pick: `${leg.market}: ${leg.selection}`, reason: leg.reason })),
+});
+
+/** The site's own actions, in the shape the bot words its replies from. */
+function telegramActions(env) {
+  const convert = async (body) => {
+    const { data } = await ownCall(handleCodeConvert, env, { ...body, target: 'sportybet' });
+    if (!data.bookingCode?.code) {
+      if (data.perLeg?.length && data.perLeg.every((leg) => /already kicked off/.test(leg.reason))) {
+        return { error: 'Its games have already started.' };
+      }
+      return {
+        error: data.error || 'It could not be converted.',
+        blocked: String(data.error).includes(BET9JA_BLOCKED),
+      };
+    }
+    return { code: data.bookingCode.code, odds: data.combined, ...convertedLegs(data.perLeg) };
+  };
+  return {
+    async check(code) {
+      const { data } = await ownCall(handleSlipsCheck, env, { codes: [code] });
+      const slip = data.slips?.[0];
+      if (!slip || slip.error) return { error: slip?.error || data.error || 'SportyBet does not know it.' };
+      const inOrder = [...slip.legs].sort((a, b) => String(a.kickoff).localeCompare(String(b.kickoff)));
+      const legs = inOrder.map((leg) => ({
+        event: leg.event,
+        label: leg.label,
+        price: leg.price,
+        kickoff: leg.kickoff,
+        started: leg.started,
+        chance: leg.chance || (leg.price > 1 ? 1 / leg.price : null),
+        against: Boolean(leg.news?.against),
+      }));
+      const open = legs.filter((leg) => !leg.started && leg.price > 1);
+      return {
+        status: slip.status,
+        legs,
+        odds: open.reduce((total, leg) => total * leg.price, 1),
+        chance: slip.worth?.chance ?? open.reduce((total, leg) => total * leg.chance, 1),
+      };
+    },
+    convert: (code) => convert({ code, from: 'bet9ja' }),
+    convertPicks: (legs) => convert({ legs }),
+    async edit(code, target) {
+      const { status, data } = await ownCall(handleEdit, env, { code, target });
+      if (!data.bookingCode?.code) return { error: data.error || 'That slip could not be cut.', retry: status >= 500 };
+      const check = await ownCall(handleSlipsCheck, env, { codes: [data.bookingCode.code] }).catch(() => null);
+      const news = check?.data?.slips?.[0]?.legs || [];
+      const against = news.filter((leg) => leg.news?.against).map((leg) => leg.event);
+      return {
+        code: data.bookingCode.code,
+        odds: data.combined,
+        chance: data.chance / 100,
+        swaps: data.swaps,
+        reached: data.reached,
+        legs: data.legs.map((leg) => ({
+          event: leg.event,
+          label: `${leg.market}: ${leg.pick}`,
+          price: leg.price,
+          kickoff: leg.kickoff,
+        })),
+        notes: [
+          against.length
+            ? `Team news goes against the pick in: ${against.slice(0, 4).join(', ')}.`
+            : `Team news checked for ${news.filter((leg) => leg.news?.checked).length} of ${data.legs.length} games.`,
+        ],
+      };
+    },
+    async combine(codes) {
+      const { data } = await ownCall(handleCombine, env, { codes });
+      if (!data.bookingCode?.code) return { error: data.error || 'Those codes could not be combined.' };
+      return {
+        code: data.bookingCode.code,
+        odds: data.combined,
+        left: data.duplicates.length + data.started.length,
+        legs: data.legs.map((leg) => ({
+          event: leg.event,
+          label: `${leg.market}: ${leg.selection}`,
+          price: leg.odds,
+        })),
+      };
+    },
+    async read(image) {
+      if (!visionProviders(env).length) return { error: 'Reading pictures needs an AI key on the site.' };
+      try {
+        return readPicksReply(await askPicture(env, { ...image, prompt: PICKS_PROMPT, maxTokens: 700 }));
+      } catch (error) {
+        logError('Telegram picture failed:', error);
+        return {
+          error:
+            error?.status === 429
+              ? 'I can only read a few pictures a minute, and that limit is reached. Send it again in a minute.'
+              : 'I could not read that picture. Try a sharper screenshot.',
+        };
+      }
+    },
+    join(parts) {
+      const slip = joinPieces(parts);
+      return { legs: slip.legs, check: slip.legs.length ? readingCheck(slip).text : '' };
+    },
+    async ask(question, memory) {
+      const { status, data } = await ownCall(handleAsk, env, {
+        question,
+        sport: 'all',
+        lastCode: memory.code || '',
+        lastBuild: memory.build || null,
+      });
+      if (status >= 400) return { error: data.error || 'I could not answer that.' };
+      if (data.convert) return { answer: data.answer, open: data.convert.run ? data.convert.code : null };
+      const { build, trim } = data;
+      const answer = data.answer || data.aiError || 'I have no answer for that.';
+      const code = build?.bookingCode?.code || trim?.bookingCode?.code;
+      if (!code) return { answer };
+      const rows = build ? build.picks : trim.kept;
+      return {
+        answer,
+        code,
+        odds: (build || trim).combined,
+        chance: build?.winChance
+          ? build.winChance / 100
+          : rows.every((row) => row.fair > 0)
+            ? rows.reduce((total, row) => total * (row.fair / 100), 1)
+            : null,
+        legs: rows
+          .map((row) => ({
+            event: row.event,
+            label: `${row.market}: ${row.pick || row.selection}`,
+            price: row.price ?? row.odds,
+            kickoff: row.kickoff || null,
+          }))
+          .sort((a, b) => String(a.kickoff).localeCompare(String(b.kickoff))),
+        // What a follow-up such as "safer picks" is measured against.
+        memory: build && {
+          target: build.target,
+          startDay: build.startDay,
+          endDay: build.endDay,
+          sport: build.sport,
+          profile: build.profile,
+          leagues: (build.leagues || []).slice(0, 8),
+          pickedEventIds: build.picks.map((pick) => pick.eventId).slice(0, 20),
+          legCount: build.picks.length,
+          combined: build.combined,
+        },
+      };
+    },
+    async tips() {
+      const { posts, sources } = await tipsterFeed(env).list();
+      return posts.map((post) => ({
+        ...post,
+        name: sources.find((row) => row.id === post.source)?.name || post.source,
+      }));
+    },
+  };
+}
+
+function telegramBot(env) {
+  return createTelegramBot({
+    api: (method, body) => telegramApi(env, method, body),
+    store: storeFromEnv(env),
+    file: (fileId) => telegramFile(env, fileId),
+    actions: telegramActions(env),
+    onError: logError,
+  });
+}
+
+/** POST /api/telegram is Telegram's own call for each message. GET
+ * /api/telegram/setup points the bot at this site; it always sets the same
+ * address, so it is safe for anyone to open. */
+async function handleTelegram(request, env, pathname) {
+  if (!env.TELEGRAM_BOT_TOKEN) {
+    return json({ error: 'The Telegram bot needs TELEGRAM_BOT_TOKEN from @BotFather.' }, 503);
+  }
+  if (!storeFromEnv(env)?.incr) return json({ error: 'The Telegram bot needs the Upstash database.' }, 503);
+  if (pathname === '/api/telegram/setup' && request.method === 'GET') {
+    try {
+      await telegramApi(env, 'setWebhook', {
+        url: `${SITE_URL}/api/telegram`,
+        secret_token: await telegramSecret(env),
+        allowed_updates: ['message', 'callback_query'],
+      });
+      await telegramApi(env, 'setMyCommands', {
+        commands: [
+          { command: 'tips', description: 'Latest tipster codes' },
+          { command: 'alerts', description: 'Turn tipster alerts on or off' },
+          { command: 'help', description: 'What I can do' },
+        ],
+      });
+      const { username } = await telegramApi(env, 'getMe');
+      return json({ ok: true, bot: `@${username}`, open: `https://t.me/${username}` });
+    } catch (error) {
+      logError('Telegram setup failed:', error);
+      return json({ error: 'Telegram did not accept the bot key. Check TELEGRAM_BOT_TOKEN.' }, 502);
+    }
+  }
+  if (pathname !== '/api/telegram' || request.method !== 'POST') return json({ error: 'Not found' }, 404);
+  if (request.headers.get('x-telegram-bot-api-secret-token') !== (await telegramSecret(env))) {
+    return json({ error: 'Not allowed' }, 401);
+  }
+  let update;
+  try {
+    update = await readBody(request, 256 * 1024);
+  } catch {
+    return json({ ok: true });
+  }
+  await telegramBot(env).handle(update);
+  return json({ ok: true });
 }
 
 /* -------------------------------------------------------------- share */
@@ -11745,6 +12011,8 @@ async function route(request, env) {
   if ((pathname === '/api/ledger' || pathname.startsWith('/api/ledger/')) && request.method === 'GET')
     return handleLedger(request, env, pathname);
   if (pathname === '/api/feed' || pathname.startsWith('/api/feed/')) return handleFeed(request, env, pathname);
+  if (pathname === '/api/telegram' || pathname.startsWith('/api/telegram/'))
+    return handleTelegram(request, env, pathname);
   if (pathname === '/api/tipsters' || pathname.startsWith('/api/tipsters/'))
     return handleTipsters(request, env, pathname);
 

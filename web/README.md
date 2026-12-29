@@ -39,6 +39,7 @@ so instead of filling the space with confident-sounding text.
 | My slips | Open codes side by side: matches they share, prices that moved, picks that closed and players newly out, with a new version one click away. Also says when SportyBet opens more NBA games |
 | Draw finder | "Give me the best 5 likely teams to draw today" ranks every draw SportyBet sells, small leagues included, by its price and shows recent results beside each. The day's 20 likeliest are logged and scored |
 | NBA slips | Compares SportyBet with a second bookmaker and lists who is out. Games not on sale yet are named |
+| Telegram bot | Send a code, a screenshot or a question and get the answer in the chat: what is on a slip, cuts to any odds, riskiest picks, combined codes, a slip from another bookmaker, built slips, and alerts when followed tipsters post. Private chats only |
 | Convert a screenshot | Reads the picks on up to four screenshots of a slip from any bookmaker and rebuilds it as a SportyBet code. A pick is carried only when it is a known bet at a similar price; the rest are listed with the reason. Pictures are not kept |
 | Install as an app | The site installs from the browser on phones and computers, opens without a connection and puts alerts on a phone. Prices and codes are never saved for offline use |
 | Tipster codes | New codes from Moore Tips, Sammy Odims and 39billion, read from their public Telegram pages. A Bet9ja code gets a SportyBet copy; a picture of a slip is read by an image model and used only when its code opens the same slip; slips over 1,000 or 10,000 odds are also cut to those totals, and a slip posted as several codes is joined first |
@@ -199,6 +200,20 @@ Lagos time so alerts go out when no page is open (GitHub can run it late).
   them, alerts show only while the site is open in a tab.
 - `POST /api/feed/subscribe|unsubscribe|subscribed` take a push subscription.
 - Channels and target odds are in `FEED_SOURCES` in `tipster-feed.js`.
+
+### Telegram bot
+
+1. In Telegram, open **@BotFather**, send `/newbot` and choose a name.
+2. Put the key it gives you in Vercel as `TELEGRAM_BOT_TOKEN` and redeploy.
+3. Open `/api/telegram/setup` on the live site once. It points the bot at the site
+   and answers with the bot's name.
+
+The bot calls the site's own handlers, so its answers match the page. It needs the
+Upstash database (one answer a message, a limit of 10 a minute and 80 a day for
+each chat, and the last code each chat was on, kept for a day). Telegram's calls are
+checked with a secret made from the bot key. `/alerts on` sends tipster posts to the
+chat and needs no `VAPID_*` keys, but the posts still have to be looked for: see
+Tipster codes above.
 
 ### Live tracker
 
