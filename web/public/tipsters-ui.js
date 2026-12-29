@@ -164,9 +164,66 @@ function renderFollowing() {
     : '<p class="empty-state">You do not follow anyone yet. Find punters in <a href="#tipsters">Discover</a>.</p>';
 }
 
+const share = (rate) => (rate === null || rate === undefined ? '—' : `${Math.round(rate * 100)}%`);
+const back = (per100) => (per100 === null || per100 === undefined ? '—' : `₦${Math.round(per100)}`);
+// Below this many picks the two sides can swap places by luck alone.
+const ENOUGH_PICKS = 200;
+
+/** Every pick punters posted against every pick on our edits of them. */
+function renderScore({ picks }) {
+  const out = $('#picks-score');
+  const rows = [
+    ['Their picks', picks?.before],
+    ['Our edits', picks?.after],
+    ['Games we left out', picks?.cut],
+  ].filter(([, row]) => row && row.won + row.lost);
+  out.hidden = !(picks?.before.won + picks?.before.lost > 0 && picks?.after.won + picks?.after.lost > 0);
+  if (out.hidden) return;
+  const count = Math.min(...[picks.before, picks.after].map((row) => row.won + row.lost));
+  const gap = picks.after.per100 - picks.before.per100;
+  const verdict =
+    count < ENOUGH_PICKS
+      ? `Too early to say who is better: ${count} picks settled on the smaller side, and it takes about ${ENOUGH_PICKS} before luck stops deciding it.`
+      : Math.abs(gap) < 2
+        ? 'So far our edits and the slips they came from do about equally well.'
+        : `So far ${gap > 0 ? 'our edits give back more' : 'the original slips give back more'}: ₦${Math.abs(gap).toFixed(0)} on every ₦100.`;
+  out.innerHTML = `<h3>Our edits against the original slips</h3>
+    <p class="edit-summary">${escapeHtml(verdict)}</p>
+    <div class="table-scroll"><table class="log">
+      <thead><tr><th></th><th class="num">Picks</th><th class="num">Won</th><th class="num">Expected</th><th class="num">₦100 back</th></tr></thead>
+      <tbody>${rows
+        .map(
+          ([label, row]) =>
+            `<tr><td>${escapeHtml(label)}</td><td class="num">${row.won + row.lost}</td><td class="num">${share(row.hitRate)}</td><td class="num">${share(row.expectedRate)}</td><td class="num">${back(row.per100)}</td></tr>`,
+        )
+        .join('')}</tbody></table></div>
+    <p class="hint">Whole slips win too rarely to compare, so this counts pick by pick, each pick once. "Expected" is how many should win going by SportyBet's prices. "₦100 back" is what ₦100 on every pick by itself returned.</p>`;
+}
+
+/** Which kinds of bet lose the most money across all punters. */
+function renderKinds({ kinds = [], finished = 0, lostByOne = 0 }) {
+  const out = $('#bet-kinds');
+  out.hidden = !kinds.length;
+  if (out.hidden) return;
+  out.innerHTML = `<h3>Which bets lose the slips</h3>
+    ${finished ? `<p class="edit-summary">${lostByOne} of ${finished} finished slips lost by a single game.</p>` : ''}
+    ${kinds.some((row) => row.enough) ? '' : '<p class="hint">Early numbers: no kind of bet has enough picks yet to trust the order.</p>'}
+    <div class="table-scroll"><table class="log">
+      <thead><tr><th>Kind of bet</th><th class="num">Picks</th><th class="num">Won</th><th class="num">₦100 back</th></tr></thead>
+      <tbody>${kinds
+        .map(
+          (row) =>
+            `<tr><td>${escapeHtml(row.label)}</td><td class="num">${row.picks}</td><td class="num">${Math.round(row.hitRate)}%</td><td class="num">${back(row.per100)}</td></tr>`,
+        )
+        .join('')}</tbody></table></div>
+    <p class="hint">Every pick the punters posted, counted once. Once a kind has 300 priced picks, our edits lean a little away from the ones that give back the least.</p>`;
+}
+
 async function loadList() {
   try {
-    records = (await api('/api/tipsters')).tipsters || [];
+    const found = await api('/api/tipsters');
+    records = found.tipsters || [];
+    renderKinds(found);
     renderList();
   } catch (error) {
     $('#tipster-list').innerHTML = `<p class="empty-state">${escapeHtml(error.message)}</p>`;
@@ -237,6 +294,9 @@ async function submit(form, work) {
 function init() {
   if (!$('#tipsters')) return;
   loadList();
+  api('/api/edit/score')
+    .then(renderScore)
+    .catch(() => null);
 
   for (const list of ['#tipster-list', '#following-list']) {
     $(list).addEventListener('click', (event) => {

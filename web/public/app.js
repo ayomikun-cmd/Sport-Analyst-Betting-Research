@@ -601,7 +601,7 @@ function renderSlip(data) {
 function bookingCodeHtml(bookingCode) {
   if (!bookingCode) return '';
   return `<div class="booking-result">
-    <div><span class="booking-label">SportyBet booking code</span><strong class="booking-code">${escapeHtml(bookingCode.code)}</strong></div>
+    <div><span class="booking-label">SportyBet booking code</span><strong class="booking-code">${escapeHtml(bookingCode.code)}</strong><span class="hint" data-worth-of="${escapeHtml(bookingCode.code)}"></span></div>
     <div class="row">
       <button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(bookingCode.code)}">Copy code</button>
       <a class="btn btn-red btn-sm" href="${escapeHtml(bookingCode.url)}" target="_blank" rel="noopener noreferrer">Open SportyBet ↗</a>

@@ -6,11 +6,14 @@ import {
   editSummary,
   escapeHtml,
   gamesHtml,
+  killersText,
   oddsText,
   oneIn,
   plural,
   recheckHtml,
+  scoreText,
   shortOdds,
+  worthText,
 } from './slip-view.js';
 import { go } from './views.js';
 
@@ -132,7 +135,7 @@ function editChip(post, row, version) {
   if (version.state !== 'done') return '';
   const bad = version.recheck?.problems?.length;
   return `<button class="edit-chip${bad ? ' bad' : ''}" type="button" data-slip="${escapeHtml(post.id)}" data-code="${escapeHtml(row.joined || row.code)}" data-at="${version.target}">
-    <b>${label}</b><span class="mono">${escapeHtml(version.code)}</span><small>${bad ? 'needs changing, see why' : version.same && version.chance ? oneIn(version.chance) : version.swaps ? `${version.swaps} swapped` : games(version.legs)}</small></button>`;
+    <b>${label}</b><span class="mono">${escapeHtml(version.code)}</span><small>${bad ? 'needs changing, see why' : version.same && version.chance ? oneIn(version.chance) : version.swaps ? `${version.swaps} swapped` : games(version.legs)}</small>${version.worth && !version.result ? `<small class="chip-worth">₦100 ≈ ₦${Math.round(version.worth)}</small>` : ''}</button>`;
 }
 
 /** Our option next to the punter's own edit at the same odds. Nothing is said
@@ -146,6 +149,23 @@ function betterLine(name, row) {
   return `Same odds, better chance: ours is ${oneIn(ours.chance)}, ${name}'s ${closest.code} is ${oneIn(closest.chance)}.`;
 }
 
+/** How a slip did pick by pick, next to our edits of it. */
+function scoreHtml(name, row) {
+  const theirs = row.result?.score;
+  const ours = (row.versions || []).filter((version) => version.result?.score);
+  if (!theirs && !ours.length) return '';
+  const line = (who, score) =>
+    `<li><span>${escapeHtml(who)}</span><b>${escapeHtml(scoreText(score))}</b>${score.last ? `<small>One game left: ${escapeHtml(score.last.event)} (${escapeHtml(score.last.pick)}).</small>` : score.wrong ? `<small>${escapeHtml(killersText(score))}</small>` : ''}</li>`;
+  return `<ul class="ticket-score">${theirs ? line(name, theirs) : ''}${ours
+    .map((version) => line(`Our edit ${version.code}`, version.result.score))
+    .join('')}</ul>`;
+}
+
+const worthLine = (row) => {
+  const text = statusOf(row) === 'open' && worthText(row.worth);
+  return text ? `<p class="ticket-worth">${escapeHtml(text)}</p>` : '';
+};
+
 function editsTicketHtml(post, row, status) {
   const name = punterById(post.source)?.name || post.source;
   const better = betterLine(name, row);
@@ -153,7 +173,13 @@ function editsTicketHtml(post, row, status) {
   const line = (one) => {
     const result = { won: 'Won', lost: 'Lost' }[one.result?.status];
     const about = isRead(one)
-      ? [`${shortOdds(one.odds)} odds`, oneIn(one.chance).replace('about ', '')].filter(Boolean).join(' · ')
+      ? [
+          `${shortOdds(one.odds)} odds`,
+          oneIn(one.chance).replace('about ', ''),
+          one.worth && `₦100 ≈ ₦${Math.round(one.worth)}`,
+        ]
+          .filter(Boolean)
+          .join(' · ')
       : one.state === 'failed'
         ? 'Could not be opened'
         : 'Reading…';
@@ -166,6 +192,7 @@ function editsTicketHtml(post, row, status) {
       <ul class="ticket-lines">${row.edits.map(line).join('')}</ul>
       <p class="ticket-when">${CLOCK}${escapeHtml(startLine(row, status))}</p>
     </div>
+    ${scoreHtml(name, { versions: row.versions })}
     ${chips ? `<div class="ticket-edits"><span>${better ? 'Our better options' : 'Our edits'}</span>${chips}${better ? `<p class="hint">${escapeHtml(better)}</p>` : ''}</div>` : ''}
   </li>`;
 }
@@ -199,6 +226,7 @@ function ticketHtml(post, row) {
       <div class="ticket-code"><span class="book ${book === 'Bet9ja' ? 'bet9ja' : ''}">${escapeHtml(row.from ? `${row.from.length} codes joined` : book)}</span><strong>${escapeHtml(row.code)}</strong>${copyButton(row.code)}</div>
       ${row.sporty ? `<div class="ticket-code"><span class="book">SportyBet copy</span><strong>${escapeHtml(row.sporty.code)}</strong>${copyButton(row.sporty.code)}</div>` : ''}
       <p class="ticket-when">${CLOCK}${escapeHtml(startLine(row, status))}</p>
+      ${worthLine(row)}
       ${row.state === 'failed' ? `<p class="hint">${escapeHtml(book === 'Bet9ja' ? 'Tap Convert to try this code. If Bet9ja blocks it, add a screenshot of the slip there.' : row.error || '')}</p>` : ''}
       ${
         canOpen
@@ -207,6 +235,7 @@ function ticketHtml(post, row) {
       }
     </div>
     <div class="ticket-stub">${stub}</div>
+    ${scoreHtml(punter?.name || 'Posted slip', row)}
     ${edits ? `<div class="ticket-edits"><span>${better ? 'Our better options' : 'Our edits'}</span>${edits}${better ? `<p class="hint">${escapeHtml(better)}</p>` : ''}</div>` : ''}
   </li>`;
 }
@@ -227,6 +256,29 @@ function emptyText() {
       : `Nobody has ${ENOUGH} settled slips and a win yet. Results are read every half hour.`;
   }
   return data.sources.some((source) => source.checkedAt) ? 'No slips like this right now.' : 'Looking for new codes…';
+}
+
+/** Games that are on the open slips of more than one punter. */
+function renderShared() {
+  const nameOf = (id) => punterById(id)?.name || id;
+  const rows = (data.shared || []).filter(
+    (game) => tab !== 'following' || new Set(game.picks.map((row) => row.source).filter(isFollowed)).size > 1,
+  );
+  const line = (game) => {
+    const picks = new Map();
+    for (const row of game.picks) {
+      const key = `${row.pick} (${row.market})`;
+      picks.set(key, [...new Set([...(picks.get(key) || []), nameOf(row.source)])]);
+    }
+    return `<li><b>${escapeHtml(game.event)}</b><span>${escapeHtml(startTime(game.kickoff))}</span>${[...picks]
+      .map(([pick, names]) => `<small>${escapeHtml(names.join(', '))}: ${escapeHtml(pick)}</small>`)
+      .join('')}</li>`;
+  };
+  $('#tipfeed-shared').innerHTML = rows.length
+    ? `<details class="shared-games"><summary>${games(rows.length)} on more than one punter's slip</summary>
+        <p class="hint">If you play slips from two punters, one bad result in a shared game can lose both.</p>
+        <ul>${rows.map(line).join('')}</ul></details>`
+    : '';
 }
 
 function render() {
@@ -256,6 +308,7 @@ function render() {
         .join(' · ')}</p>`,
     );
   }
+  renderShared();
   const broken = data.sources.filter((source) => source.problem).map((source) => source.name);
   const checked = data.sources
     .map((source) => source.checkedAt)
@@ -308,6 +361,7 @@ function sheetHtml(slip) {
     original.left && original.left < original.legs ? `${original.left} still to start when read` : '',
     firstGame(original.picks),
     settled || '',
+    original.result?.score ? scoreText(original.result.score) : settled ? '' : worthText(original.worth),
   ]
     .filter(Boolean)
     .join(' · ');
@@ -324,7 +378,7 @@ function sheetHtml(slip) {
     ].filter(Boolean);
     return `<section class="sv-step" data-part="${version.target}">
       <h3>Our edit to about ${targetText(version.target)} odds</h3>
-      ${codeBar('SportyBet code', version.code, [`${oddsText(version.odds)} odds`, games(version.legs), firstGame(version.picks), oneIn(version.chance)].filter(Boolean).join(' · '))}
+      ${codeBar('SportyBet code', version.code, [`${oddsText(version.odds)} odds`, games(version.legs), firstGame(version.picks), oneIn(version.chance), version.result?.score ? scoreText(version.result.score) : worthText(version.worth)].filter(Boolean).join(' · '))}
       ${recheckHtml(version.recheck)}
       <p class="edit-summary">${escapeHtml(editSummary(version))}</p>
       ${editGamesHtml(version)}
@@ -413,6 +467,34 @@ function newsRows() {
         body: about,
         post: post.id,
         code: isRead(row) ? row.code : null,
+      });
+    }
+    const ours = [...post.codes, post.whole].flatMap((slip) => slip?.versions || []);
+    for (const slip of [...slips, ...ours].filter((one) => one.result?.score?.last)) {
+      const { last } = slip.result.score;
+      rows.push({
+        id: `last:${slip.code}`,
+        at:
+          last.kickoff && Date.parse(last.kickoff) < Date.now()
+            ? last.kickoff
+            : slip.scoredAt || new Date().toISOString(),
+        name,
+        title: `One game left on ${slip.code}`,
+        body: `${last.event}: ${last.pick}. Everything else has won.`,
+        post: post.id,
+        code: row && isRead(row) ? row.joined || row.code : null,
+      });
+    }
+    for (const version of ours.filter((one) => one.result?.status === 'won')) {
+      rows.push({
+        id: `won:${version.code}`,
+        at: version.scoredAt || post.postedAt,
+        name,
+        won: true,
+        title: `Our edit of ${name}'s slip won`,
+        body: `${version.code} · ${games(version.legs)} at ${oddsText(version.odds)} odds`,
+        post: post.id,
+        code: row && isRead(row) ? row.joined || row.code : null,
       });
     }
     for (const won of slips.filter((slip) => slip.result?.status === 'won')) {

@@ -130,13 +130,16 @@ export const isLikely = (pick) => pick.fair !== null && pick.fair >= EDIT_LIMITS
  * Better-value picks on the same match at similar odds, best first. A pick that
  * should land more often than not is never swapped for one that should not. With
  * `likely`, an unlikely pick is replaced by a likely one whatever its odds.
+ * lessons: value to add by kind of bet, see kindLessons in slip-results.js.
  */
-export function swapOptions(leg, original, tree, { sameKind = false, likely = false } = {}) {
+export function swapOptions(leg, original, tree, { sameKind = false, likely = false, lessons = {} } = {}) {
   if (sameKind && original.family === 'other') return [];
   const replace = likely && !isLikely(original);
   const low = replace ? EDIT_LIMITS.minPrice : Math.max(EDIT_LIMITS.minPrice, original.price * EDIT_LIMITS.priceBelow);
   const high = replace ? Infinity : original.price * EDIT_LIMITS.priceAbove;
-  const floor = replace || original.value === null ? 0 : original.value + EDIT_LIMITS.minGain;
+  // What settled picks taught about each kind of bet, as a little extra value.
+  const learned = (pick) => pick.value + (lessons[pick.family] || 0);
+  const floor = replace || original.value === null ? 0 : learned(original) + EDIT_LIMITS.minGain;
   const leastChance = likely ? EDIT_LIMITS.likelyChance : original.fair >= 0.5 ? 0.5 : 0;
   const mostChance = replace ? EDIT_LIMITS.likelyCeiling : 1;
   const options = [];
@@ -147,11 +150,11 @@ export function swapOptions(leg, original, tree, { sameKind = false, likely = fa
     for (const outcome of market.outcomes) {
       if (outcome.odds < low || outcome.odds > high) continue;
       const option = pickFrom(leg, market, outcome, tree);
-      if (option.value === null || option.value < floor) continue;
+      if (option.value === null || learned(option) < floor) continue;
       if (option.fair >= leastChance && option.fair <= mostChance) options.push(option);
     }
   }
-  return options.sort((a, b) => b.value - a.value);
+  return options.sort((a, b) => learned(b) - learned(a));
 }
 
 const cut = (value) => `${Math.max(0, (1 - value) * 100).toFixed(0)}%`;
@@ -346,6 +349,27 @@ function sideRecord(pairs, side) {
   };
 }
 
+/** Every pick on the originals against every pick on our edits, one count a
+ * pick however many codes carry it, and the games the edits left out. */
+function pickRecords(entries) {
+  const sides = { before: new Map(), after: new Map(), cut: new Map() };
+  const settledPick = (leg, side) => leg[side] && FINAL.has(leg[`${side}Result`]);
+  for (const { legs } of entries) {
+    for (const leg of legs) {
+      if (settledPick(leg, 'before')) {
+        sides.before.set(JSON.stringify(leg.before.selection), leg);
+        if (!leg.after) sides.cut.set(JSON.stringify(leg.before.selection), leg);
+      }
+      if (settledPick(leg, 'after')) sides.after.set(JSON.stringify(leg.after.selection), leg);
+    }
+  }
+  return {
+    before: sideRecord([...sides.before.values()], 'before'),
+    after: sideRecord([...sides.after.values()], 'after'),
+    cut: sideRecord([...sides.cut.values()], 'before'),
+  };
+}
+
 export const ENOUGH_SWAPS = 200;
 
 /** Old pick against new pick on the same matches, plus whole slips. */
@@ -382,6 +406,7 @@ export function scoreEdits(entries) {
     originals: { won: count(beforeStatus, 'won'), lost: count(beforeStatus, 'lost') },
     edited: { won: count(afterStatus, 'won'), lost: count(afterStatus, 'lost') },
     swaps: { count: swaps.length, before: sideRecord(swaps, 'before'), after: sideRecord(swaps, 'after') },
+    picks: pickRecords(unique),
     unscored: [...unscored].filter((key) => !pairs.has(key)).length,
     kinds,
     enoughData: swaps.length >= ENOUGH_SWAPS,

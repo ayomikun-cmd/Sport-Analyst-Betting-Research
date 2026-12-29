@@ -21,6 +21,13 @@ export function storedSlips(value) {
     }));
 }
 
+/** The only game a slip still needs, when all its others have won. */
+export function lastGame(slip) {
+  if (slip.legs.length < 2 || slip.legs.some((leg) => leg.result === 'lost')) return null;
+  const left = slip.legs.filter((leg) => leg.result === 'pending');
+  return left.length === 1 ? left[0] : null;
+}
+
 const absent = (news) =>
   news?.checked
     ? [...(news.home || []), ...(news.away || [])]

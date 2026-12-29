@@ -13,10 +13,15 @@
  * whatever the tipster claims to have staked.
  */
 
+import { addKinds, countPicks, kindRows, slipScore } from './slip-results.js';
+
 const KEY_PREFIX = 'sport-analyst:tipsters';
 const MAX_PICKS = 400;
 const SCAN_VALIDATIONS = 8;
 const SETTLE_BUDGET = 12;
+// A lost slip still has games to come; its other picks are read when they end.
+const SCORE_EVERY_MS = 3 * 3_600_000;
+const SCORE_FOR_MS = 14 * 86_400_000;
 const TWITTER_EPOCH = 1288834974657n;
 
 export const HANDLE_SHAPE = /^[a-z0-9_]{3,32}$/;
@@ -324,6 +329,22 @@ export function createTipsterService({ store, fetchShare, settle, fetchText, fet
     };
   }
 
+  /** Lost slips are read on until every game is over, to learn from each pick. */
+  const wantsScore = (pick) =>
+    ['won', 'lost'].includes(pick.status) &&
+    !pick.scored &&
+    now() - Date.parse(pick.firstKickoff || '') < SCORE_FOR_MS &&
+    !(now() - Date.parse(pick.checkedAt || '') < SCORE_EVERY_MS);
+
+  function keepScore(tipster, pick, result) {
+    pick.score = slipScore(result);
+    if (pick.score.left || pick.scored) return;
+    pick.scored = true;
+    // Prices are known only for a slip read before its games, leg for leg.
+    const known = pick.priced !== false && pick.legOdds?.length === result.legs.length;
+    tipster.book = countPicks(tipster.book, result.legs, known ? pick.legOdds : []);
+  }
+
   /** Settles a few open picks per call, the longest unchecked first, so a slip
    * that never settles does not hold up the others. */
   async function settleOpen(tipster, budget = SETTLE_BUDGET) {
@@ -332,7 +353,7 @@ export function createTipsterService({ store, fetchShare, settle, fetchText, fet
       .filter((pick) => pick.status === 'open' || pick.status === 'manual')
       .filter((pick) => !(pick.firstKickoff && Date.parse(pick.firstKickoff) > now()))
       .sort((a, b) => (a.checkedAt || '').localeCompare(b.checkedAt || ''));
-    for (const pick of open) {
+    for (const pick of [...open, ...tipster.picks.filter(wantsScore)]) {
       if (used >= budget) break;
       used += 1;
       pick.checkedAt = new Date(now()).toISOString();
@@ -340,6 +361,8 @@ export function createTipsterService({ store, fetchShare, settle, fetchText, fet
       const events = (Array.isArray(data?.outcomes) ? data.outcomes : []).filter(Boolean);
       if (!events.length) continue;
       const result = settle(events, data.ticket?.selections || data.ticket?.bets || []);
+      keepScore(tipster, pick, result);
+      if (pick.status === 'won' || pick.status === 'lost') continue;
       if (['won', 'lost', 'push'].includes(result.status)) {
         pick.status = result.status;
         pick.settledOdds = postedOdds(pick, result);
@@ -372,6 +395,9 @@ export function createTipsterService({ store, fetchShare, settle, fetchText, fet
     tipster.lastScan = new Date(now()).toISOString();
     return validations;
   }
+
+  const sortedSummaries = (rows) =>
+    rows.map((tipster) => summary(tipster, now())).sort((a, b) => (b.allTime.settled || 0) - (a.allTime.settled || 0));
 
   const newChannel = (handle, channel, name) => ({
     handle,
@@ -409,7 +435,12 @@ export function createTipsterService({ store, fetchShare, settle, fetchText, fet
       const results = Object.fromEntries(
         tipster.picks.map((pick) => [
           pick.code,
-          { status: pick.status, settledAt: pick.settledAt || null, odds: pick.settledOdds || null },
+          {
+            status: pick.status,
+            settledAt: pick.settledAt || null,
+            odds: pick.settledOdds || null,
+            score: pick.score || null,
+          },
         ]),
       );
       return { stats: summary(tipster, now()).allTime, results };
@@ -418,9 +449,28 @@ export function createTipsterService({ store, fetchShare, settle, fetchText, fet
     async list() {
       const handles = await store.members(indexKey);
       const rows = (await Promise.all(handles.map((handle) => load(handle)))).filter(Boolean);
-      return rows
-        .map((tipster) => summary(tipster, now()))
-        .sort((a, b) => (b.allTime.settled || 0) - (a.allTime.settled || 0));
+      return sortedSummaries(rows);
+    },
+
+    /** Every kind of bet the punters used, counted pick by pick. */
+    async kinds() {
+      const handles = await store.members(indexKey);
+      const rows = (await Promise.all(handles.map((handle) => load(handle)))).filter(Boolean);
+      return addKinds(rows.filter((tipster) => tipster.source !== 'site').map((tipster) => tipster.book));
+    },
+
+    /** The list, with what their settled picks have in common. */
+    async overview() {
+      const handles = await store.members(indexKey);
+      const rows = (await Promise.all(handles.map((handle) => load(handle)))).filter(Boolean);
+      const punters = rows.filter((tipster) => tipster.source !== 'site');
+      const finished = punters.flatMap((tipster) => tipster.picks.filter((pick) => pick.valid && pick.scored));
+      return {
+        tipsters: sortedSummaries(rows),
+        kinds: kindRows(addKinds(punters.map((tipster) => tipster.book))),
+        finished: finished.length,
+        lostByOne: finished.filter((pick) => pick.score?.wrong === 1).length,
+      };
     },
 
     async get(handle, { refresh = false } = {}) {

@@ -18,6 +18,7 @@
  */
 
 import { isDue, slipAlert } from './kickoff-check.js';
+import { sharedGames } from './slip-results.js';
 import { codeCandidates, parseTelegramPreview } from './tipsters.js';
 
 const PREFIX = 'sport-analyst:feed';
@@ -50,6 +51,9 @@ export const FEED_LIMITS = {
   codesPerPost: 8,
   picturesPerPost: 3,
   // How often one punter's results are read.
+  // Results of our edits are read once their first game could be over.
+  resultAfterMs: 110 * MINUTE,
+  resultsPerRound: 8,
   recordEveryMs: 30 * MINUTE,
 };
 
@@ -184,6 +188,7 @@ const settled = (row) => ['done', 'failed', 'skipped'].includes(row.state);
  *             a pick is { id, event, kickoff, market, pick, odds }, with { from, why } when it was swapped
  * recheck     (code, { from, target, firstTry }) → { ok, problems, repaired, error, retry }, an hour before kickoff
  * record      ({ channel, name, codes }) → { stats, results }, results by code; null without records
+ * results     (code) → what slipScore says about a code, or null when it cannot be read
  * send        (subscription, payload) or null when phone alerts are off
  * announce    (alert) for the Telegram bot, or null when there is none
  */
@@ -199,6 +204,7 @@ export function createTipsterFeed({
   send = null,
   announce = null,
   record = null,
+  results = null,
   onError = () => null,
   sources = FEED_SOURCES,
   limits = FEED_LIMITS,
@@ -392,6 +398,7 @@ export function createTipsterFeed({
         odds: slip.odds,
         starts: slip.starts || null,
         chance: slip.chance || null,
+        worth: slip.worth || null,
       });
       await keepSlip(row.code, slip);
       return;
@@ -412,6 +419,8 @@ export function createTipsterFeed({
     row.legs = moved.total;
     row.odds = moved.sourceOdds;
     row.starts = moved.starts || null;
+    row.chance = moved.chance || null;
+    row.worth = moved.worth || null;
     row.sporty = { code: moved.code, url: moved.url, legs: moved.legs, odds: moved.odds };
     row.missing = moved.missing.slice(0, 20);
   }
@@ -428,6 +437,7 @@ export function createTipsterFeed({
       'odds',
       'legs',
       'chance',
+      'worth',
       'swaps',
       'reached',
       'newsChecked',
@@ -476,6 +486,8 @@ export function createTipsterFeed({
       odds: made.odds,
       legs: made.legs,
       starts: made.starts || null,
+      chance: made.chance || null,
+      worth: made.worth || null,
       missing: made.missing || [],
     });
     await keepSlip(made.code, made);
@@ -495,6 +507,7 @@ export function createTipsterFeed({
     row.nextTry = null;
     row.starts = slip.starts || null;
     row.chance = slip.chance || null;
+    row.worth = slip.worth || null;
     if (slip.ok) await keepSlip(row.code, slip);
   }
 
@@ -556,7 +569,7 @@ export function createTipsterFeed({
         (row) =>
           row.state === 'done' &&
           row.book === 'SportyBet' &&
-          (row.starts === undefined || row.chance === undefined) &&
+          (row.starts === undefined || row.chance === undefined || row.worth === undefined) &&
           !(row.nextTry > now()),
       );
     return undated ? () => addStart(undated) : null;
@@ -620,12 +633,68 @@ export function createTipsterFeed({
           // Only a win seen here for the first time is news.
           if (result.status === 'won' && row.result?.status === 'open') post.won = [...(post.won || []), row.code];
           row.result = result;
+          oneLeft(post, row, row.code);
         }
       }
     } catch (error) {
       onError(`Tipster feed: results of ${source.id} could not be read:`, error);
     }
   }
+
+  /** Notes, once, that a slip needs only its last game. */
+  function oneLeft(post, row, code) {
+    const last = row.result?.score?.last;
+    if (!last || row.lastTold) return;
+    row.lastTold = true;
+    post.last = [...(post.last || []), { code, ...last }];
+  }
+
+  const ended = (row) => row.result && row.result.score.left === 0;
+
+  /** Results of our own edits and of joined slips, the longest unread first. */
+  async function readOurs(state, deadline) {
+    const waiting = state.posts
+      .flatMap((post) =>
+        [...post.codes, post.whole].filter(Boolean).flatMap((row) => {
+          const ours = (row.versions || []).map((version) => ({ post, row: version, ours: true }));
+          return row === post.whole ? [{ post, row }, ...ours] : ours;
+        }),
+      )
+      .filter(
+        ({ row }) =>
+          row.state === 'done' &&
+          now() - Date.parse(row.starts || '') > limits.resultAfterMs &&
+          !(now() - Date.parse(row.scoredAt || '') < limits.recordEveryMs) &&
+          !ended(row),
+      )
+      .sort((a, b) => (a.row.scoredAt || '').localeCompare(b.row.scoredAt || ''))
+      .slice(0, limits.resultsPerRound);
+    for (const { post, row, ours } of waiting) {
+      if (now() >= deadline) break;
+      row.scoredAt = iso();
+      const score = await results(row.code).catch((error) => onError('Slip results could not be read:', error));
+      if (!score) continue;
+      const before = row.result?.status;
+      row.result = { status: score.status, score };
+      if (ours && score.status === 'won' && before !== 'won') post.ourWins = [...(post.ourWins || []), row.code];
+      oneLeft(post, row, row.code);
+    }
+    return waiting.length;
+  }
+
+  /** Games that several punters' open slips have in common. */
+  async function readShared(state) {
+    const open = state.posts.flatMap((post) =>
+      post.codes
+        .filter((row) => (row.state === 'done' || row.sporty) && row.left !== 0)
+        .map((row) => ({ source: post.source, code: (row.sporty || row).code })),
+    );
+    const slips = await Promise.all(
+      open.map(async (slip) => ({ ...slip, picks: (await store.getJson(slipKey(slip.code)))?.picks || [] })),
+    );
+    state.shared = { at: iso(), games: sharedGames(slips, now()) };
+  }
+  const sharedDue = (state) => !(now() - Date.parse(state.shared?.at || '') < limits.recordEveryMs);
 
   // A Bet9ja code that has its SportyBet copy can be used while we look again
   // for the games that copy is missing.
@@ -667,12 +736,7 @@ export function createTipsterFeed({
         sent += await push(source, { title: `${source.name}'s slip won`, body: code, tag: `won:${code}` });
       }
       delete post.won;
-      const looks = [...post.codes, post.whole].flatMap((row) => row?.versions || []);
-      for (const code of post.fixes || []) {
-        const look = looks.find((version) => version.code === code)?.recheck;
-        if (!look) continue;
-        const alert = slipAlert(code, look);
-        alert.body = `Our edit of ${source.name}'s slip.\n${alert.body}`;
+      const say = async (alert) => {
         if (announce && source.main) {
           sent += await announce(alert).catch((error) => {
             onError('Telegram alerts failed:', error);
@@ -680,6 +744,27 @@ export function createTipsterFeed({
           });
         }
         sent += await push(source, alert);
+      };
+      for (const code of post.ourWins || []) {
+        await say({ title: `Our edit of ${source.name}'s slip won`, body: code, tag: `won:${code}` });
+      }
+      delete post.ourWins;
+      for (const last of post.last || []) {
+        const at = last.kickoff && Date.parse(last.kickoff) > now() ? ', still to start' : '';
+        await say({
+          title: `One game left on ${last.code}`,
+          body: `${last.event}${at}: ${last.pick}. Everything else on ${source.name}'s slip has won.`,
+          tag: `last:${last.code}`,
+        });
+      }
+      delete post.last;
+      const looks = [...post.codes, post.whole].flatMap((row) => row?.versions || []);
+      for (const code of post.fixes || []) {
+        const look = looks.find((version) => version.code === code)?.recheck;
+        if (!look) continue;
+        const alert = slipAlert(code, look);
+        alert.body = `Our edit of ${source.name}'s slip.\n${alert.body}`;
+        await say(alert);
       }
       delete post.fixes;
       if (post.alerted) continue;
@@ -726,12 +811,13 @@ export function createTipsterFeed({
           text: post.text,
           editOf: post.editOf || null,
           codes: shown(post.codes),
-          whole: post.whole ? { ...post.whole, result: wholeResult(post) } : null,
+          whole: post.whole ? { ...post.whole, result: wholeResult(post) || post.whole.result || null } : null,
           ready: post.alerted || finished(post),
           working: !finished(post),
           pictureError: post.pictures.find((row) => row.state === 'failed')?.error || null,
           alert: postAlert(post, sources),
         })),
+      shared: (state.shared?.games || []).filter((game) => Date.parse(game.kickoff) > now()),
       pictures: Boolean(readPicture),
       push: Boolean(send),
     };
@@ -741,10 +827,13 @@ export function createTipsterFeed({
   function wholeResult(post) {
     const results = post.codes.map((row) => row.result);
     const lost = results.find((result) => result?.status === 'lost');
-    if (lost) return lost;
+    // The count of right picks has to be of the whole slip, not of one part.
+    const score = post.whole?.result?.score || null;
+    if (lost) return { ...lost, score };
     if (!results.every((result) => result?.status === 'won')) return null;
     return {
       status: 'won',
+      score,
       settledAt: results
         .map((result) => result.settledAt)
         .sort()
@@ -800,7 +889,8 @@ export function createTipsterFeed({
           odds: row.odds,
           legs: row.legs,
           left: row.left ?? null,
-          result: row === post.whole ? wholeResult(post) : row.result || null,
+          worth: row.worth || null,
+          result: (row === post.whole && wholeResult(post)) || row.result || null,
           missing: row.missing || [],
           picks: original?.picks || [],
         },
@@ -843,6 +933,8 @@ export function createTipsterFeed({
         }
         const source = now() < deadline && recordDue(state);
         if (source) await readRecord(state, source);
+        if (source && results) await readOurs(state, deadline);
+        if (jobs || sharedDue(state)) await readShared(state);
         const sent = await alertPosts(state);
         await save(state);
         return { ...view(state), jobs, sent };

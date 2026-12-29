@@ -66,6 +66,7 @@ import { cleanSubscription, createPushHub, subscriptionId } from './push.js';
 import { createTipsterFeed } from './tipster-feed.js';
 import { checkSlip, createKickoffWatch } from './kickoff-check.js';
 import { createSchedule } from './schedule.js';
+import { kindLessons, slipScore } from './slip-results.js';
 import { createTelegramBot } from './telegram-bot.js';
 import { joinPieces, readingCheck } from './public/slip-picture.js';
 import { PICKS_PROMPT, PICK_MARKETS, matchPick, pictureLegs, pricesAgree, readPicksReply } from './pick-match.js';
@@ -3193,7 +3194,11 @@ export function settleShareEvents(events, selections = []) {
       (selection && outcomes.find((row) => String(row.id) === String(selection.outcomeId))) || outcomes[0] || null;
     const result = settledResult(market, outcome);
     return {
+      eventId: event.eventId ? String(event.eventId) : null,
       event: `${event.homeTeamName || 'Home'} vs ${event.awayTeamName || 'Away'}`,
+      kickoff: Number(event.estimateStartTime) ? new Date(Number(event.estimateStartTime)).toISOString() : null,
+      marketId: market?.id ? String(market.id) : null,
+      specifier: market?.specifier || null,
       market: market?.desc || null,
       selection: outcome?.desc || null,
       odds: outcome?.odds ? Number(outcome.odds) : null,
@@ -3306,7 +3311,7 @@ async function handleTipsters(request, env, pathname) {
       resultDays: await collectMissingResults(env),
     });
   }
-  if (request.method === 'GET' && !rest) return json({ tipsters: await service.list(), monthStart: monthStart() });
+  if (request.method === 'GET' && !rest) return json({ ...(await service.overview()), monthStart: monthStart() });
   if (request.method === 'GET') {
     let handle;
     try {
@@ -3485,6 +3490,9 @@ const firstStart = (legs) =>
 const slipChance = (legs) =>
   Number((legs.reduce((total, leg) => total * legWorth(leg).chance, 100) || 0).toPrecision(3)) || null;
 
+/** What ₦100 on a slip gives back on average, with SportyBet's bonus counted. */
+const per100 = async (legs) => worthNumbers(slipWorth(legs.map(legWorth), await sportyBonusPlan()), 100).worth;
+
 async function readFeedSlip(code) {
   const slip = await resolveSportyCode(code);
   if (!slip.ok) {
@@ -3492,13 +3500,15 @@ async function readFeedSlip(code) {
   }
   // Prices settle once a match starts, so the odds count only what is still on.
   const left = slip.legs.filter((leg) => leg.open && Date.parse(leg.kickoff) > Date.now());
+  const whole = left.length === slip.legs.length;
   return {
     ok: true,
     odds: Number(left.reduce((total, leg) => total * leg.odds, 1).toFixed(2)),
     legs: slip.legs.length,
     left: left.length,
     starts: firstStart(slip.legs),
-    chance: left.length === slip.legs.length ? slipChance(left) : null,
+    chance: whole ? slipChance(left) : null,
+    worth: whole ? await per100(left) : null,
     events: slip.legs.map((leg) => leg.event || ''),
     picks: slip.legs.map(slipPick),
   };
@@ -3521,6 +3531,8 @@ async function convertFeedCode(env, code) {
   return {
     ok: true,
     starts: copy?.starts || null,
+    chance: copy?.chance || null,
+    worth: copy?.worth || null,
     picks: copy?.picks || [],
     code: data.bookingCode.code,
     url: data.bookingCode.url,
@@ -3573,6 +3585,8 @@ async function mergeFeedCodes(codes) {
     legs: legs.length,
     odds,
     starts: firstStart(legs),
+    chance: slipChance(legs),
+    worth: await per100(legs),
     picks: legs.map(slipPick),
     missing: refused.map((leg) => ({
       event: leg.event,
@@ -3600,6 +3614,7 @@ async function editFeedCode(env, code, target, skip = []) {
     starts: firstStart(data.legs),
     // Counted as it is for the punter's own slip, so the two can be compared.
     chance: worth?.chance ? Number((worth.chance * 100).toPrecision(3)) : data.chance,
+    worth: worth?.worth || null,
     swaps: data.swaps,
     reached: data.reached,
     picks: data.legs.map((leg) => ({
@@ -3680,6 +3695,12 @@ async function feedRound(env, feed, scheduled) {
   await kickoffWatch(env)
     .tick()
     .catch((error) => logError('Kickoff checks failed:', error));
+  // Two edits a round keeps the score of our edits current without a rush.
+  if (scheduled) {
+    await editScorecard(env)
+      ?.settle({ limit: 2 })
+      .catch((error) => logError('Edit scorecard settle failed:', error));
+  }
   return { ...found, auto: await schedule.status() };
 }
 
@@ -3703,6 +3724,13 @@ function tipsterFeed(env) {
     send: pushConfigured(env) ? pushSender(env, 2 * 3600) : null,
     announce: env.TELEGRAM_BOT_TOKEN ? (alert) => telegramBot(env).announce(alert) : null,
     record: (punter) => tipsterService(env).track(punter),
+    results: async (code) => {
+      const data = await fetchSportyShare(code);
+      const events = (Array.isArray(data?.outcomes) ? data.outcomes : []).filter(Boolean);
+      return events.length
+        ? slipScore(settleShareEvents(events, data.ticket?.selections || data.ticket?.bets || []))
+        : null;
+    },
     onError: logError,
   });
 }
@@ -11342,6 +11370,18 @@ function editScorecard(env) {
 
 const percentText = (value) => Number((value * 100).toPrecision(2));
 
+/** What the punters' settled picks say about each kind of bet; {} until enough. */
+async function betLessons(env) {
+  const kept = memoGet('bet:lessons');
+  if (kept) return kept;
+  const kinds = await tipsterService(env)
+    ?.kinds()
+    .catch((error) => logError('Bet kinds could not be read:', error));
+  const lessons = kindLessons(kinds || {});
+  memoSet('bet:lessons', lessons, 30 * 60_000);
+  return lessons;
+}
+
 async function handleEdit(request, env) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   let body;
@@ -11412,6 +11452,7 @@ async function handleEdit(request, env) {
       503,
     );
   }
+  const lessons = await betLessons(env);
   const priced = playable
     .map((leg) => {
       const tree = trees.get(leg.eventId);
@@ -11420,7 +11461,7 @@ async function handleEdit(request, env) {
         leave(leg, tree ? 'This pick is no longer offered.' : 'SportyBet returned no markets for this match.');
         return null;
       }
-      const options = swapOptions(leg, original, tree, { sameKind, likely });
+      const options = swapOptions(leg, original, tree, { sameKind, likely, lessons });
       if (likely && !options.length && !isLikely(original)) {
         leave(leg, 'No likely pick on this match.');
         return null;
