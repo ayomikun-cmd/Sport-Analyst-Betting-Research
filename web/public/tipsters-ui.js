@@ -207,12 +207,13 @@ function renderKinds({ kinds = [], finished = 0, lostByOne = 0 }) {
   if (out.hidden) return;
   out.innerHTML = `<h3>Which bets lose the slips</h3>
     ${finished ? `<p class="edit-summary">${lostByOne} of ${finished} finished slips lost by a single game.</p>` : ''}
+    ${kinds.some((row) => row.enough) ? '' : '<p class="hint">Early numbers: no kind of bet has enough picks yet to trust the order.</p>'}
     <div class="table-scroll"><table class="log">
       <thead><tr><th>Kind of bet</th><th class="num">Picks</th><th class="num">Won</th><th class="num">₦100 back</th></tr></thead>
       <tbody>${kinds
         .map(
           (row) =>
-            `<tr><td>${escapeHtml(row.label)}${row.enough ? '' : ' <span class="tag">too few</span>'}</td><td class="num">${row.picks}</td><td class="num">${Math.round(row.hitRate)}%</td><td class="num">${back(row.per100)}</td></tr>`,
+            `<tr><td>${escapeHtml(row.label)}</td><td class="num">${row.picks}</td><td class="num">${Math.round(row.hitRate)}%</td><td class="num">${back(row.per100)}</td></tr>`,
         )
         .join('')}</tbody></table></div>
     <p class="hint">Every pick the punters posted, counted once. Once a kind has 300 priced picks, our edits lean a little away from the ones that give back the least.</p>`;

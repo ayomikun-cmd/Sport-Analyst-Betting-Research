@@ -963,3 +963,5 @@ button.edit-chip:hover { border-color: var(--red); }
 #picks-score, #bet-kinds { margin-top: 14px; }
 #picks-score h3, #bet-kinds h3 { margin: 0 0 6px; font-size: 15px; }
 .slip-last { margin: 0 0 10px; }
+#picks-score .log, #bet-kinds .log { min-width: 0; }
+#picks-score .log :is(th, td), #bet-kinds .log :is(th, td) { padding-inline: 6px; white-space: normal; }
