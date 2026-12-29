@@ -5743,6 +5743,8 @@ async function mapBet9jaLeg(leg, listed = []) {
       // this leg; without it a swap has nothing to search.
       mappedEventId: event.id,
       mapReason: priceGap || hit.reason || missing,
+      // Nothing can be called close to a bet that was not understood.
+      unknownBet: Boolean(hit.reason),
     };
   }
   return {
@@ -5897,6 +5899,7 @@ async function handleCodeConvert(request, env = {}) {
     });
   };
   const alternativesFor = (leg) => {
+    if (leg.unknownBet) return [];
     const eventId = leg.sourceSelection?.eventId || leg.mappedEventId || null;
     const tree = eventId ? trees.get(eventId) : null;
     // A full-match pick must not be offered a half-time replacement.
@@ -6071,7 +6074,9 @@ async function handleCodeConvert(request, env = {}) {
     );
   }
 
-  const combined = inCode.reduce((total, leg) => total * (leg.odds || 1), 1);
+  // What the new code pays, so SportyBet's prices and not the other bookmaker's.
+  const paid = (leg) => leg.converted?.odds ?? leg.odds ?? null;
+  const combined = inCode.reduce((total, leg) => total * (paid(leg) || 1), 1);
   const payload = {
     sourceBook,
     targetBook: 'SportyBet',
@@ -6079,11 +6084,11 @@ async function handleCodeConvert(request, env = {}) {
     bookingCode,
     combined: Number(combined.toFixed(4)),
     legs: inCode.length,
-    legsList: inCode.map(({ event, market, selection, odds }) => ({
-      event: event || null,
-      market: market || null,
-      selection: selection || null,
-      odds: odds ?? null,
+    legsList: inCode.map((leg) => ({
+      event: leg.event || null,
+      market: leg.market || null,
+      selection: leg.selection || null,
+      odds: paid(leg),
     })),
     partial: skipped.length > 0,
     skipped,

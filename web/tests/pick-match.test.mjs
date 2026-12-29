@@ -222,7 +222,9 @@ test('picks from a screenshot become one SportyBet code, and unsafe ones are lis
       ['139'],
       'cards stay cards',
     );
+    assert.equal(data.combined, 1.5, 'the total is what SportyBet pays');
     assert.match(data.perLeg[1].reason, /add it by hand/);
+    assert.deepEqual(data.skipped.find((row) => row.market === 'Red Card').alternatives, []);
     assert.match(data.perLeg[2].reason, /too far from 1.2/);
     assert.equal((await convert([])).status, 400);
   } finally {

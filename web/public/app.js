@@ -710,7 +710,7 @@ async function runCodeConvert(swaps = codeConvertSwaps) {
         ...data,
         note: data.note || data.error,
         supportMessage: pictureSlip
-          ? 'Compare every game and pick below with your own slip before you bet. No bet has been placed.'
+          ? 'Compare every game and pick with your own slip before you bet. No bet has been placed.'
           : 'This works for SportyBet codes, and for Bet9ja codes when Bet9ja allows it. For other bookmakers, use a screenshot.',
       },
       `${data.sourceBook} → ${data.targetBook}`,
