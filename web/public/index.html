@@ -164,8 +164,12 @@
             </details>
           </form>
         </div>
-        <div id="tipster-detail" class="panel empty-state" style="margin-top: 14px">
-          Tap a punter to see every counted pick, its kickoff and how it settled.
+      </section>
+
+      <section id="punter" class="section" data-tab="discover" data-under="tipsters" hidden>
+        <p><a class="back-link" href="#tipsters">← All punters</a></p>
+        <div id="tipster-detail" class="panel empty-state" aria-live="polite">
+          Choose a punter to see their record.
         </div>
       </section>
 
@@ -514,11 +518,50 @@
         </div>
         <div id="slips-overlap"></div>
         <div id="plan-out" aria-live="polite" hidden></div>
+        <div class="panel" id="money" hidden></div>
         <details class="panel slips-limit">
           <summary>Weekly limit</summary>
           <label class="field" for="plan-limit"><span class="label">Most to spend in a week (₦)</span></label>
           <input class="input" id="plan-limit" type="number" min="0" step="any" placeholder="No limit" />
           <p class="hint" id="plan-limit-status" role="status"></p>
+        </details>
+        <details class="panel slips-limit" id="sync">
+          <summary>Move to a new phone</summary>
+          <div id="sync-off">
+            <p class="hint">
+              Your slips, punters, bets, posting keys and chats are only in this browser. A private code keeps a locked
+              copy, so you can open them on another phone. Only the code opens it; this site cannot.
+            </p>
+            <button class="btn btn-red btn-sm" type="button" id="sync-start">Get my code</button>
+            <form id="sync-form">
+              <label class="field" for="sync-input"><span class="label">Already have a code?</span></label>
+              <div class="row">
+                <input
+                  class="input"
+                  id="sync-input"
+                  placeholder="XXXX-XXXX-XXXX-XXXX"
+                  autocomplete="off"
+                  autocapitalize="characters"
+                  spellcheck="false"
+                />
+                <button class="btn btn-ghost" type="submit">Restore</button>
+              </div>
+            </form>
+          </div>
+          <div id="sync-on" hidden>
+            <p class="hint">
+              On the new phone, open Me, then "Move to a new phone", and type this code. Anyone with the code can open
+              your copy, so do not share it.
+            </p>
+            <strong class="booking-code" id="sync-code"></strong>
+            <p class="hint" id="sync-when"></p>
+            <div class="row">
+              <button class="btn btn-red btn-sm" type="button" id="sync-here" hidden>Use it on this phone</button>
+              <button class="btn btn-ghost btn-sm" type="button" id="sync-copy">Copy code</button>
+              <button class="btn btn-ghost btn-sm" type="button" id="sync-stop">Delete the copy</button>
+            </div>
+          </div>
+          <p class="hint" id="sync-status" role="status"></p>
         </details>
       </section>
 
@@ -629,6 +672,7 @@
     <script type="module" src="/edit-ui.js"></script>
     <script type="module" src="/slips-ui.js"></script>
     <script type="module" src="/feed-ui.js"></script>
+    <script type="module" src="/sync-ui.js"></script>
     <script type="module" src="/install-ui.js"></script>
   </body>
 </html>

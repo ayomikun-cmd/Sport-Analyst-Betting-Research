@@ -47,6 +47,12 @@ so instead of filling the space with confident-sounding text.
 | Punters' slips | New codes from nine punters' public Telegram pages, as tickets with odds, first kickoff and result. Slips over 1,000 or 10,000 odds are also cut to those totals. "See slip" shows the original first, then each edit with what was kept, swapped and taken out. A Bet9ja code gets a SportyBet copy, a picture is used only when its code opens the same slip, and a slip posted as several codes is joined first |
 | Following and alerts | Follow punters to fill the Feed and Alerts, with a notice when they post and when a slip wins. Kept in the browser |
 | Games to add by hand | SportyBet stopped selling "both teams to receive a card", so Ask lists the likeliest matches with a fair price instead of making a code. Bet9ja and GOKAbet sell it, and their terms forbid automated tools, so nothing here reads their prices or books there |
+| Punter pages | Each punter has a page (`#punter=<handle>`): slips won, what ₦100 gave back, results by total odds and by kind of bet, and which games lost each slip |
+| Pick-by-pick scores | Settled slips show how many picks were right and which games lost them, beside our edits of the same slip. Discover compares all their picks with all of ours |
+| What ₦100 is worth | Shown on feed slips, edits, conversions and new codes: the average that comes back for each ₦100, from SportyBet's own prices without its cut |
+| This month | Mark a slip in My slips as placed with its stake. Bets settle from the code, and Me shows what was staked and what came back this month. Kept in the browser |
+| Move to a new phone | A private 16-character code keeps a copy of the browser's saved things, locked in the browser before it is sent (`public/sync-code.js`, `sync.js`). The site cannot read it, and a lost code cannot be recovered |
+| Share to Convert | On Android, share a screenshot or code to the installed app and it converts |
 | Posting key backup | Download a tipster handle's key as a file and restore it in another browser |
 
 ---
@@ -301,6 +307,8 @@ public/slip-view.js    a slip as posted, and what an edit did to it
 public/punters.js      which punters a person follows
 public/tipsters-ui.js  Discover: punters, records and following
 public/slips-ui.js     My slips, and same payout with fewer games
+public/money.js        what placed bets cost and returned
+public/sync-ui.js      move to a new phone
 public/slips-state.js  what My slips stores, and what counts as a change
 public/index.html      the app shell
 public/style.css       red/black theme, motion, layout

@@ -2,13 +2,15 @@
  *
  * Every section of the page is a view that belongs to one tab, and the address
  * (#scan, #live…) says which one is open. So links, alerts and the back button
- * all work without a script having to know about tabs. */
+ * all work without a script having to know about tabs. What follows an '=' in
+ * the address (#punter=name) is for the section itself. */
 
 const FIRST = 'tipster-feed';
 const views = [...document.querySelectorAll('main [data-tab]')];
 const scrolls = new Map();
 let current = null;
 
+const idIn = (address) => address.split('=')[0];
 const viewFor = (id) => {
   const target = id && document.getElementById(id);
   return target ? target.closest('main [data-tab]') : null;
@@ -23,7 +25,8 @@ function mark(links, isActive) {
   }
 }
 
-function open(id) {
+function open(address) {
+  const id = idIn(address);
   const view = viewFor(id) || (current ? null : viewFor(FIRST));
   if (!view) return;
   const target = document.getElementById(id);
@@ -35,7 +38,7 @@ function open(id) {
     document.body.dataset.tab = tab;
     mark(document.querySelectorAll('[data-tab-link]'), (link) => link.dataset.tabLink === tab);
     document.querySelectorAll('[data-subnav]').forEach((nav) => (nav.hidden = nav.dataset.subnav !== tab));
-    mark(document.querySelectorAll('[data-subnav] a'), (link) => link.hash === `#${view.id}`);
+    mark(document.querySelectorAll('[data-subnav] a'), (link) => link.hash === `#${view.dataset.under || view.id}`);
     document.dispatchEvent(new CustomEvent('sa:view', { detail: { id: view.id, tab } }));
     window.scrollTo({ top: target === view ? scrolls.get(view.id) || 0 : 0, behavior: 'instant' });
   }

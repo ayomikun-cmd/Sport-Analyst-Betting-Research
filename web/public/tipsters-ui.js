@@ -1,6 +1,8 @@
 /* Sport Analyst — Discover: punters, their records and who is followed (client) */
 
 import { avatar, followButton, followersText, follows, getPunters, punterByHandle, punterById } from './punters.js';
+import { killersText, scoreText } from './slip-view.js';
+import { go } from './views.js';
 
 const KEYS_STORAGE = 'sa.tipsterKeys';
 const $ = (selector) => document.querySelector(selector);
@@ -230,50 +232,110 @@ async function loadList() {
   }
 }
 
+const bandTable = (bands) => `<h3>By total odds</h3>
+    <div class="table-scroll"><table class="log">
+      <thead><tr><th>Total odds</th><th class="num">Slips</th><th class="num">Won</th><th class="num">₦100 back</th></tr></thead>
+      <tbody>${bands
+        .map(
+          (band) =>
+            `<tr><td>${escapeHtml(band.label)}</td><td class="num">${band.slips}</td><td class="num">${band.won}</td><td class="num">${band.roi === null ? '—' : back(100 + band.roi)}</td></tr>`,
+        )
+        .join('')}</tbody></table></div>`;
+
+const kindTable = (kinds) => `<h3>By kind of bet</h3>
+    <div class="table-scroll"><table class="log">
+      <thead><tr><th>Kind of bet</th><th class="num">Picks</th><th class="num">Won</th><th class="num">₦100 back</th></tr></thead>
+      <tbody>${kinds
+        .map(
+          (row) =>
+            `<tr><td>${escapeHtml(row.label)}</td><td class="num">${row.picks}</td><td class="num">${Math.round(row.hitRate)}%</td><td class="num">${back(row.per100)}</td></tr>`,
+        )
+        .join('')}</tbody></table></div>`;
+
+const PICK_STATUS = { open: 'Open', won: 'Won', lost: 'Lost', push: 'Void', manual: 'Half' };
+// A page of slips; older ones say little about how a punter does now.
+const SLIPS_SHOWN = 30;
+
+function punterSlip(pick) {
+  const total = pick.status === 'won' && pick.settledOdds ? pick.settledOdds : pick.odds;
+  const about = [
+    pick.legs ? `${pick.legs} ${pick.legs === 1 ? 'game' : 'games'}` : '',
+    total ? `${price(total)} odds` : '',
+    `${Date.parse(pick.firstKickoff) > Date.now() ? 'starts' : 'started'} ${when(pick.firstKickoff)}`,
+    scoreText(pick.score),
+  ].filter(Boolean);
+  const code = escapeHtml(pick.code);
+  const killers = pick.status === 'lost' ? killersText(pick.score) : '';
+  return `<li>
+    <div class="slip-head"><b>${pick.sourceUrl ? `<a href="${escapeHtml(pick.sourceUrl)}" target="_blank" rel="noopener noreferrer">${code} ↗</a>` : code}</b>
+      ${pick.valid ? `<span class="pill ${escapeHtml(pick.status)}">${PICK_STATUS[pick.status] || escapeHtml(pick.status)}</span>` : '<span class="pill late">Posted late, not counted</span>'}</div>
+    <p class="hint">${escapeHtml(about.join(' · '))}</p>
+    ${killers ? `<p class="hint">${escapeHtml(killers)}</p>` : ''}
+  </li>`;
+}
+
 function renderDetail(record) {
   const out = $('#tipster-detail');
-  out.className = 'panel';
-  const stats = record.allTime;
-  const month = record.thisMonth;
-  const picks = record.picks || [];
+  out.className = 'panel punter-page';
+  const { allTime: stats, thisMonth: month, picks = [], insights } = record;
+  const punter = punterByHandle(record.handle);
+  const about = [SOURCE_LABEL[record.source] || record.source, followersText(punter?.followers)].filter(Boolean);
+  const lines = [
+    insights?.played
+      ? `${Math.round((insights.right / insights.played) * 100)}% of their picks were right (${insights.right} of ${insights.played}).`
+      : '',
+    insights?.lostByOne ? `${insights.lostByOne} of ${insights.lost} lost slips missed by a single game.` : '',
+    stats.settled && stats.settled < ENOUGH ? `Only ${stats.settled} settled so far, too few to judge them on.` : '',
+    stats.late ? `${stats.late} posted after the first game had started, so not counted.` : '',
+  ].filter(Boolean);
   out.innerHTML = `
-    <div class="report-head"><span class="tag src">${escapeHtml(record.name)}</span><span class="tag">${escapeHtml(SOURCE_LABEL[record.source] || record.source)}</span>${record.url ? `<a class="tag" href="${escapeHtml(record.url)}" target="_blank" rel="noopener noreferrer">open ↗</a>` : ''}</div>
-    <div class="stat-row" style="margin-top:10px">
-      <div><b>${stats.won} / ${stats.settled}</b><span>won / settled</span></div>
-      <div><b>${pct(stats.roi)}</b><span>ROI at level stakes · ${stats.roiSlips} slip(s) priced before kickoff</span></div>
-      <div><b>${month.won} / ${month.settled}</b><span>this month · ROI ${pct(month.roi)}</span></div>
+    <div class="punter-top">${avatar(record.name)}<div><h2>${escapeHtml(record.name)}</h2><span class="hint">${escapeHtml(about.join(' · '))}${record.url ? ` · <a href="${escapeHtml(record.url)}" target="_blank" rel="noopener noreferrer">their channel ↗</a>` : ''}</span></div>${punter ? followButton(punter.id) : ''}</div>
+    <div class="stat-row">
+      <div><b>${stats.won} of ${stats.settled}</b><span>slips won</span></div>
+      <div><b>${stats.roi === null ? '—' : back(100 + stats.roi)}</b><span>back per ₦100</span></div>
+      <div><b>${month.won} of ${month.settled}</b><span>this month</span></div>
     </div>
-    ${stats.late ? `<p class="hint">${stats.late} code(s) were posted after kickoff and are not counted.</p>` : ''}
+    ${lines.length ? `<p class="edit-summary">${escapeHtml(lines.join(' '))}</p>` : ''}
+    ${insights?.bands.length ? bandTable(insights.bands) : ''}
+    ${insights?.kinds.length ? kindTable(insights.kinds) : ''}
     ${
       picks.length
-        ? `<div class="table-scroll"><table class="log" style="margin-top:10px">
-      <thead><tr><th>Code</th><th>Posted</th><th>First kickoff</th><th class="num">Legs</th><th class="num">Odds</th><th>Result</th></tr></thead>
-      <tbody>${picks
-        .map(
-          (pick) => `<tr>
-          <td>${pick.sourceUrl ? `<a href="${escapeHtml(pick.sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(pick.code)}</a>` : escapeHtml(pick.code)}</td>
-          <td>${escapeHtml(when(pick.postedAt))}</td>
-          <td>${escapeHtml(when(pick.firstKickoff))}</td>
-          <td class="num">${pick.legs ?? '—'}</td>
-          <td class="num">${price(pick.status === 'won' && pick.settledOdds ? pick.settledOdds : pick.odds)}</td>
-          <td>${pick.valid ? `<span class="pill ${escapeHtml(pick.status)}">${escapeHtml(pick.status === 'manual' ? 'half' : pick.status)}</span>` : '<span class="pill late" title="Posted after kickoff">late</span>'}</td>
-        </tr>`,
-        )
-        .join('')}</tbody></table></div>`
+        ? `<h3>Slips</h3><ul class="punter-slips">${picks.slice(0, SLIPS_SHOWN).map(punterSlip).join('')}</ul>${picks.length > SLIPS_SHOWN ? `<p class="hint">And ${picks.length - SLIPS_SHOWN} older.</p>` : ''}`
         : '<p class="empty-state">No SportyBet codes found yet.</p>'
     }`;
 }
 
-async function openTipster(handle) {
+/** The punter whose page is open, or on its way. */
+let shown = null;
+
+/** Shows a record already read, on the punter's own page. */
+function showPunter(record) {
+  shown = record.handle;
+  renderDetail(record);
+  go(`punter=${encodeURIComponent(record.handle)}`);
+}
+
+async function openPunter() {
+  const [section, name] = location.hash.slice(1).split('=');
+  if (section !== 'punter') return;
+  let handle = '';
+  try {
+    handle = decodeURIComponent(name || '');
+  } catch {
+    /* a broken link opens the empty page */
+  }
+  if (!handle || handle === shown) return;
+  shown = handle;
   const out = $('#tipster-detail');
   out.className = 'panel';
   out.innerHTML = '<div class="skeleton" style="height:140px"></div>';
   try {
-    if (location.hash !== '#tipsters') location.hash = 'tipsters';
-    out.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    renderDetail(await api(`/api/tipsters/${encodeURIComponent(handle)}`));
-    loadList();
+    const record = await api(`/api/tipsters/${encodeURIComponent(handle)}`);
+    if (shown === handle) renderDetail(record);
   } catch (error) {
+    if (shown !== handle) return;
+    // Opening the page again tries again.
+    shown = null;
     out.className = 'panel empty-state';
     out.textContent = error.message;
   }
@@ -294,6 +356,8 @@ async function submit(form, work) {
 function init() {
   if (!$('#tipsters')) return;
   loadList();
+  openPunter();
+  window.addEventListener('hashchange', openPunter);
   api('/api/edit/score')
     .then(renderScore)
     .catch(() => null);
@@ -301,7 +365,7 @@ function init() {
   for (const list of ['#tipster-list', '#following-list']) {
     $(list).addEventListener('click', (event) => {
       const row = event.target.closest('[data-tipster]');
-      if (row) openTipster(row.dataset.tipster);
+      if (row) go(`punter=${encodeURIComponent(row.dataset.tipster)}`);
     });
   }
   $('#tipster-sort').addEventListener('change', (event) => {
@@ -318,7 +382,7 @@ function init() {
     submit(event.target, async () => {
       const record = await post('/api/tipsters/follow', { channel });
       $('#tipster-channel').value = '';
-      renderDetail(record);
+      showPunter(record);
       loadList();
       toast(`${record.name} is on the record: ${record.picks.length} SportyBet code(s) found`);
     });
@@ -331,14 +395,14 @@ function init() {
     submit(event.target, async () => {
       const data = await post('/api/tipsters/x', { url });
       $('#tipster-x-url').value = '';
-      renderDetail(data.tipster);
+      showPunter(data.tipster);
       loadList();
       toast(data.added.length ? `Added ${data.added.length} code(s) to ${data.tipster.name}` : 'Already on the record');
     });
   });
 
   renderKeys();
-  $('#tipsters').addEventListener('click', (event) => {
+  document.addEventListener('click', (event) => {
     const button = event.target.closest('[data-key-download]');
     if (button) downloadKey(button.dataset.keyDownload);
   });
@@ -367,7 +431,7 @@ function init() {
       }
       if (data.key) saveKey(handle.toLowerCase(), data.key);
       $('#tipster-code').value = '';
-      renderDetail(data.tipster);
+      showPunter(data.tipster);
       if (data.key) {
         $('#tipster-detail').insertAdjacentHTML(
           'afterbegin',

@@ -263,6 +263,36 @@ export function tipsterStats(picks, { since = null } = {}) {
   };
 }
 
+const BANDS = [
+  ['Under 10', 10],
+  ['10 to 100', 100],
+  ['100 to 1,000', 1000],
+  ['Over 1,000', Infinity],
+];
+
+/** What a punter's page says beyond won and lost. */
+export function tipsterInsights({ picks, book }) {
+  const counted = picks.filter((pick) => pick.valid && ['won', 'lost'].includes(pick.status));
+  const priced = counted.filter((pick) => pick.priced !== false && pick.odds > 1);
+  const bands = BANDS.map(([label, top], index) => {
+    const from = index ? BANDS[index - 1][1] : 0;
+    const { settled, won, roi } = tipsterStats(priced.filter((pick) => pick.odds >= from && pick.odds < top));
+    return { label, slips: settled, won, roi };
+  }).filter((band) => band.slips);
+  const scored = counted.filter((pick) => pick.scored);
+  const lost = scored.filter((pick) => pick.status === 'lost');
+  const right = scored.reduce((sum, pick) => sum + pick.score.right, 0);
+  const played = scored.reduce((sum, pick) => sum + pick.score.right + pick.score.wrong, 0);
+  return {
+    bands,
+    kinds: kindRows(book?.kinds || {}),
+    right,
+    played,
+    lost: lost.length,
+    lostByOne: lost.filter((pick) => pick.score.wrong === 1).length,
+  };
+}
+
 /** Start of the current month in Lagos time (UTC+1), as an ISO string. */
 export function monthStart(now = Date.now()) {
   const lagos = new Date(now + 3_600_000);
@@ -483,7 +513,11 @@ export function createTipsterService({ store, fetchShare, settle, fetchText, fet
         if (tipster.source !== 'telegram') tipster.lastScan = new Date(now()).toISOString();
         await save(tipster);
       }
-      return { ...summary(tipster, now()), picks: tipster.picks.slice().reverse() };
+      return {
+        ...summary(tipster, now()),
+        insights: tipsterInsights(tipster),
+        picks: tipster.picks.slice().reverse(),
+      };
     },
 
     /** Finds a tipster by handle or display name, for Ask. */

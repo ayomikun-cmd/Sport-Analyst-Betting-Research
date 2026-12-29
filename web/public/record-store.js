@@ -2,7 +2,7 @@
 
 const MAX_RECORDS = 5000;
 
-const STATUSES = new Set(['open', 'won', 'lost', 'push']);
+const STATUSES = new Set(['open', 'won', 'lost', 'push', 'cashed']);
 
 /** The saved bets, with anything unreadable or repeated dropped. */
 export function normalizeRecords(value) {
@@ -46,6 +46,8 @@ export function normalizeRecords(value) {
       date: new Date(row.date).toISOString(),
       // Optional: the SportyBet code the bet came from, used to settle it.
       ...(typeof row.code === 'string' && /^[A-Z0-9-]{4,24}$/.test(row.code) ? { code: row.code } : {}),
+      // Optional: what it really paid, when that is known.
+      ...(Number.isFinite(row.paid) && row.paid >= 0 && row.paid <= 1_000_000_000_000 ? { paid: row.paid } : {}),
     });
 
     if (records.length === MAX_RECORDS) break;
