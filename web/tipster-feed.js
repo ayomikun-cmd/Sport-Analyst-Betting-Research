@@ -17,6 +17,7 @@
  * more visitors never mean more requests to Telegram or to SportyBet.
  */
 
+import { isDue, slipAlert } from './kickoff-check.js';
 import { codeCandidates, parseTelegramPreview } from './tipsters.js';
 
 const PREFIX = 'sport-analyst:feed';
@@ -181,6 +182,7 @@ const settled = (row) => ['done', 'failed', 'skipped'].includes(row.state);
  * merge       (codes) → { ok, code, url, odds, legs, starts, picks, error, retry }, one slip from several codes
  * edit        (code, target) → { ok, code, url, odds, legs, chance, swaps, reached, warnings, picks, out, error, retry }
  *             a pick is { id, event, kickoff, market, pick, odds }, with { from, why } when it was swapped
+ * recheck     (code, { from, target, firstTry }) → { ok, problems, repaired, error, retry }, an hour before kickoff
  * record      ({ channel, name, codes }) → { stats, results }, results by code; null without records
  * send        (subscription, payload) or null when phone alerts are off
  * announce    (alert) for the Telegram bot, or null when there is none
@@ -193,6 +195,7 @@ export function createTipsterFeed({
   convert,
   merge,
   edit,
+  recheck = null,
   send = null,
   announce = null,
   record = null,
@@ -495,9 +498,43 @@ export function createTipsterFeed({
     if (slip.ok) await keepSlip(row.code, slip);
   }
 
+  /** One of our edits whose first game is about an hour away. */
+  function nextRecheck(state, due) {
+    for (const post of state.posts) {
+      for (const row of [...post.codes, post.whole].filter(Boolean)) {
+        const version = (row.versions || []).find(
+          (one) => one.state === 'done' && isDue(one.starts, now()) && (!one.recheck || due(one.recheck)),
+        );
+        if (version) return () => lastLook(post, row.sporty || row, version);
+      }
+    }
+    return null;
+  }
+
+  async function lastLook(post, from, version) {
+    version.recheck ||= { state: 'waiting' };
+    const look = version.recheck;
+    const options = { from: from.code, target: version.target, firstTry: !look.tries };
+    const found = await attempt(look, () => recheck(version.code, options));
+    if (!found) return;
+    Object.assign(look, {
+      state: 'done',
+      error: null,
+      at: iso(),
+      games: found.games,
+      newsChecked: found.newsChecked,
+      problems: found.problems,
+      repaired: found.repaired,
+    });
+    if (found.problems.length) post.fixes = [...(post.fixes || []), version.code];
+  }
+
   /** The next thing to do, newest post first. */
   function nextJob(state) {
     const due = (row) => !settled(row) && !(row.nextTry > now());
+    // These cannot wait: the games are about to start.
+    const early = recheck && nextRecheck(state, due);
+    if (early) return early;
     for (const post of state.posts) {
       const source = sources.find((row) => row.id === post.source);
       if (!source) continue;
@@ -630,6 +667,21 @@ export function createTipsterFeed({
         sent += await push(source, { title: `${source.name}'s slip won`, body: code, tag: `won:${code}` });
       }
       delete post.won;
+      const looks = [...post.codes, post.whole].flatMap((row) => row?.versions || []);
+      for (const code of post.fixes || []) {
+        const look = looks.find((version) => version.code === code)?.recheck;
+        if (!look) continue;
+        const alert = slipAlert(code, look);
+        alert.body = `Our edit of ${source.name}'s slip.\n${alert.body}`;
+        if (announce && source.main) {
+          sent += await announce(alert).catch((error) => {
+            onError('Telegram alerts failed:', error);
+            return 0;
+          });
+        }
+        sent += await push(source, alert);
+      }
+      delete post.fixes;
       if (post.alerted) continue;
       if (!finished(post) && now() - Date.parse(post.seenAt) < limits.alertWaitMs) continue;
       post.alerted = true;
@@ -766,7 +818,12 @@ export function createTipsterFeed({
       const scanDue = sources.some(
         ({ id }) => !(now() - Date.parse(seen.sources[id]?.triedAt || '') < limits.scanEveryMs),
       );
-      if (!scanDue && !nextJob(seen) && !recordDue(seen) && seen.posts.every((post) => post.alerted || !finished(post)))
+      if (
+        !scanDue &&
+        !nextJob(seen) &&
+        !recordDue(seen) &&
+        seen.posts.every((post) => !post.fixes && (post.alerted || !finished(post)))
+      )
         return view(seen);
       const release = await acquire();
       if (!release) return { ...view(seen), busy: true };
@@ -804,6 +861,18 @@ export function createTipsterFeed({
     async unsubscribe(id) {
       await store.removeMember(SUBS_KEY, id);
       await store.remove(subKey(id));
+    },
+
+    /** Sends one alert to phones by id, whoever they follow. */
+    async tell(ids, alert) {
+      if (!send) return;
+      for (const id of ids) {
+        const saved = await store.getJson(subKey(id));
+        if (!saved?.subscription) continue;
+        await send(saved.subscription, JSON.stringify({ ...alert, url: '/#slips' })).catch((error) =>
+          onError('Slip alert failed:', error),
+        );
+      }
     },
 
     async subscribed(id) {

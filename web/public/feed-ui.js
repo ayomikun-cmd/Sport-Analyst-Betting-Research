@@ -1,7 +1,17 @@
 /* Sport Analyst — the Feed and Alerts tabs (client) */
 
 import { avatar, follows, getPunters, isFollowed, punterById, setPunters, toggleFollow } from './punters.js';
-import { editGamesHtml, editSummary, escapeHtml, gamesHtml, oddsText, oneIn, plural, shortOdds } from './slip-view.js';
+import {
+  editGamesHtml,
+  editSummary,
+  escapeHtml,
+  gamesHtml,
+  oddsText,
+  oneIn,
+  plural,
+  recheckHtml,
+  shortOdds,
+} from './slip-view.js';
 import { go } from './views.js';
 
 const SEEN_KEY = 'sa.tipfeed.seen';
@@ -120,8 +130,9 @@ function editChip(post, row, version) {
   const label = `${shortOdds(size).replace(/\.\d+$/, (part) => (size < 10 ? part : ''))} odds`;
   if (version.state === 'waiting') return `<span class="edit-chip busy">Cutting to ${label}…</span>`;
   if (version.state !== 'done') return '';
-  return `<button class="edit-chip" type="button" data-slip="${escapeHtml(post.id)}" data-code="${escapeHtml(row.joined || row.code)}" data-at="${version.target}">
-    <b>${label}</b><span class="mono">${escapeHtml(version.code)}</span><small>${version.same && version.chance ? oneIn(version.chance) : version.swaps ? `${version.swaps} swapped` : games(version.legs)}</small></button>`;
+  const bad = version.recheck?.problems?.length;
+  return `<button class="edit-chip${bad ? ' bad' : ''}" type="button" data-slip="${escapeHtml(post.id)}" data-code="${escapeHtml(row.joined || row.code)}" data-at="${version.target}">
+    <b>${label}</b><span class="mono">${escapeHtml(version.code)}</span><small>${bad ? 'needs changing, see why' : version.same && version.chance ? oneIn(version.chance) : version.swaps ? `${version.swaps} swapped` : games(version.legs)}</small></button>`;
 }
 
 /** Our option next to the punter's own edit at the same odds. Nothing is said
@@ -314,6 +325,7 @@ function sheetHtml(slip) {
     return `<section class="sv-step" data-part="${version.target}">
       <h3>Our edit to about ${targetText(version.target)} odds</h3>
       ${codeBar('SportyBet code', version.code, [`${oddsText(version.odds)} odds`, games(version.legs), firstGame(version.picks), oneIn(version.chance)].filter(Boolean).join(' · '))}
+      ${recheckHtml(version.recheck)}
       <p class="edit-summary">${escapeHtml(editSummary(version))}</p>
       ${editGamesHtml(version)}
       <p class="hint">${notes.map(escapeHtml).join('<br />')}</p>
@@ -462,6 +474,9 @@ function renderSwitch() {
   const granted = supported && Notification.permission === 'granted';
   const denied = supported && Notification.permission === 'denied';
   $('#tipfeed-alert').hidden = !supported || denied || (granted && (subscribed || !pushKey));
+  $('#alerts-auto').textContent = data.auto?.running
+    ? `New posts are looked for every ${data.auto.everyMinutes} minutes, even when nobody has this site open.`
+    : 'New posts are only looked for while someone has this site open.';
   $('#alerts-note').textContent = subscribed
     ? 'Alerts are on for the punters you follow, even with this page closed.'
     : granted

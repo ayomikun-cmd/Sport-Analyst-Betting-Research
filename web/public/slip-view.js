@@ -92,3 +92,19 @@ export function editSummary({ picks, removed }) {
     `${removed.length} taken out`,
   ].join(' · ');
 }
+
+/** What the check an hour before kickoff found, with the code to use instead. */
+export function recheckHtml(look) {
+  if (!look?.at || !look.games) return '';
+  const time = new Date(look.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (!look.problems?.length) {
+    return `<p class="recheck good">Checked again at ${escapeHtml(time)}: every pick is still open. Team news read for ${look.newsChecked} of ${plural(look.games, 'game')}, nothing against these picks.</p>`;
+  }
+  const { repaired } = look;
+  const rows = look.problems.map((row) => `<li>${escapeHtml(`${row.event} (${row.pick}): ${row.why}.`)}</li>`).join('');
+  return `<div class="warn-line recheck"><b>Checked again at ${escapeHtml(time)}: ${plural(look.problems.length, 'pick')} went bad</b><ul>${rows}</ul>${
+    repaired
+      ? `<span>If you have not bet yet, use this one: ${plural(repaired.legs, 'game')} at ${escapeHtml(oddsText(repaired.odds))} odds${repaired.chance ? `, ${escapeHtml(oneIn(repaired.chance))}` : ''}.</span><div class="row"><strong class="booking-code">${escapeHtml(repaired.code)}</strong><button class="btn btn-ghost btn-sm" type="button" data-copy="${escapeHtml(repaired.code)}">Copy</button><a class="btn btn-red btn-sm" href="https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(repaired.code)}" target="_blank" rel="noopener noreferrer">Open ↗</a></div>`
+      : '<span>No replacement code could be made, so check it on SportyBet before you bet.</span>'
+  }</div>`;
+}

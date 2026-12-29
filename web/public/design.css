@@ -939,3 +939,10 @@ button.edit-chip:hover { border-color: var(--red); }
 .ticket-lines strong { font-family: var(--mono); font-size: 16px; letter-spacing: 0.03em; }
 .ticket-lines span { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .ticket-edits .hint { flex-basis: 100%; }
+
+/* The check an hour before kickoff */
+.recheck.good { margin: 0 0 10px; color: var(--good); font-size: 12.5px; }
+.recheck ul { margin: 6px 0; padding-left: 18px; }
+.recheck .row { align-items: center; margin-top: 8px; }
+.edit-chip.bad { border-color: rgba(255, 190, 70, 0.5); }
+.edit-chip.bad small { color: #ffcf7a; }

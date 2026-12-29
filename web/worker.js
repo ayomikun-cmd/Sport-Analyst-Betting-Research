@@ -64,6 +64,8 @@ import {
 import { marketKey } from './public/market-name.js';
 import { cleanSubscription, createPushHub, subscriptionId } from './push.js';
 import { createTipsterFeed } from './tipster-feed.js';
+import { checkSlip, createKickoffWatch } from './kickoff-check.js';
+import { createSchedule } from './schedule.js';
 import { createTelegramBot } from './telegram-bot.js';
 import { joinPieces, readingCheck } from './public/slip-picture.js';
 import { PICKS_PROMPT, PICK_MARKETS, matchPick, pictureLegs, pricesAgree, readPicksReply } from './pick-match.js';
@@ -3580,8 +3582,8 @@ async function mergeFeedCodes(codes) {
   };
 }
 
-async function editFeedCode(env, code, target) {
-  const { status, data } = await ownCall(handleEdit, env, { code, target });
+async function editFeedCode(env, code, target, skip = []) {
+  const { status, data } = await ownCall(handleEdit, env, { code, target, skip });
   if (!data.bookingCode?.code) {
     const busy = Number.isFinite(data.read);
     return { ok: false, busy, retry: status >= 500 || BUSY_TEXT.test(data.error || ''), error: data.error };
@@ -3595,6 +3597,7 @@ async function editFeedCode(env, code, target) {
     url: data.bookingCode.url,
     odds: data.combined,
     legs: data.legs.length,
+    starts: firstStart(data.legs),
     // Counted as it is for the punter's own slip, so the two can be compared.
     chance: worth?.chance ? Number((worth.chance * 100).toPrecision(3)) : data.chance,
     swaps: data.swaps,
@@ -3618,6 +3621,68 @@ async function editFeedCode(env, code, target) {
   };
 }
 
+/** The last look at a slip before its first game, and a new code when it needs
+ * one: to the same odds from the slip it was cut from, or else the same slip
+ * without the bad picks. */
+function kickoffCheck(env, code, { from = null, target = null, firstTry = false } = {}) {
+  return checkSlip({
+    code,
+    firstTry,
+    read: async () => {
+      const { status, data } = await ownCall(handleSlipsCheck, env, { codes: [code] });
+      const slip = data.slips?.[0];
+      if (!slip || slip.error) {
+        const error = slip?.error || data.error;
+        return { ok: false, retry: status >= 500 || Boolean(slip?.retry) || BUSY_TEXT.test(error || ''), error };
+      }
+      return { ok: true, legs: slip.legs };
+    },
+    replace:
+      from && target
+        ? async (problems) => {
+            const made = await editFeedCode(
+              env,
+              from,
+              target,
+              problems.map((row) => row.id),
+            );
+            return made.ok && made.reached && !made.warnings.length ? repairedSlip(made) : null;
+          }
+        : null,
+    without: async (legs) => {
+      const { data } = await ownCall(handleRebuild, env, { selections: legs.map((leg) => leg.selection) });
+      const made = data.bookingCode?.code && (await readFeedSlip(data.bookingCode.code));
+      return made?.ok ? repairedSlip({ ...made, code: data.bookingCode.code, url: data.bookingCode.url }) : null;
+    },
+  });
+}
+
+const repairedSlip = ({ code, url, odds, legs, chance }) => ({ code, url, odds, legs, chance });
+
+function kickoffWatch(env) {
+  const store = storeFromEnv(env);
+  if (!store?.incr) return null;
+  return createKickoffWatch({
+    store,
+    check: (code, firstTry) => kickoffCheck(env, code, { firstTry }),
+    tell: pushConfigured(env) ? (ids, alert) => tipsterFeed(env).tell(ids, alert) : null,
+    onError: logError,
+  });
+}
+
+const siteSchedule = (env) => createSchedule({ store: storeFromEnv(env) });
+
+/** One round of everything that has to happen while nobody is on the site. */
+async function feedRound(env, feed, scheduled) {
+  const schedule = siteSchedule(env);
+  if (scheduled) await schedule.ran();
+  const found = await feed.tick();
+  await kickoffWatch(env)
+    .tick()
+    .catch((error) => logError('Kickoff checks failed:', error));
+  return { ...found, auto: await schedule.status() };
+}
+
 function tipsterFeed(env) {
   const store = storeFromEnv(env);
   if (!store?.incr) return null;
@@ -3633,6 +3698,7 @@ function tipsterFeed(env) {
     convert: (code) => convertFeedCode(env, code),
     merge: mergeFeedCodes,
     edit: (code, target) => editFeedCode(env, code, target),
+    recheck: (code, options) => kickoffCheck(env, code, options),
     // His games start within hours, so an alert is still useful for a while.
     send: pushConfigured(env) ? pushSender(env, 2 * 3600) : null,
     announce: env.TELEGRAM_BOT_TOKEN ? (alert) => telegramBot(env).announce(alert) : null,
@@ -3642,13 +3708,18 @@ function tipsterFeed(env) {
 }
 
 /** GET /api/feed reads what is saved. GET /api/feed/refresh also looks for new
- * posts; it is open to anyone because the feed itself decides when to look. */
+ * posts; it is open to anyone because the feed itself decides when to look.
+ * GET /api/feed/scheduled is the same, called by the timer. */
 async function handleFeed(request, env, pathname) {
   const feed = tipsterFeed(env);
   if (!feed) return json({ error: 'The tipster feed needs the Upstash database.' }, 503);
   const rest = pathname.slice('/api/feed'.length).replace(/^\//, '');
-  if (request.method === 'GET' && !rest) return json(await feed.list());
-  if (request.method === 'GET' && rest === 'refresh') return json(await feed.tick());
+  if (request.method === 'GET' && !rest) {
+    return json({ ...(await feed.list()), auto: await siteSchedule(env).status() });
+  }
+  if (request.method === 'GET' && ['refresh', 'scheduled'].includes(rest)) {
+    return json(await feedRound(env, feed, rest === 'scheduled'));
+  }
   if (request.method === 'GET' && rest === 'slip') {
     const { searchParams } = new URL(request.url);
     const slip = await feed.slip(searchParams.get('post'), searchParams.get('code'));
@@ -9232,6 +9303,22 @@ async function handleSlipsCheck(request, env) {
       legs,
     };
   });
+  // My slips asks for one more look an hour before kickoff, page open or not.
+  const watch = body.watch === true && kickoffWatch(env);
+  if (watch) {
+    try {
+      const phone = cleanSubscription(body.subscription);
+      await watch.add(
+        slips
+          .filter((slip) => slip.status === 'waiting')
+          .map((slip) => ({ code: slip.code, starts: slip.firstKickoff })),
+        phone && (await subscriptionId(phone)),
+      );
+      for (const slip of slips) slip.recheck = slip.status === 'won' ? null : await watch.result(slip.code);
+    } catch (error) {
+      logError('Kickoff watch failed:', error);
+    }
+  }
   const open = slips.filter((slip) => ['waiting', 'running'].includes(slip.status));
   return json({
     slips,
@@ -11273,6 +11360,7 @@ async function handleEdit(request, env) {
   }
   const sameKind = body.sameKind === true;
   const likely = body.likely === true;
+  const skip = new Set((Array.isArray(body.skip) ? body.skip : []).slice(0, EDIT_MAX_LEGS).map(String));
 
   let resolved;
   try {
@@ -11297,6 +11385,7 @@ async function handleEdit(request, env) {
   const playable = resolved.legs.filter((leg) => {
     const startsIn = Date.parse(leg.kickoff) - Date.now();
     if (!leg.eventId || !leg.sourceSelection.marketId) leave(leg, 'SportyBet did not return this match.');
+    else if (skip.has(String(leg.eventId))) leave(leg, 'Taken out by the check before kickoff.');
     else if (startsIn <= 0) leave(leg, 'Already kicked off.');
     else if (startsIn <= startBufferMs) leave(leg, 'Kicks off in a few minutes.');
     else if (seen.has(leg.eventId)) leave(leg, 'Second pick on the same match.');

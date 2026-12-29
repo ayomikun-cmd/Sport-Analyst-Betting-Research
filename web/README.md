@@ -192,9 +192,18 @@ always the book's. The reasons are in `docs/research/betting-notes.md`.
 
 `GET /api/feed` returns what is saved; `GET /api/feed/refresh` also looks for new
 posts. Refresh is open because the feed limits itself: one round at a time, and
-each Telegram page at most every two minutes. Open pages call it, and
-`.github/workflows/tipster-feed.yml` calls it every ten minutes from 7am to 11pm
-Lagos time so alerts go out when no page is open (GitHub can run it late).
+each Telegram page at most every two minutes. Open pages call it.
+
+`GET /api/feed/scheduled` is the same call made by a timer, so posts are found when
+no page is open. The timer is an Upstash QStash schedule made in their console
+(Request Builder, type Schedule): this address, method `GET`, cron `*/5 * * * *`,
+retries `0`. That is 288 of the free plan's 1,000 calls a day.
+`.github/workflows/tipster-feed.yml` calls it too, as a spare. Alerts says whether
+the timer called in the last 15 minutes.
+
+Each round also looks once more at slips about an hour before their first game:
+our edits of punters' slips, and slips kept in My slips. A pick that SportyBet has
+closed, or whose side is missing several regulars, gets a replacement code.
 
 - Needs the Upstash database.
 - Pictures are read with `GROQ_API_KEY` (model `qwen/qwen3.8-27b`, or
