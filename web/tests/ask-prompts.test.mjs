@@ -267,13 +267,14 @@ test('thin competitions are priced after senior ones', () => {
 
 test('the builder draws on every SportyBet football match that day and skips started ones', async (t) => {
   const originalFetch = globalThis.fetch;
-  // Midday, so there is a rest of the day to build from at any real hour.
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(`${lagosDay(Date.now())}T11:00:00Z`) });
+  // A fixed future day at Lagos midday: every fixture time below is fixed, so
+  // the test never reads the real clock and passes at any real hour.
+  const today = '2030-01-05';
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(`${today}T11:00:00Z`) });
   const now = Date.now();
-  const today = lagosDay(now);
   // Kickoffs stay near midday, well clear of the 5-minute booking margin at
   // Lagos midnight, and the late game sits clearly on the next day.
-  const nextDay = Date.parse(`${today}T00:00:00Z`) - 3_600_000 + 86_400_000;
+  const nextDay = Date.parse(`${today}T23:00:00Z`); // Lagos midnight
   const raw = (id, start, label, prices = ['1.30', '5.00', '9.00']) => ({
     eventId: `sr:match:${id}`,
     homeTeamName: `Home ${id}`,
