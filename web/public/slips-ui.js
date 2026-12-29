@@ -1,5 +1,6 @@
 /* Sport Analyst — keep an eye on open slips, and make shorter ones that pay the same (client) */
 
+import { recheckHtml } from './slip-view.js';
 import { go } from './views.js';
 import {
   MAX_SLIPS,
@@ -307,6 +308,7 @@ function slipHtml(slip) {
           ? `<p class="hint">${plural(check.legs.length, 'game')}, last one ${escapeHtml(when(check.lastKickoff))}.</p>`
           : ''
     }
+    ${recheckHtml(check?.recheck)}
     ${
       changes.length
         ? `<div class="warn-line slip-changes"><b>${plural(changes.length, 'change')} since you saved it</b><ul>${changes.map((change) => `<li>${escapeHtml(change.text)}</li>`).join('')}</ul><span>If you have not bet yet, you can still change it before ${escapeHtml(when(check.firstKickoff))}.</span></div>`
@@ -355,7 +357,7 @@ function renderSlips() {
     : '<p class="empty-state">No slips yet. Codes you make here are added for you, or add one above.</p>';
   $('#slips-overlap').innerHTML = overlapHtml();
   $('#slips-checked').textContent = checkedAt
-    ? `Checked ${new Date(checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Checked again every 12 minutes while this page is open, and each time you come back.`
+    ? `Checked ${new Date(checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Checked again every 12 minutes while this page is open, and about an hour before the first game.`
     : '';
   $('#slips-alerts').hidden = !('Notification' in window) || Notification.permission !== 'default' || !slips.length;
   renderGames();
@@ -371,6 +373,17 @@ async function notify(title, body, url) {
   }
 }
 
+/** This phone's address for alerts, when they are on. */
+async function phoneAlerts() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    return (await registration?.pushManager.getSubscription())?.toJSON() || null;
+  } catch {
+    return null;
+  }
+}
+
 async function checkSlips() {
   if (checking) {
     checking.again = true;
@@ -382,28 +395,32 @@ async function checkSlips() {
   const jobs = [];
   if (slips.length) {
     jobs.push(
-      api('/api/slips/check', { codes: slips.map((row) => row.code) }).then((data) => {
-        const found = new Map(data.slips.map((row) => [row.code, row]));
-        const alerts = [];
-        // Read again: a code may have been added or removed meanwhile.
-        const kept = loadSlips().map((slip) => {
-          const check = found.get(slip.code);
-          if (!check || check.error) return slip;
-          const before = slip.legs ? filledSnapshot(slip.legs, check) : slipSnapshot(check);
-          check.changes = check.status === 'waiting' ? slipChanges(before, check) : [];
-          const fresh = check.changes.filter((change) => !slip.told.includes(change.id));
-          if (fresh.length) alerts.push({ code: slip.code, fresh });
-          return { ...slip, legs: before, told: [...slip.told, ...fresh.map((change) => change.id)].slice(-60) };
-        });
-        write(SLIPS_KEY, kept);
-        checks = found;
-        overlaps = data.overlaps;
-        checkedAt = data.checkedAt;
-        for (const { code, fresh } of alerts) {
-          notify(`${code}: ${plural(fresh.length, 'change')}`, fresh[0].text, '/#slips');
-        }
-        if (alerts.length) toast(`${plural(alerts.length, 'slip')} changed. See My slips.`);
-      }),
+      phoneAlerts()
+        .then((subscription) =>
+          api('/api/slips/check', { codes: slips.map((row) => row.code), watch: true, subscription }),
+        )
+        .then((data) => {
+          const found = new Map(data.slips.map((row) => [row.code, row]));
+          const alerts = [];
+          // Read again: a code may have been added or removed meanwhile.
+          const kept = loadSlips().map((slip) => {
+            const check = found.get(slip.code);
+            if (!check || check.error) return slip;
+            const before = slip.legs ? filledSnapshot(slip.legs, check) : slipSnapshot(check);
+            check.changes = check.status === 'waiting' ? slipChanges(before, check) : [];
+            const fresh = check.changes.filter((change) => !slip.told.includes(change.id));
+            if (fresh.length) alerts.push({ code: slip.code, fresh });
+            return { ...slip, legs: before, told: [...slip.told, ...fresh.map((change) => change.id)].slice(-60) };
+          });
+          write(SLIPS_KEY, kept);
+          checks = found;
+          overlaps = data.overlaps;
+          checkedAt = data.checkedAt;
+          for (const { code, fresh } of alerts) {
+            notify(`${code}: ${plural(fresh.length, 'change')}`, fresh[0].text, '/#slips');
+          }
+          if (alerts.length) toast(`${plural(alerts.length, 'slip')} changed. See My slips.`);
+        }),
     );
   } else {
     checks = new Map();

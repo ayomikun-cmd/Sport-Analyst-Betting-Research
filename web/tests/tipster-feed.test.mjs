@@ -58,6 +58,7 @@ function setup(pages, overrides = {}) {
     convert: log('convert', deps.convert),
     merge: log('merge', deps.merge),
     edit: log('edit', deps.edit),
+    recheck: overrides.recheck || null,
     send: async (subscription, payload) => {
       if (overrides.sendFails) throw Object.assign(new Error('gone'), { statusCode: 410 });
       sent.push([subscription, JSON.parse(payload)]);
@@ -486,4 +487,36 @@ test('followers are read from the channel page', () => {
     [42_300, 222_000, 850, 1_200_000],
   );
   assert.equal(channelFollowers('<html>'), null);
+});
+
+test('our edits are checked again an hour before kickoff, and a repaired code is sent once', async () => {
+  const starts = new Date(NOW + 3 * 3_600_000).toISOString();
+  const looks = [];
+  const { feed, sent, clock } = setup(
+    { ...quiet, mooretips: message('mooretips', 1, 'Hi'), thirty9bilns: message('thirty9bilns', 700, 'ABC123') },
+    {
+      edit: (code, target) => ({ ok: true, code: `E${target}`, url: 'u', odds: target + 5, legs: 9, starts }),
+      readSlip: () => ({ ok: true, odds: 100_000, legs: 30, left: 30, events: [] }),
+      recheck: async (code, options) => {
+        looks.push([code, options]);
+        return {
+          ok: true,
+          games: 9,
+          newsChecked: 9,
+          problems: code === 'E1000' ? [{ event: 'A vs B', pick: 'Home', why: 'SportyBet has closed this pick' }] : [],
+          repaired: code === 'E1000' ? { code: 'FIXED1', legs: 9, odds: 1001 } : null,
+        };
+      },
+    },
+  );
+  await feed.subscribe('phone', { endpoint: 'https://push.test/1' });
+  await feed.tick();
+  assert.equal(looks.length, 0);
+  clock.now += 2.2 * 3_600_000;
+  await feed.tick();
+  await feed.tick();
+  const fixes = sent.filter((row) => /^Use FIXED1 instead of E1000$/.test(row[1].title));
+  assert.equal(fixes.length, 1);
+  assert.ok(looks.some(([code, options]) => code === 'E1000' && options.from === 'ABC123' && options.target === 1000));
+  assert.equal(new Set(looks.map(([code]) => code)).size, looks.length);
 });
