@@ -203,7 +203,7 @@ function codeBar(label, code, detail) {
 
 function missingHtml(missing) {
   if (!missing.length) return '';
-  return `<details class="sv-block"><summary>${games(missing.length)} not on the SportyBet copy</summary><ul class="sv-games">${missing
+  return `<details class="sv-block"><summary>${games(missing.length)} left out of the SportyBet slip</summary><ul class="sv-games">${missing
     .map(
       (leg) =>
         `<li class="sv-game"><div class="sv-top"><b>${escapeHtml(leg.event)}</b></div><div class="sv-tags"><span>${escapeHtml(leg.pick)}</span><span class="sv-why">${escapeHtml(leg.reason)}</span></div></li>`,

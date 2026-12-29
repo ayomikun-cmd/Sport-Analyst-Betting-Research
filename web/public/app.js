@@ -660,6 +660,7 @@ function renderConversionResult(data, title) {
     ${bookingCodeHtml(data.bookingCode)}
     ${data.note ? `<p class="hint" style="margin-top:10px">${escapeHtml(data.note)}</p>` : ''}
     ${data.duplicates?.length ? `<div class="warn-line"><b>Duplicates removed</b><span>${data.duplicates.map(escapeHtml).join(' · ')}</span></div>` : ''}
+    ${data.refused?.length ? `<div class="warn-line"><b>Refused by SportyBet, so left out</b><span>${data.refused.map(escapeHtml).join(' · ')}</span></div>` : ''}
     ${data.started?.length ? `<div class="warn-line"><b>Started events excluded</b><span>${data.started.map(escapeHtml).join(' · ')}</span></div>` : ''}
     ${legReport}
     ${data.preview ? '<button class="btn btn-red" type="button" data-confirm-combine>Confirm and create code</button>' : ''}
