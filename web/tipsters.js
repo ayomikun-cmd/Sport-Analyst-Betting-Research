@@ -281,13 +281,13 @@ export function tipsterInsights({ picks, book }) {
   }).filter((band) => band.slips);
   const scored = counted.filter((pick) => pick.scored);
   const lost = scored.filter((pick) => pick.status === 'lost');
-  const right = scored.reduce((sum, pick) => sum + pick.score.right, 0);
-  const played = scored.reduce((sum, pick) => sum + pick.score.right + pick.score.wrong, 0);
+  // Counted once each: punters often put one pick on several codes.
+  const kinds = kindRows(book?.kinds || {});
   return {
     bands,
-    kinds: kindRows(book?.kinds || {}),
-    right,
-    played,
+    kinds,
+    right: kinds.reduce((sum, row) => sum + row.won, 0),
+    played: kinds.reduce((sum, row) => sum + row.picks, 0),
     lost: lost.length,
     lostByOne: lost.filter((pick) => pick.score.wrong === 1).length,
   };

@@ -148,6 +148,9 @@ test("a punter's page counts odds bands and near misses", () => {
       pick(null, 'lost', 1, 1, { priced: false }),
       pick(8, 'open', 0, 0, { scored: false }),
     ],
+    book: {
+      kinds: { goals: { won: 5, lost: 2, priced: 0, returned: 0 }, btts: { won: 1, lost: 1, priced: 0, returned: 0 } },
+    },
   });
   assert.deepEqual(
     found.bands.map((band) => [band.label, band.slips, band.won, band.roi]),
@@ -157,5 +160,5 @@ test("a punter's page counts odds bands and near misses", () => {
       ['Over 1,000', 1, 0, -100],
     ],
   );
-  assert.deepEqual([found.right, found.played, found.lost, found.lostByOne], [29, 34, 4, 3]);
+  assert.deepEqual([found.right, found.played, found.lost, found.lostByOne], [6, 9, 4, 3]);
 });
