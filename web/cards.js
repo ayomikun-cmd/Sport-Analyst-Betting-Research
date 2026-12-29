@@ -57,6 +57,6 @@ export function cardReasons(option) {
   const percent = (value) => `${Math.round(value * 100)}%`;
   return [
     `${option.home} to get a card: ${percent(option.homeChance)}. ${option.away}: ${percent(option.awayChance)}`,
-    `Fair price about ${(1 / option.chance).toFixed(2)}. Below that, the bookmaker is keeping more than its share`,
+    `Fair price: ${(1 / option.chance).toFixed(2)}. Lower than that is poor value`,
   ];
 }

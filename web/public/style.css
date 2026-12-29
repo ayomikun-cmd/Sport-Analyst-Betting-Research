@@ -1118,3 +1118,6 @@ table.log tr[data-tipster]:hover td { background: var(--panel-2); }
 .tip-missing ul { display: grid; gap: 8px; margin: 8px 0 0; padding-left: 18px; }
 .tip-missing summary { cursor: pointer; }
 .tip-missing .tip-code { margin-top: 10px; }
+
+/* A class that sets display would otherwise show what the page has hidden. */
+[hidden] { display: none !important; }

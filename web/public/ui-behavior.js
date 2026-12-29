@@ -84,7 +84,7 @@ function storedBuild(value) {
         bookmakerCount: Number.isFinite(pick.bookmakerCount) ? pick.bookmakerCount : null,
         market: limitedText(pick.market, 80),
         pick: limitedText(pick.pick, 80),
-        price: Number.isFinite(Number(pick.price)) ? Number(pick.price) : null,
+        price: Number(pick.price) > 0 ? Number(pick.price) : null,
         fair: Number.isFinite(Number(pick.fair)) ? Number(pick.fair) : null,
         probabilityType: limitedText(pick.probabilityType, 100),
         oddsUpdated: limitedText(pick.oddsUpdated, 40),

@@ -2584,7 +2584,7 @@ function askBuildAnswer(build, buildSport) {
   if (build.byHand) {
     const short = build.legsRequested > picks.length ? ` Only ${picks.length} have card prices ${dateRange}.` : '';
     const together =
-      picks.length > 1 ? ` All ${picks.length} together land about ${build.winChance}% of the time.` : '';
+      picks.length > 1 ? ` All ${picks.length} together land about ${Math.round(build.winChance)}% of the time.` : '';
     return `These are the ${picks.length} games ${dateRange} where both teams are likeliest to get a card, each about ${averageFair}%.${short}${together} ${build.bookingCodeMessage}`;
   }
   if (build.marketPreference === 'draw') {

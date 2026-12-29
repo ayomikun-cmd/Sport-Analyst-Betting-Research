@@ -42,6 +42,8 @@ so instead of filling the space with confident-sounding text.
 | My slips | Open codes side by side: matches they share, prices that moved, picks that closed and players newly out, with a new version one click away. Also says when SportyBet opens more NBA games |
 | Draw finder | "Give me the best 5 likely teams to draw today" ranks every draw SportyBet sells, small leagues included, by its price and shows recent results beside each. The day's 20 likeliest are logged and scored |
 | NBA slips | Compares SportyBet with a second bookmaker and lists who is out. Games not on sale yet are named |
+| Tipster codes | New codes from Moore Tips, Sammy Odims and 39billion, read from their public Telegram pages. A Bet9ja code gets a SportyBet copy; a picture of a slip is read by an image model and used only when its code opens the same slip; slips over 1,000 or 10,000 odds are also cut to those totals, and a slip posted as several codes is joined first |
+| Games to add by hand | SportyBet stopped selling "both teams to receive a card", so Ask lists the likeliest matches with a fair price instead of making a code. Bet9ja and GOKAbet sell it, and their terms forbid automated tools, so nothing here reads their prices or books there |
 | Posting key backup | Download a tipster handle's key as a file and restore it in another browser |
 
 ---
@@ -182,6 +184,22 @@ games before one-sided ones, and leaves out two big clubs meeting. Smaller clubs
 meeting in La Liga or Serie A, and big clubs averaging 1.2 goals or fewer, move
 up the list; big clubs averaging 2.2 or more move down. The chance shown is
 always the book's. The reasons are in `docs/research/betting-notes.md`.
+
+### Tipster codes
+
+`GET /api/feed` returns what is saved; `GET /api/feed/refresh` also looks for new
+posts. Refresh is open because the feed limits itself: one round at a time, and
+each Telegram page at most every two minutes. Open pages call it, and
+`.github/workflows/tipster-feed.yml` calls it every ten minutes from 7am to 11pm
+Lagos time so alerts go out when no page is open (GitHub can run it late).
+
+- Needs the Upstash database.
+- Pictures are read with `GROQ_API_KEY` (model `qwen/qwen3.8-27b`, or
+  `GROQ_VISION_MODEL`), or with `GEMINI_API_KEY`.
+- Phone alerts with the page closed need the three `VAPID_*` keys below. Without
+  them, alerts show only while the site is open in a tab.
+- `POST /api/feed/subscribe|unsubscribe|subscribed` take a push subscription.
+- Channels and target odds are in `FEED_SOURCES` in `tipster-feed.js`.
 
 ### Live tracker
 

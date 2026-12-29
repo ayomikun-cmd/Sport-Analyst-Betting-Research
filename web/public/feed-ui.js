@@ -157,7 +157,11 @@ function render() {
   const open = new Set([...list.querySelectorAll('details[open]')].map((el) => el.dataset.key));
   list.innerHTML = data.posts.length
     ? `<ul class="tip-posts">${data.posts.map(postHtml).join('')}</ul>`
-    : '<p class="empty-state">No new codes in the last few days.</p>';
+    : `<p class="empty-state">${
+        data.sources.some((source) => source.checkedAt)
+          ? 'No new codes in the last few days.'
+          : 'Looking for new codes…'
+      }</p>`;
   list.querySelectorAll('.tip-post').forEach((item, post) =>
     item.querySelectorAll('details').forEach((el, index) => {
       el.dataset.key = `${data.posts[post].id}:${index}`;
