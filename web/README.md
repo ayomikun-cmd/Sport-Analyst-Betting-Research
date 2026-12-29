@@ -207,7 +207,9 @@ closed, or whose side is missing several regulars, gets a replacement code.
 
 - Needs the Upstash database.
 - Pictures are read with `GROQ_API_KEY` (model `qwen/qwen3.8-27b`, or
-  `GROQ_VISION_MODEL`), or with `GEMINI_API_KEY`.
+  `GROQ_VISION_MODEL`; free plan about 100 a day). `GEMINI_API_KEY` or
+  `OPENROUTER_API_KEY` adds a backup that takes over when Groq is busy or used up.
+  The same screenshot is not read twice within two days.
 - Phone alerts with the page closed need the three `VAPID_*` keys below. Without
   them, alerts show only while the site is open in a tab.
 - `POST /api/feed/subscribe|unsubscribe|subscribed` take a push subscription;
