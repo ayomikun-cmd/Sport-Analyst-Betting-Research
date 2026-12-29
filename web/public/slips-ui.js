@@ -13,6 +13,7 @@ import {
   storedSlips,
 } from './slips-state.js';
 import { normalizeRecords } from './record-store.js';
+import { backOf, monthMoney, placedOdds, settleBets } from './money.js';
 
 const SLIPS_KEY = 'sa.slips';
 const LIMIT_KEY = 'sa.weekLimit';
@@ -240,21 +241,106 @@ async function bookPlan(index, button) {
 function placed(code) {
   const slip = plan?.slips.find((row) => row.booked?.code === code);
   if (!slip) return;
-  // Kept in this browser only, to count what has been staked this week.
-  const bets = normalizeRecords(read(RECORD_KEY, []));
+  addBet({ code, games: slip.legs, odds: slip.odds, stake: plan.stake });
+}
+
+/* ------------------------------------------------------------------- money */
+
+const loadBets = () => normalizeRecords(read(RECORD_KEY, []));
+
+/** Notes a bet the person says they placed. Kept in this browser only. */
+function addBet({ code, games, odds: total, stake }) {
+  const bets = loadBets();
   if (bets.some((row) => row.code === code)) return toast('That bet is already counted');
   const bet = {
     id: crypto.randomUUID(),
-    slip: `${slip.legs}-game slip ${code}`,
-    odds: Math.max(slip.odds, 1.01),
-    stake: plan.stake,
+    slip: `${games}-game slip ${code}`,
+    odds: Math.max(total, 1.01),
+    stake,
     status: 'open',
     date: new Date().toISOString(),
     code,
   };
   if (!write(RECORD_KEY, [bet, ...bets])) return toast('This browser is not saving, so the bet was not counted');
   renderLimit();
-  toast(`${naira(plan.stake)} counted for this week`);
+  renderMoney();
+  renderSlips();
+  const limit = weekLimit();
+  toast(
+    limit && weekSpent() > limit
+      ? `Counted. You are now past your ${naira(limit)} weekly limit.`
+      : `${naira(stake)} counted`,
+  );
+}
+
+const BET_STATUS = { open: 'Waiting', won: 'Won', lost: 'Lost', push: 'Stake back', cashed: 'Cashed out' };
+
+function betHtml(bet) {
+  const back = backOf(bet);
+  return `<li class="bet-row">
+    <div><b>${escapeHtml(bet.code || bet.slip)}</b><small>${escapeHtml(when(bet.date))} · ${naira(bet.stake)} at ${odds(bet.odds)} · ${BET_STATUS[bet.status]}</small></div>
+    <label>Got back ₦<input class="input" type="number" min="0" step="any" inputmode="decimal" data-bet-back="${escapeHtml(bet.id)}" value="${back === null ? '' : Math.round(back)}" placeholder="?" /></label>
+    <button class="btn btn-ghost btn-sm" type="button" data-bet-remove="${escapeHtml(bet.id)}" aria-label="Remove ${escapeHtml(bet.code || bet.slip)}">✕</button>
+  </li>`;
+}
+
+function renderMoney() {
+  const out = $('#money');
+  const bets = loadBets();
+  const month = monthMoney(bets);
+  const last = monthMoney(bets, new Date(), 1);
+  out.hidden = !month.bets && !last.bets;
+  if (out.hidden) return;
+  const open = Boolean(out.querySelector('details')?.open);
+  const result = (sum) => (sum.net >= 0 ? `up ${naira(sum.net)}` : `down ${naira(-sum.net)}`);
+  const recent = [...month.rows, ...last.rows].slice(0, 40);
+  out.innerHTML = `<h3>This month</h3>
+    <div class="stat-row">
+      <div><b>${naira(month.staked)}</b><span>staked</span></div>
+      <div><b>${naira(month.back)}</b><span>came back</span></div>
+      <div><b>${month.settled ? `${month.net < 0 ? '−' : '+'}${naira(Math.abs(month.net))}` : '—'}</b><span>result</span></div>
+    </div>
+    <p class="hint">${[
+      `${plural(month.bets, 'bet')}, ${month.won} of ${month.settled} settled came back with more than was staked.`,
+      month.waiting ? `${naira(month.waiting)} is on bets still waiting, and is not in the result.` : '',
+      last.settled ? `Last month: ${naira(last.staked)} staked, ${result(last)}.` : '',
+    ]
+      .filter(Boolean)
+      .join(' ')}</p>
+    <details class="edit-left"${open ? ' open' : ''}><summary>See the bets</summary>
+      <ul class="bet-rows">${recent.map(betHtml).join('')}</ul>
+      <p class="hint">Wins are worked out from the odds, without bonuses or tax. Type the real amount if it was different, or if you cashed out.</p>
+    </details>`;
+}
+
+function changeBet(id, change) {
+  write(
+    RECORD_KEY,
+    loadBets().flatMap((bet) => (bet.id === id ? change(bet) : [bet])),
+  );
+  renderMoney();
+  renderLimit();
+  renderSlips();
+}
+
+/** Settles what SportyBet says is over, on My slips or not. */
+async function settlePlaced(known) {
+  const waiting = loadBets().filter((bet) => bet.status === 'open' && bet.code);
+  if (!waiting.length) return;
+  const found = new Map(known);
+  const others = waiting
+    .map((bet) => bet.code)
+    .filter((code) => !found.has(code))
+    .slice(0, MAX_SLIPS);
+  if (others.length) {
+    const data = await api('/api/slips/check', { codes: others }).catch(() => ({ slips: [] }));
+    for (const row of data.slips) found.set(row.code, row);
+  }
+  const slips = loadSlips();
+  const { bets, changed } = settleBets(loadBets(), found, (code) => slips.find((row) => row.code === code)?.legs);
+  if (!changed) return;
+  write(RECORD_KEY, bets);
+  renderMoney();
 }
 
 /* ---------------------------------------------------------------- my slips */
@@ -293,12 +379,26 @@ const STATUS = {
   lost: ['Lost', 'warn'],
 };
 
+/** The stake on a slip, or a small form to say what it was. */
+function betLineHtml(slip, check, bet) {
+  if (bet) {
+    const back = backOf(bet);
+    return `<p class="hint"><b>${naira(bet.stake)}</b> on it at ${odds(bet.odds)}${back === null ? `, pays about ${naira(bet.stake * bet.odds)}` : `, ${naira(back)} came back`}.</p>`;
+  }
+  if (!['waiting', 'running'].includes(check?.status) || !placedOdds(slip, check)) return '';
+  return `<form class="row bet-form" data-bet-form="${escapeHtml(slip.code)}">
+      <input class="input" type="number" name="stake" min="1" step="any" inputmode="decimal" required placeholder="Stake ₦" aria-label="Stake on ${escapeHtml(slip.code)} in naira" />
+      <button class="btn btn-ghost btn-sm" type="submit">I placed this bet</button>
+    </form>`;
+}
+
 function slipHtml(slip) {
   const check = checks.get(slip.code);
   const [label, tone] = STATUS[check?.status] || [check?.error ? 'Not read' : 'Checking…', ''];
   const changes = check?.changes || [];
   const { worth } = check || {};
   const last = check?.status === 'running' ? lastGame(check) : null;
+  const bet = loadBets().find((row) => row.code === slip.code);
   const lost = check?.status === 'lost' ? check.legs.filter((leg) => leg.result === 'lost') : [];
   return `<li class="slip-row">
     <div class="slip-head"><strong class="booking-code">${escapeHtml(slip.code)}</strong><span class="tag ${tone}">${label}</span>
@@ -322,6 +422,7 @@ function slipHtml(slip) {
           )}${lost.length > 3 ? ` and ${lost.length - 3} more` : ''}.</p>`
         : ''
     }
+    ${betLineHtml(slip, check, bet)}
     ${recheckHtml(check?.recheck)}
     ${
       changes.length
@@ -366,9 +467,18 @@ function renderGames() {
 
 function renderSlips() {
   const slips = loadSlips();
+  // A stake being typed must survive the check that runs every few minutes.
+  const typing = Object.fromEntries(
+    [...document.querySelectorAll('[data-bet-form]')].map((form) => [form.dataset.betForm, form.elements.stake.value]),
+  );
+  const focused = document.activeElement?.closest?.('[data-bet-form]')?.dataset.betForm;
   $('#slips-list').innerHTML = slips.length
     ? `<ul class="slip-list">${slips.map(slipHtml).join('')}</ul>`
     : '<p class="empty-state">No slips yet. Codes you make here are added for you, or add one above.</p>';
+  for (const form of document.querySelectorAll('[data-bet-form]')) {
+    form.elements.stake.value = typing[form.dataset.betForm] || '';
+    if (form.dataset.betForm === focused) form.elements.stake.focus();
+  }
   $('#slips-overlap').innerHTML = overlapHtml();
   $('#slips-checked').textContent = checkedAt
     ? `Checked ${new Date(checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Checked again every 12 minutes while this page is open, and about an hour before the first game.`
@@ -468,6 +578,7 @@ async function checkSlips() {
   }
   const failed = (await Promise.allSettled(jobs)).find((job) => job.status === 'rejected');
   checking = null;
+  await settlePlaced(checks);
   renderSlips();
   if (failed) $('#slips-checked').textContent = `The last check failed: ${failed.reason.message}`;
   if (run.again) checkSlips();
@@ -499,6 +610,33 @@ function init() {
     if (loadSlips().some((row) => row.code === code)) return toast('That slip is already here');
     trackSlip(code);
     input.value = '';
+  });
+  $('#slips-list').addEventListener('submit', (event) => {
+    const code = event.target.dataset.betForm;
+    if (!code) return;
+    event.preventDefault();
+    const slip = loadSlips().find((row) => row.code === code);
+    const check = checks.get(code);
+    const stake = Number(event.target.elements.stake.value);
+    const total = placedOdds(slip, check);
+    if (!(stake > 0) || !total) return toast('Type how much you staked');
+    event.target.elements.stake.value = '';
+    addBet({ code, games: check.legs.length, odds: total, stake });
+  });
+  $('#money').addEventListener('change', (event) => {
+    const id = event.target.dataset.betBack;
+    if (!id) return;
+    const typed = event.target.value.trim();
+    const paid = Number(typed);
+    if (typed && !(paid >= 0)) return renderMoney();
+    changeBet(id, (bet) => {
+      if (!typed) return [{ ...bet, status: 'open', paid: undefined }];
+      return [{ ...bet, paid, status: bet.status === 'open' ? 'cashed' : bet.status }];
+    });
+  });
+  $('#money').addEventListener('click', (event) => {
+    const id = event.target.closest('[data-bet-remove]')?.dataset.betRemove;
+    if (id && window.confirm('Remove this bet from your record?')) changeBet(id, () => []);
   });
   $('#slips-list').addEventListener('click', (event) => {
     const button = event.target.closest('button');
@@ -552,10 +690,11 @@ function init() {
     if (!document.hidden && Date.now() - last > CHECK_EVERY_MS / 2) checkSlips();
   });
   setInterval(() => {
-    if (loadSlips().length || read(NBA_KEY, null)?.on) checkSlips();
+    if (loadSlips().length || read(NBA_KEY, null)?.on || loadBets().some((bet) => bet.status === 'open')) checkSlips();
   }, CHECK_EVERY_MS);
   renderSlips();
-  if (loadSlips().length || nba.checked) checkSlips();
+  renderMoney();
+  if (loadSlips().length || nba.checked || loadBets().some((bet) => bet.status === 'open')) checkSlips();
 }
 
 init();

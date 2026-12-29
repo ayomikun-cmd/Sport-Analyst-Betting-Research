@@ -198,8 +198,12 @@ function editsTicketHtml(post, row, status) {
 }
 
 const ticketWho = (post) => {
-  const name = punterById(post.source)?.name;
-  return `<div class="ticket-who">${avatar(name)}<div><b>${escapeHtml(name || post.source)}</b><a href="${escapeHtml(post.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ago(post.postedAt))} · see post ↗</a></div></div>`;
+  const punter = punterById(post.source);
+  const name = punter?.name;
+  const page = punter?.handle
+    ? `<a href="#punter=${encodeURIComponent(punter.handle)}">${escapeHtml(name)}</a>`
+    : escapeHtml(post.source);
+  return `<div class="ticket-who">${avatar(name)}<div><b>${page}</b><a href="${escapeHtml(post.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ago(post.postedAt))} · see post ↗</a></div></div>`;
 };
 
 function ticketHtml(post, row) {

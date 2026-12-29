@@ -132,6 +132,7 @@ test('the page has no removed sections, and every menu link leads somewhere', as
     'edit-ui.js',
     'feed-ui.js',
     'install-ui.js',
+    'sync-ui.js',
     'tipsters-ui.js',
     'live-ui.js',
     'views.js',

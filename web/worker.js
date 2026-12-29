@@ -14,6 +14,7 @@
  *   GET  /api/edit/score             settled record of old picks against the picks that replaced them
  *   POST /api/plan                   slips for a stake and the amount wanted, or for a code's payout
  *   POST /api/plan/code              book one planned slip
+ *   POST /api/sync                   { action: save|load|remove, id }: a person's things, locked by their own code
  *   POST /api/slips/check            open slips side by side: worth, shared matches, prices, team news
  *   GET  /api/games-open             NBA games in the next days, and whether SportyBet sells them yet
  *   POST /api/settle                 settle a logged bet from its SportyBet code's results
@@ -65,6 +66,7 @@ import { marketKey } from './public/market-name.js';
 import { cleanSubscription, createPushHub, subscriptionId } from './push.js';
 import { createTipsterFeed } from './tipster-feed.js';
 import { checkSlip, createKickoffWatch } from './kickoff-check.js';
+import { MAX_SYNC_DATA, createSync } from './sync.js';
 import { createSchedule } from './schedule.js';
 import { kindLessons, slipScore } from './slip-results.js';
 import { createTelegramBot } from './telegram-bot.js';
@@ -9273,6 +9275,28 @@ async function handlePlanCode(request, env) {
 const MAX_CHECK_CODES = 12;
 
 /** Open slips side by side: worth, shared matches, prices and team news. */
+/** Moving to a new phone. The copy arrives locked and leaves locked. */
+async function handleSync(request, env) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  const store = storeFromEnv(env);
+  if (!store) return json({ error: 'Saving needs the site database, which this copy does not have.' }, 503);
+  try {
+    const body = await readBody(request, MAX_SYNC_DATA + 1000);
+    const sync = createSync({ store });
+    if (body.action === 'load') return json(await sync.load(body.id));
+    if (body.action === 'remove') return json(await sync.remove(body.id));
+    if (body.action !== 'save') return json({ error: 'Not found' }, 404);
+    return json(await sync.save(body, request.headers.get('CF-Connecting-IP') || 'unknown-client'));
+  } catch (error) {
+    if (error.status) return json({ error: error.message }, error.status);
+    if (/too large/i.test(error.message)) {
+      return json({ error: 'There is too much to save. Delete some old chats first.' }, 413);
+    }
+    logError('Sync failed:', error);
+    return json({ error: 'That could not be saved just now. Try again in a minute.' }, 502);
+  }
+}
+
 async function handleSlipsCheck(request, env) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   let body;
@@ -12301,6 +12325,7 @@ async function route(request, env) {
   if (pathname === '/api/plan/code' && request.method === 'POST') return handlePlanCode(request, env);
   if (pathname === '/api/games-open' && request.method === 'GET') return handleGamesOpen(env);
   if (pathname === '/api/slips/check' && request.method === 'POST') return handleSlipsCheck(request, env);
+  if (pathname === '/api/sync' && request.method === 'POST') return handleSync(request, env);
   if (pathname === '/api/card-results' && request.method === 'POST') return handleCardResults(request, env);
   if (pathname === '/api/rebuild' && request.method === 'POST') return handleRebuild(request);
   if (pathname === '/api/reprice' && request.method === 'POST') return handleReprice(request);
