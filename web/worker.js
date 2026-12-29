@@ -64,7 +64,7 @@ import {
 import { marketKey } from './public/market-name.js';
 import { cleanSubscription, createPushHub, subscriptionId } from './push.js';
 import { createTipsterFeed } from './tipster-feed.js';
-import { PICKS_PROMPT, matchPick, pictureLegs, pricesAgree, readPicksReply } from './pick-match.js';
+import { PICKS_PROMPT, PICK_MARKETS, matchPick, pictureLegs, pricesAgree, readPicksReply } from './pick-match.js';
 import { readBonusPlan } from './bonus.js';
 import { CARD_LIMITS, CARD_MARKETS, cardOption, cardReasons, sellsBothCarded } from './cards.js';
 import { DRAW_LIMITS, drawOption, drawReasons, formBook, parseDrawAsk, rankDraws, resultRows } from './draws.js';
@@ -5603,6 +5603,7 @@ async function searchSportyFixtures(term) {
         away: match.awayTeamName || '',
         start: Number(match.estimateStartTime) || null,
         league: match.sport?.category?.tournament?.name || null,
+        tournamentId: match.sport?.category?.tournament?.id || null,
       });
     }
   }
@@ -5621,6 +5622,7 @@ async function listedFixtures(env) {
     away: raw.awayTeamName || '',
     start: Number(raw.estimateStartTime) || null,
     league: raw.sport?.category?.tournament?.name || null,
+    tournamentId: raw.sport?.category?.tournament?.id || null,
   }));
 }
 
@@ -5718,41 +5720,53 @@ function isPeriodMarket(label) {
 }
 
 /** The same selection on SportyBet's tree, by line where a line exists. */
-async function mapBet9jaLeg(leg, listed = []) {
+/** The SportyBet fixture a leg is about: { leg, event }, or the leg with the
+ * reason there is none. */
+async function findLegFixture(leg, listed = []) {
   if (leg.sportId && leg.sportId !== 1) {
-    return { ...leg, sourceSelection: null, mapReason: 'Only football legs can be carried to SportyBet here.' };
+    return {
+      leg: { ...leg, sourceSelection: null, mapReason: 'Only football legs can be carried to SportyBet here.' },
+    };
   }
   let event;
   try {
     event = findListedFixture(leg, listed) || (await findSportyFixture(leg));
   } catch (error) {
     logError('SportyBet fixture search failed:', error);
-    return { ...leg, sourceSelection: null, mapReason: `${listErrorText(error)} This game was not looked up.` };
+    return {
+      leg: { ...leg, sourceSelection: null, mapReason: `${listErrorText(error)} This game was not looked up.` },
+    };
   }
   if (!event) {
     const kickoff = leg.kickoff ? Date.parse(leg.kickoff) : NaN;
     const started = Number.isFinite(kickoff) && kickoff < Date.now();
     return {
-      ...leg,
-      sourceSelection: null,
-      mapReason: started
-        ? `"${leg.event}" has already kicked off, so SportyBet no longer lists it — a booking code cannot include a started match.`
-        : `No SportyBet fixture matched "${leg.event}" — it may not be listed there, or the names differ too far.`,
+      leg: {
+        ...leg,
+        sourceSelection: null,
+        mapReason: started
+          ? `"${leg.event}" has already kicked off, so SportyBet no longer lists it — a booking code cannot include a started match.`
+          : `No SportyBet fixture matched "${leg.event}" — it may not be listed there, or the names differ too far.`,
+      },
     };
   }
+  return { leg, event };
+}
+
+/** Finds the leg's pick on its fixture. `tree` is undefined when SportyBet was
+ * too busy to send it, and null when it has none. */
+function mapLegPick(leg, event, tree) {
   const fixture = `${event.home} v ${event.away}`;
-  let tree;
-  try {
-    tree = await sportyEventTree(event.id);
-  } catch (error) {
+  if (!tree) {
     return {
       ...leg,
       sourceSelection: null,
       mappedEvent: fixture,
       mappedEventId: event.id,
-      mapReason: error?.limited
-        ? `${listErrorText(error)} SportyBet lists ${fixture}, but its prices were not read.`
-        : `SportyBet lists ${fixture} but returned no market tree for it.`,
+      mapReason:
+        tree === undefined
+          ? `${listErrorText({ limited: true })} SportyBet lists ${fixture}, but its prices were not read.`
+          : `SportyBet lists ${fixture} but returned no market tree for it.`,
     };
   }
   const hit = matchPick(leg, tree);
@@ -5894,12 +5908,24 @@ async function handleCodeConvert(request, env = {}) {
   // A Bet9ja leg arrives with no native selection IDs, so each one is matched
   // to a real SportyBet fixture and market. Whatever maps is carried forward;
   // the rest keep a per-leg reason instead of failing the whole slip.
+  let trees = new Map();
   if (sourceBook !== 'SportyBet') {
     // A swapped leg already carries a real SportyBet selection; mapping it again
     // would only rediscover that its original market is not priced there.
     // The saved match list answers most legs without a search each.
     const listed = await listedFixtures(env);
-    legs = await mapLimit(legs, 4, (leg) => (leg.swapped ? leg : mapBet9jaLeg(leg, listed)));
+    const found = await mapLimit(legs, 4, (leg) => (leg.swapped ? { leg } : findLegFixture(leg, listed)));
+    const events = new Map(found.filter((row) => row.event).map((row) => [row.event.id, row.event]));
+    ({ trees } = await readTrees(
+      env,
+      [...events.values()].map((event) => ({
+        eventId: event.id,
+        sportId: 'sr:sport:1',
+        tournamentId: event.tournamentId,
+      })),
+      { markets: PICK_MARKETS },
+    ));
+    legs = found.map(({ leg, event }) => (event ? mapLegPick(leg, event, trees.get(event.id)) : leg));
   }
 
   const complete = (leg) =>
@@ -5910,7 +5936,6 @@ async function handleCodeConvert(request, env = {}) {
   // One market tree per fixture that needs a replacement, fetched once and
   // shared: a leg can lose its place before the code exists (nothing mapped) or
   // after it (the book suspended the price at mint time).
-  const trees = new Map();
   const loadTrees = async (targets) => {
     const eventIds = [
       ...new Set(targets.map((leg) => leg.sourceSelection?.eventId || leg.mappedEventId).filter(Boolean)),
@@ -9745,12 +9770,13 @@ async function leagueTrees(sportId, tournamentIds, marketIds) {
  * carries on. Only markets an edit can use are kept; a page has a thousand.
  * Returns { trees, waiting }, where a tree is null when SportyBet has none.
  */
-async function readTrees(env, code, legs) {
-  const store = storeFromEnv(env);
+async function readTrees(env, legs, { code = null, markets = EDIT_MARKETS } = {}) {
+  // Without a code there is nothing to carry on from, so nothing is saved.
+  const store = code ? storeFromEnv(env) : null;
   const storeKey = `sport-analyst:cache:trees:v1:${code}`;
   const saved = store?.setJsonEx ? await store.getJson(storeKey).catch(() => null) : null;
   const trees = new Map(saved?.packed ? await unpackList(saved.packed).catch(() => []) : []);
-  const own = new Map(legs.map((leg) => [leg.eventId, String(leg.sourceSelection.marketId)]));
+  const own = new Map(legs.map((leg) => [leg.eventId, String(leg.sourceSelection?.marketId || '')]));
   const until = Date.now() + TREE_READS.forMs;
   const before = trees.size;
   const needed = legs.filter((leg) => !trees.has(leg.eventId) && leg.tournamentId && leg.sportId);
@@ -9758,7 +9784,7 @@ async function readTrees(env, code, legs) {
   for (const sportId of new Set(needed.map((leg) => leg.sportId))) {
     const rows = needed.filter((leg) => leg.sportId === sportId);
     const leagues = [...new Set(rows.map((leg) => leg.tournamentId))];
-    const marketIds = [...new Set([...EDIT_MARKETS, ...rows.map((leg) => own.get(leg.eventId))])];
+    const marketIds = [...new Set([...markets, ...rows.map((leg) => own.get(leg.eventId)).filter(Boolean)])];
     for (let at = 0; at < leagues.length; at += LEAGUES_PER_LIST) {
       lists.push(() => leagueTrees(sportId, leagues.slice(at, at + LEAGUES_PER_LIST), marketIds));
     }
@@ -9782,10 +9808,7 @@ async function readTrees(env, code, legs) {
       if (Date.now() >= until) return refused.push(id);
       try {
         const tree = await sportyEventTree(id, { attempts: 1 });
-        trees.set(
-          id,
-          tree.filter((market) => EDIT_MARKETS.has(market.id) || market.id === own.get(id)),
-        );
+        trees.set(id, code ? tree.filter((market) => markets.has(market.id) || market.id === own.get(id)) : tree);
       } catch (error) {
         if (!error?.limited) return trees.set(id, null);
         refused.push(id);
@@ -10865,7 +10888,7 @@ async function handleEdit(request, env) {
     return json({ error: `No match on ${code} can still be played. They have started or are about to.`, left }, 422);
   }
 
-  const { trees, waiting } = await readTrees(env, code, playable);
+  const { trees, waiting } = await readTrees(env, playable, { code });
   // An edit made from the matches that happened to load would drop the others
   // without a reason the person could see.
   if (waiting.length) {

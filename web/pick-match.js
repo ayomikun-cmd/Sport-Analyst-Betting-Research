@@ -69,6 +69,8 @@ const MARKET_IDS = {
   chanceBtts: ['546'],
   goalsBtts: ['36'],
 };
+/** Every SportyBet market a converted pick can land on. */
+export const PICK_MARKETS = new Set(Object.values(MARKET_IDS).flat());
 const WITH_LINE = new Set([
   'goals',
   'homeGoals',
@@ -295,7 +297,12 @@ export function readPicksReply(reply, now = Date.now()) {
   const rows = text
     .split('\n')
     .map((line) => line.replace(/^[\s`|*-]+(?=[^\s|])|[\s`|]+$/g, '').split(/\s*\|\s*/))
-    .filter((cells) => cells.length >= 3);
+    .filter((cells) => cells.length >= 3)
+    // Now and then both teams come back in one cell, as slips print them.
+    .map((cells) => {
+      const teams = cells.length === 5 ? cells[0].split(/\s+(?:-|–|vs?\.?)\s+/i) : [];
+      return teams.length === 2 ? [...teams, ...cells.slice(1)] : cells;
+    });
   if (!rows.length && !/\bNONE\b/i.test(text)) throw new Error('The picture reader sent no answer');
   const printed = (value, length = 80) => {
     const cell = String(value ?? '').trim();
