@@ -229,7 +229,8 @@ test('odds come from the prices recorded at posting, and late reads stay out of 
 // vercel.json schedules one job, /api/tipsters/refresh. The PR promises a daily
 // ledger settle, so this pins the fact that the same sweep does both: tipster
 // picks first, then the prediction ledger, and results are returned together.
-test('the daily cron settles the prediction ledger as well as the tipster picks', async () => {
+test('the daily cron settles the prediction ledger as well as the tipster picks', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ bizCode: 10000, data: {} }));
   const env = { TIPSTER_STORE: createMemoryStore(), CRON_SECRET: 'cron-secret' };
 
   const unauthorised = await worker.fetch(

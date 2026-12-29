@@ -30,3 +30,18 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm test
+
+  # The runner's own Chrome clicks through the site, with recorded answers.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm run test:browser
