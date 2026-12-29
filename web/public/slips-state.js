@@ -118,12 +118,3 @@ export function spentThisWeek(records, now = new Date()) {
     .filter((row) => Date.parse(row.date) >= monday.getTime() && Date.parse(row.date) <= now.getTime())
     .reduce((total, row) => total + row.stake, 0);
 }
-
-/** Start and end day (Lagos time) for the planner's "When" choice. */
-export function dayWindow(choice, now = Date.now()) {
-  const day = (offset) => new Date(now + 3_600_000 + offset * 86_400_000).toISOString().slice(0, 10);
-  if (choice === 'today') return { startDay: day(0), endDay: day(0) };
-  if (choice === 'tomorrow') return { startDay: day(1), endDay: day(1) };
-  if (choice === '3') return { startDay: day(0), endDay: day(2) };
-  return { startDay: day(0), endDay: day(6) };
-}

@@ -655,11 +655,7 @@ article.fx[data-reveal]:nth-child(3n + 2), article.fx[data-reveal]:nth-child(3n)
 .booking-result > div:first-child { display: grid; gap: 2px; }
 /* A converted pick has to be compared with the slip, so it is shown in full. */
 .conversion-out .leg > span:first-child .hint { overflow: visible; white-space: normal; }
-#plan-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
-#plan-form .field, #slips-form .field { margin: 0; }
-#plan-form > .hint, #plan-form > .btn { grid-column: 1 / -1; }
-#plan-form > .hint { margin: 0; }
-#plan-form > .btn { justify-self: start; }
+#slips-form .field { margin: 0; }
 #plan-out { margin-top: 14px; }
 .plan-slips { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; align-items: start; }
 .plan-slip { margin: 0; }
@@ -740,7 +736,7 @@ article.fx[data-reveal]:nth-child(3n + 2), article.fx[data-reveal]:nth-child(3n)
   .mobile-nav { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
-  #edit-form > .btn, #plan-form > .btn { width: 100%; justify-self: stretch; }
+  #edit-form > .btn { width: 100%; justify-self: stretch; }
   .edit-targets label { flex: 1 1 40%; text-align: center; }
 }
 
@@ -821,6 +817,8 @@ article.fx[data-reveal]:nth-child(3n + 2), article.fx[data-reveal]:nth-child(3n)
 .book.bet9ja { background: #17613c; }
 .copy { min-width: 34px; min-height: 34px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 17px; cursor: pointer; }
 .copy:hover { background: var(--panel-2); color: var(--text); }
+.ticket-when { display: flex; align-items: center; gap: 6px; }
+.ticket-when svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .ticket-when, .ticket .hint { margin: 0; color: var(--muted); font-size: 12.5px; }
 .ticket-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .ticket-stub { display: grid; align-content: center; justify-items: center; padding: 12px 8px; border-left: 2px dashed var(--line); background: var(--ink-2); text-align: center; }
@@ -894,4 +892,41 @@ button.edit-chip:hover { border-color: var(--red); }
   .ticket-stub b { font-size: 18px; }
   .slip-sheet { width: 100%; height: 94dvh; max-height: 94dvh; margin: auto 0 0; border-radius: 18px 18px 0 0; }
   .punter .place { display: none; }
+}
+
+/* Build: a chat that fills the screen, with the box to type in always in view */
+.ask { display: flex; flex-direction: column; gap: 12px; height: calc(100dvh - 178px); min-height: 440px; }
+.chat-head { display: flex; align-items: center; gap: 10px; }
+.chat-head .select { flex: 1; min-width: 0; }
+.chat-star { color: var(--red-bright); font-size: 18px; }
+.ask .ask-thread { flex: 1; align-content: start; min-height: 0; max-height: none; margin: 0; }
+.ask.empty .ask-thread { align-content: end; }
+.chat-hello { display: grid; justify-items: center; gap: 6px; padding: 12px; text-align: center; }
+.chat-hello .chat-star { display: grid; place-items: center; width: 54px; height: 54px; margin-bottom: 6px; border-radius: 15px; background: rgba(227, 6, 19, 0.15); font-size: 25px; }
+.chat-hello b { font-size: 20px; }
+.chat-hello .hint { max-width: 44ch; margin: 0; }
+.ask .ask-suggest { display: block; margin: 0; padding: 0; border: 0; }
+.ask .ask-suggest-label { display: none; }
+.ask:not(.empty) .ask-suggest-list { flex-wrap: nowrap; overflow-x: auto; }
+.ask .chip { flex: 0 0 auto; padding: 9px 13px; font-size: 12.5px; }
+.ask.empty { justify-content: center; }
+.ask.empty .ask-suggest { flex: 1; }
+.ask.empty .ask-suggest-list { display: grid; }
+.ask.empty .chip { padding: 12px 14px; border-radius: 11px; color: var(--text); font-size: 13.5px; text-align: left; }
+.chat-options summary { color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.chat-options .ask-toolbar { padding: 10px 0; border: 0; }
+.ask .ask-composer { align-items: center; padding-left: 6px; }
+.chat-picture { display: grid; flex: 0 0 38px; place-items: center; height: 38px; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.chat-picture:hover { background: var(--panel-2); color: var(--text); }
+.chat-picture svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.slips-limit summary { font-size: 13px; font-weight: 600; cursor: pointer; }
+.slips-limit .field { margin: 12px 0 6px; }
+@media (max-width: 880px) {
+  .ask { height: calc(100dvh - 246px); }
+}
+
+.ask #ask-input::placeholder { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.booking-result .btn { white-space: nowrap; }
+@media (max-width: 880px) {
+  .booking-result .btn { padding-inline: 7px; font-size: 12px; }
 }

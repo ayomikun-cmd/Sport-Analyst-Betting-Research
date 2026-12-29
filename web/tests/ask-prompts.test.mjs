@@ -5,6 +5,7 @@ import worker, {
   askCodeIn,
   askOddsTarget,
   parseAskConvert,
+  parseAskStake,
   parseAskBuildRequest,
   parseAskTipster,
   parseAskTrimRequest,
@@ -196,7 +197,18 @@ test('convert picks the code and destination, and ignores everyday "move"', () =
     code: 'MAG1NM',
     target: 'sportybet',
   });
+  assert.equal(parseAskConvert('convert NBPNKH to sportybet', { lastCode: 'MAG1NM' }).code, 'NBPNKH');
+  assert.equal(parseAskConvert('convert it to BETWAY', { lastCode: 'MAG1NM' }).code, 'MAG1NM');
   assert.equal(parseAskConvert('will the odds move before kickoff?'), null);
+});
+
+test('a stake and a win are read from everyday money words', () => {
+  assert.deepEqual(parseAskStake('turn 100 naira into 1 million naira today'), { stake: 100, win: 1_000_000 });
+  assert.deepEqual(parseAskStake('I have ₦500 and want to win 50k'), { stake: 500, win: 50_000 });
+  assert.deepEqual(parseAskStake('win N20,000 with N200 from 5 games'), { stake: 200, win: 20_000 });
+  assert.equal(parseAskStake('give me 50 odds for 100 naira'), null);
+  assert.equal(parseAskStake('turn 100 into 1000'), null);
+  assert.equal(parseAskStake('which team will win on 29 December?'), null);
 });
 
 async function ask(body) {
@@ -541,4 +553,26 @@ test('research reaches competitions outside the tracked leagues', () => {
   assert.ok(contextKeysFor({ league: 'football', leagueLabel: 'Germany · DFB Pokal' }).includes('espn:ger.dfb_pokal'));
   assert.ok(contextKeysFor({ leagueLabel: 'Germany · DFB Pokal' })[0] === 'espn:ger.1');
   assert.deepEqual(contextKeysFor({ leagueLabel: 'Slovakia · Slovensky Pohar' }), []);
+});
+
+test('a Bet9ja code the site cannot open says to use a screenshot, in words the feed knows', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (input) =>
+    String(input.url || input).includes('bet9ja')
+      ? new Response('no', { status: 403 })
+      : Response.json({ bizCode: 19000, message: 'The code is invalid.' });
+  try {
+    const response = await worker.fetch(
+      new Request('https://sa.test/api/convert-code', {
+        method: 'POST',
+        headers: { origin: 'https://sa.test', 'content-type': 'application/json' },
+        body: JSON.stringify({ code: '677FWVX', target: 'sportybet' }),
+      }),
+      {},
+    );
+    const { error } = await response.json();
+    assert.match(error, /^Bet9ja does not let this site open its codes right now\. Open 677FWVX on Bet9ja/);
+  } finally {
+    globalThis.fetch = original;
+  }
 });

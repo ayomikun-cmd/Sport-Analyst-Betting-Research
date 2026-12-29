@@ -413,6 +413,25 @@ test('results come from the record, and a win is announced once to those who fol
   );
 });
 
+test('a slip read before start times were kept gets one from a second read', async () => {
+  const starts = new Date(NOW + 3_600_000).toISOString();
+  const store = createMemoryStore();
+  const pages = { ...quiet, thirty9bilns: message('thirty9bilns', 7, '80 odds - AB12CD') };
+  const first = setup(pages, { store });
+  await first.feed.tick();
+  const key = 'sport-analyst:feed:v1';
+  const saved = await store.getJson(key);
+  for (const row of saved.posts.flatMap((post) => post.codes)) delete row.starts;
+  await store.setJson(key, saved);
+  const slip = { ok: true, odds: 80, legs: 5, left: 5, events: [], starts };
+  const again = setup(pages, { store, readSlip: () => slip });
+  again.clock.now = NOW + 10 * 60_000;
+  await again.feed.tick();
+  await again.feed.tick();
+  assert.equal((await again.feed.list()).posts[0].codes[0].starts, starts);
+  assert.equal(again.work().filter((call) => call === 'read AB12CD').length, 1);
+});
+
 test('followers are read from the channel page', () => {
   const page = (count) => `<span class="counter_value">${count}</span> <span class="counter_type">subscribers</span>`;
   assert.deepEqual(

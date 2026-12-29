@@ -410,7 +410,18 @@ export function createTipsterFeed({
     if (!made) return;
     version.state = 'done';
     version.error = null;
-    for (const key of ['code', 'url', 'odds', 'legs', 'chance', 'swaps', 'reached', 'newsChecked', 'warnings'])
+    for (const key of [
+      'code',
+      'url',
+      'starts',
+      'odds',
+      'legs',
+      'chance',
+      'swaps',
+      'reached',
+      'newsChecked',
+      'warnings',
+    ])
       version[key] = made[key];
     version.out = made.out?.length || 0;
     await keepSlip(made.code, made);
@@ -451,6 +462,18 @@ export function createTipsterFeed({
       .map((target) => ({ target, state: 'waiting' }));
   }
 
+  /** Slips read before start times were kept get theirs from a second read. */
+  async function addStart(row) {
+    const slip = await readSlip(row.code).catch(() => null);
+    if (!slip || slip.retry) {
+      row.nextTry = now() + limits.retryMs;
+      return;
+    }
+    row.nextTry = null;
+    row.starts = slip.starts || null;
+    if (slip.ok) await keepSlip(row.code, slip);
+  }
+
   /** The next thing to do, newest post first. */
   function nextJob(state) {
     const due = (row) => !settled(row) && !(row.nextTry > now());
@@ -469,7 +492,12 @@ export function createTipsterFeed({
         if (version) return () => makeVersion(row.sporty || row, version);
       }
     }
-    return null;
+    const undated = state.posts
+      .flatMap((post) => post.codes)
+      .find(
+        (row) => row.state === 'done' && row.book === 'SportyBet' && row.starts === undefined && !(row.nextTry > now()),
+      );
+    return undated ? () => addStart(undated) : null;
   }
 
   const parts = (post) => {

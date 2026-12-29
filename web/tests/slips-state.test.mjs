@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  dayWindow,
   filledSnapshot,
   newsNames,
   slipChanges,
@@ -71,12 +70,6 @@ test('the week runs from Monday and counts only its own bets', () => {
   const now = new Date(2030, 0, 6, 12); // a Sunday
   const bet = (day, stake) => ({ stake, date: new Date(2030, 0, day, 10).toISOString() });
   assert.equal(spentThisWeek([bet(6, 100), bet(1, 50), bet(-1, 900), bet(7, 900)], now), 150);
-});
-
-test('days are Lagos days', () => {
-  const late = Date.parse('2030-01-05T23:30:00Z');
-  assert.deepEqual(dayWindow('today', late), { startDay: '2030-01-06', endDay: '2030-01-06' });
-  assert.deepEqual(dayWindow('7', late), { startDay: '2030-01-06', endDay: '2030-01-12' });
 });
 
 test('absences read as home, then away', () => {

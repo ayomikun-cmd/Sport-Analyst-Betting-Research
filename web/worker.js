@@ -2481,7 +2481,10 @@ export function askCodeIn(question) {
       !BOOK_WORDS.test(value) &&
       !(/[a-z]/.test(value) && /[A-Z]/.test(value)),
   );
-  return token ? token.toUpperCase() : '';
+  if (token) return token.toUpperCase();
+  // Some SportyBet codes have no digit: six capitals inside an ordinary sentence.
+  if (!/[a-z]/.test(text)) return '';
+  return (text.match(/\b[A-Z]{6}\b/g) || []).find((value) => !BOOK_WORDS.test(value)) || '';
 }
 
 function lastCodeFrom(value) {
@@ -2535,6 +2538,54 @@ export function parseAskConvert(question, { lastCode = '' } = {}) {
   const code = askCodeIn(text) || lastCodeFrom(lastCode);
   const target = /^sporty/i.test(to) ? 'sportybet' : to.toLowerCase();
   return { code: code || null, target: target || 'sportybet' };
+}
+
+// "turn 100 naira into 1m", "I have ₦500 and want to win 50k".
+const MONEY =
+  /(?<![\w.,])(?:₦|ngn|n)?\s*(\d[\d,]*(?:\.\d+)?)(?![.,]?\d)\s*(k|m|thousand|million)?\b(?!\s*(?:x|odds?|games?|legs?|matches|picks?|days?|%))/gi;
+export function parseAskStake(question) {
+  const text = String(question || '');
+  if (!/₦|\b(?:naira|ngn|n\d)/i.test(text)) return null;
+  if (!/\b(?:win|turn|into|gives?|get|make|returns?|pays?|payout)\b/i.test(text)) return null;
+  const size = { k: 1e3, thousand: 1e3, m: 1e6, million: 1e6 };
+  const amounts = [...text.matchAll(MONEY)].map(
+    ([, value, unit]) => Number(value.replace(/,/g, '')) * (size[unit?.toLowerCase()] || 1),
+  );
+  if (amounts.length !== 2) return null;
+  const [stake, win] = amounts.sort((a, b) => a - b);
+  return stake >= 1 && win > stake ? { stake, win } : null;
+}
+
+/** Plans and books a slip that pays a stated win, for the chat. */
+async function askStakeSlip(env, { stake, win }, range) {
+  const reply = (answer, build = null) => json({ answer, aiError: null, event: null, build });
+  const planned = await ownCall(handlePlan, env, { stake, win, ...range });
+  const slip = planned.data.slips?.find((row) => row.id !== 'smaller');
+  if (!slip) return reply(planned.data.error || 'No slip could be built for that amount.');
+  const booked = await ownCall(handlePlanCode, env, {
+    stake,
+    selections: slip.picks.map((pick) => pick.sportySelection),
+  });
+  if (!booked.data.bookingCode) return reply(booked.data.error || 'SportyBet could not make the code.');
+  const final = { ...slip, ...booked.data.slip };
+  const naira = (value) => `₦${Math.round(value).toLocaleString('en')}`;
+  const chance = final.chance > 0 ? Math.round(1 / final.chance) : 0;
+  const bonus = final.bonusPays ? `, with ${naira(final.bonusPays)} of it from SportyBet's win bonus` : '';
+  return reply(
+    `${naira(stake)} on this slip pays about ${naira(final.pays)}${bonus}. It has ${final.legs} games${chance > 1 ? ` and wins about 1 time in ${chance.toLocaleString('en')}` : ''}.`,
+    {
+      sportLabel: 'Football',
+      startDay: planned.data.startDay,
+      endDay: planned.data.endDay,
+      target: Number((win / stake).toFixed(2)),
+      combined: final.odds,
+      // The win is what was asked for, and the bonus counts towards it.
+      reachedTarget: true,
+      considered: planned.data.games,
+      bookingCode: booked.data.bookingCode,
+      picks: slip.picks.map(({ label, ...pick }) => ({ ...pick, market: '', pick: label })),
+    },
+  );
 }
 
 function askLeagueKeys(sport, question) {
@@ -2731,9 +2782,10 @@ async function handleAsk(request, env) {
   if (convertRequest) {
     if (!convertRequest.code) {
       return json({
-        answer: 'Paste the booking code you want converted, e.g. "convert MAG1NM to SportyBet".',
+        answer: 'Paste the booking code in Convert, or add a screenshot of the slip there.',
         aiError: null,
         event: null,
+        convert: { code: '', target: 'sportybet', run: false },
       });
     }
     if (convertRequest.target !== 'sportybet') {
@@ -2746,7 +2798,7 @@ async function handleAsk(request, env) {
       });
     }
     return json({
-      answer: `Converting ${convertRequest.code} to SportyBet in the Convert panel. Every leg that carries over is matched to the same fixture and market. Anything that can't be matched is listed with the reason.`,
+      answer: `Converting ${convertRequest.code} to SportyBet on the Convert page. Any game that can't be matched is listed there with the reason.`,
       aiError: null,
       event: null,
       convert: { code: convertRequest.code, target: 'sportybet', run: true },
@@ -2789,6 +2841,9 @@ async function handleAsk(request, env) {
     return json({ answer, aiError: null, event: null, trim, code: trimRequest.code });
   }
   const sport = String(body.sport || 'all').toLowerCase();
+  const stakeRequest = parseAskStake(question);
+  if (stakeRequest) return askStakeSlip(env, stakeRequest, askBuildDateRange(question) || {});
+
   const parsedBuildRequest = parseAskBuildRequest(question);
   // Builder toolbar options: "Both teams to receive a card" and a minimum
   // chance turn the question into a card build even when it names no count.
@@ -6210,6 +6265,18 @@ async function handleCodeConvert(request, env = {}) {
     }
   }
   if (!resolved) {
+    // An invalid SportyBet code that Bet9ja will not open is most likely Bet9ja's.
+    if (
+      readerErrors.some((error) => error.includes(BET9JA_BLOCKED)) &&
+      !readerErrors.some((error) => /unreachable|limiting/.test(error))
+    ) {
+      return json(
+        {
+          error: `${BET9JA_BLOCKED}. Open ${code} on Bet9ja, screenshot every game, then add the screenshots here to convert it.`,
+        },
+        400,
+      );
+    }
     return json(
       {
         error: `This code could not be read as a SportyBet or Bet9ja slip. ${readerErrors.join('; ')}. BetKing, GokaBet and 1xBet readers are not integrated.`,

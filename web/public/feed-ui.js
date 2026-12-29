@@ -80,12 +80,16 @@ function statusOf(row) {
   return row.left === 0 ? 'live' : 'open';
 }
 
+const startTime = (iso) => `${dayName(iso)} @ ${clock(iso).replace(' ', '').toLowerCase()}`;
+const CLOCK =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3 2" /></svg>';
+
 function startLine(row, status) {
   if (status === 'won' || status === 'lost') return 'Settled';
   if (status === 'reading') return 'Reading the slip…';
-  if (status === 'live') return 'Games have started';
-  if (status === 'closed') return row.book === 'Bet9ja' ? 'Bet9ja slip' : 'Could not be opened';
-  return row.starts ? `Starts ${dayName(row.starts)} ${clock(row.starts)}` : '';
+  if (status === 'live') return row.starts ? `Started ${startTime(row.starts)}` : 'Games have started';
+  if (status === 'closed') return row.book === 'Bet9ja' ? 'Start time not shown by Bet9ja' : 'Could not be opened';
+  return row.starts ? `Starts ${startTime(row.starts)}` : '';
 }
 
 const copyButton = (code) =>
@@ -111,7 +115,7 @@ function ticketHtml(post, row) {
       : canOpen
         ? `<b>${row.left === 0 ? '—' : shortOdds((row.sporty || row).odds)}</b><span>odds</span><b class="stub-legs">${row.legs}</b><span>${row.legs === 1 ? 'game' : 'games'}</span>`
         : book === 'Bet9ja'
-          ? '<button class="btn btn-red btn-sm" type="button" data-picture>Convert</button>'
+          ? `<button class="btn btn-red btn-sm" type="button" data-convert-code="${escapeHtml(row.code)}">Convert</button>`
           : `<span>${status === 'reading' ? '…' : '—'}</span>`;
   const edits = (row.versions || []).map((version) => editChip(post, row, version)).join('');
   return `<li class="ticket ${status}">
@@ -119,8 +123,8 @@ function ticketHtml(post, row) {
       <div class="ticket-who">${avatar(punter?.name)}<div><b>${escapeHtml(punter?.name || post.source)}</b><a href="${escapeHtml(post.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ago(post.postedAt))} · see post ↗</a></div></div>
       <div class="ticket-code"><span class="book ${book === 'Bet9ja' ? 'bet9ja' : ''}">${escapeHtml(row.from ? `${row.from.length} codes joined` : book)}</span><strong>${escapeHtml(row.code)}</strong>${copyButton(row.code)}</div>
       ${row.sporty ? `<div class="ticket-code"><span class="book">SportyBet copy</span><strong>${escapeHtml(row.sporty.code)}</strong>${copyButton(row.sporty.code)}</div>` : ''}
-      <p class="ticket-when">${escapeHtml(startLine(row, status))}</p>
-      ${row.state === 'failed' ? `<p class="hint">${escapeHtml(book === 'Bet9ja' ? 'Open it on Bet9ja, screenshot the slip, then tap Convert.' : row.error || '')}</p>` : ''}
+      <p class="ticket-when">${CLOCK}${escapeHtml(startLine(row, status))}</p>
+      ${row.state === 'failed' ? `<p class="hint">${escapeHtml(book === 'Bet9ja' ? 'Tap Convert to try this code. If Bet9ja blocks it, add a screenshot of the slip there.' : row.error || '')}</p>` : ''}
       ${
         canOpen
           ? `<div class="ticket-actions"><button class="btn btn-ghost btn-sm" type="button" data-slip="${escapeHtml(post.id)}" data-code="${escapeHtml(row.code)}">See slip</button><a class="btn btn-red btn-sm" href="${escapeHtml(slipUrl(code))}" target="_blank" rel="noopener noreferrer">SportyBet ↗</a></div>`
@@ -215,11 +219,19 @@ const targetText = (target) => Number(target).toLocaleString('en');
 
 function sheetHtml(slip) {
   const { original, versions } = slip;
+  const firstGame = (picks) => {
+    const [first] = picks
+      .map((pick) => pick.kickoff)
+      .filter(Boolean)
+      .sort();
+    return first ? `first game ${startTime(first)}` : '';
+  };
   const settled = { won: 'Won', lost: 'Lost' }[original.result?.status];
   const detail = [
     games(original.legs),
     original.odds > 1 ? `${oddsText(original.odds)} odds` : '',
     original.left && original.left < original.legs ? `${original.left} still to start when read` : '',
+    firstGame(original.picks),
     settled || '',
   ]
     .filter(Boolean)
@@ -237,7 +249,7 @@ function sheetHtml(slip) {
     ].filter(Boolean);
     return `<section class="sv-step" data-part="${version.target}">
       <h3>Our edit to about ${targetText(version.target)} odds</h3>
-      ${codeBar('SportyBet code', version.code, [`${oddsText(version.odds)} odds`, games(version.legs), oneIn(version.chance)].filter(Boolean).join(' · '))}
+      ${codeBar('SportyBet code', version.code, [`${oddsText(version.odds)} odds`, games(version.legs), firstGame(version.picks), oneIn(version.chance)].filter(Boolean).join(' · '))}
       <p class="edit-summary">${escapeHtml(editSummary(version))}</p>
       ${editGamesHtml(version)}
       <p class="hint">${notes.map(escapeHtml).join('<br />')}</p>
@@ -311,7 +323,7 @@ function newsRows() {
     if (row) {
       const about =
         isRead(row) && row.left !== 0
-          ? `${games(row.legs)} at ${oddsText((row.sporty || row).odds)} odds${row.starts ? `. First game ${dayName(row.starts)} ${clock(row.starts)}` : ''}`
+          ? `${games(row.legs)} at ${oddsText((row.sporty || row).odds)} odds${row.starts ? `. First game ${startTime(row.starts)}` : ''}`
           : isRead(row)
             ? `${games(row.legs)}, already started`
             : `${row.book || 'Code'} ${row.code}`;
@@ -507,7 +519,12 @@ function onClick(event) {
     // Sent second: My slips shows its own message when its list is full.
     return document.dispatchEvent(new CustomEvent('sa:code', { detail: { code: track.dataset.follow } }));
   }
-  if (hit('[data-picture]')) return go('picture-convert');
+  const convert = hit('[data-convert-code]');
+  if (convert) {
+    $('#slip-sheet').close();
+    document.dispatchEvent(new CustomEvent('sa:convert-code', { detail: { code: convert.dataset.convertCode } }));
+    return;
+  }
   const part = hit('[data-jump]');
   if (part) return jump(part.dataset.jump);
 }
@@ -581,8 +598,6 @@ function init() {
     input.value = '';
     $('#ask-input').value = question;
     $('#ask-form').requestSubmit();
-    // The answer appears below the options, which fill a phone's screen.
-    $('#ask-thread').lastElementChild?.scrollIntoView({ behavior: 'instant', block: 'center' });
   });
 
   // What is saved shows at once; looking for new posts can take a while.
