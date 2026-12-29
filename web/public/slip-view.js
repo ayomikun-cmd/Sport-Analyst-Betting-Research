@@ -108,3 +108,27 @@ export function recheckHtml(look) {
       : '<span>No replacement code could be made, so check it on SportyBet before you bet.</span>'
   }</div>`;
 }
+
+/** "₦100 on it is worth about ₦56": the average return, not a promise. */
+export const worthText = (worth) =>
+  worth > 0 ? `₦100 on it is worth about ₦${Math.max(1, Math.round(worth)).toLocaleString('en')}` : '';
+
+/** "14 of 18 right, 2 wrong, 2 to come". */
+export function scoreText(score) {
+  if (!score) return '';
+  return [
+    `${score.right} of ${score.games} right`,
+    score.wrong ? `${score.wrong} wrong` : '',
+    score.left ? `${score.left} to come` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+/** The games that lost a slip, by name. */
+export function killersText(score) {
+  if (!score?.wrong) return '';
+  const names = score.killers.map((row) => `${row.event} (${row.pick}${row.score ? `, ended ${row.score}` : ''})`);
+  const more = score.wrong - names.length;
+  return `Lost by ${names.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`;
+}

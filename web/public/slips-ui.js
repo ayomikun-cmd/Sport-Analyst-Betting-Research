@@ -1,10 +1,11 @@
 /* Sport Analyst — keep an eye on open slips, and make shorter ones that pay the same (client) */
 
-import { recheckHtml } from './slip-view.js';
+import { recheckHtml, worthText } from './slip-view.js';
 import { go } from './views.js';
 import {
   MAX_SLIPS,
   filledSnapshot,
+  lastGame,
   newsNames,
   slipChanges,
   slipSnapshot,
@@ -297,6 +298,8 @@ function slipHtml(slip) {
   const [label, tone] = STATUS[check?.status] || [check?.error ? 'Not read' : 'Checking…', ''];
   const changes = check?.changes || [];
   const { worth } = check || {};
+  const last = check?.status === 'running' ? lastGame(check) : null;
+  const lost = check?.status === 'lost' ? check.legs.filter((leg) => leg.result === 'lost') : [];
   return `<li class="slip-row">
     <div class="slip-head"><strong class="booking-code">${escapeHtml(slip.code)}</strong><span class="tag ${tone}">${label}</span>
       <button class="btn btn-ghost btn-sm" type="button" data-drop-slip="${escapeHtml(slip.code)}" aria-label="Remove ${escapeHtml(slip.code)}">Remove</button></div>
@@ -307,6 +310,17 @@ function slipHtml(slip) {
         : check?.lastKickoff
           ? `<p class="hint">${plural(check.legs.length, 'game')}, last one ${escapeHtml(when(check.lastKickoff))}.</p>`
           : ''
+    }
+    ${last ? `<p class="warn-line slip-last"><b>One game left</b><span>${escapeHtml(last.event)}, ${escapeHtml(when(last.kickoff))}. ${escapeHtml(last.label)}. Everything else has won.</span></p>` : ''}
+    ${
+      lost.length
+        ? `<p class="hint">Lost by ${escapeHtml(
+            lost
+              .slice(0, 3)
+              .map((leg) => `${leg.event} (${leg.label})`)
+              .join('; '),
+          )}${lost.length > 3 ? ` and ${lost.length - 3} more` : ''}.</p>`
+        : ''
     }
     ${recheckHtml(check?.recheck)}
     ${
@@ -408,7 +422,11 @@ async function checkSlips() {
             if (!check || check.error) return slip;
             const before = slip.legs ? filledSnapshot(slip.legs, check) : slipSnapshot(check);
             check.changes = check.status === 'waiting' ? slipChanges(before, check) : [];
-            const fresh = check.changes.filter((change) => !slip.told.includes(change.id));
+            const last = check.status === 'running' && lastGame(check);
+            const news = last
+              ? [{ id: `last:${last.eventId}`, text: `One game left: ${last.event}. Everything else has won.` }]
+              : check.changes;
+            const fresh = news.filter((change) => !slip.told.includes(change.id));
             if (fresh.length) alerts.push({ code: slip.code, fresh });
             return { ...slip, legs: before, told: [...slip.told, ...fresh.map((change) => change.id)].slice(-60) };
           });
@@ -417,9 +435,13 @@ async function checkSlips() {
           overlaps = data.overlaps;
           checkedAt = data.checkedAt;
           for (const { code, fresh } of alerts) {
-            notify(`${code}: ${plural(fresh.length, 'change')}`, fresh[0].text, '/#slips');
+            const title = fresh[0].id.startsWith('last:')
+              ? `${code}: one game left`
+              : `${code}: ${plural(fresh.length, 'change')}`;
+            notify(title, fresh[0].text, '/#slips');
           }
           if (alerts.length) toast(`${plural(alerts.length, 'slip')} changed. See My slips.`);
+          document.dispatchEvent(new CustomEvent('sa:worth', { detail: data.slips }));
         }),
     );
   } else {
@@ -514,6 +536,15 @@ function init() {
     if (nba.checked) checkSlips();
   });
 
+  // A code just made here is checked with the rest, which tells what it is worth.
+  document.addEventListener('sa:worth', (event) => {
+    for (const { code, worth } of event.detail) {
+      if (!worth) continue;
+      for (const out of document.querySelectorAll(`[data-worth-of="${CSS.escape(code)}"]`)) {
+        out.textContent = `${worthText(worth.worth)} · ${oneIn(worth.chance)} to win`;
+      }
+    }
+  });
   document.addEventListener('sa:code', (event) => trackSlip(event.detail?.code));
   document.addEventListener('sa:plan-code', (event) => planForCode(event.detail?.code));
   document.addEventListener('visibilitychange', () => {

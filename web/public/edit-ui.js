@@ -61,7 +61,7 @@ function oneIn(chancePercent) {
 
 function codeHtml({ code, url }) {
   return `<div class="booking-result">
-    <div><span class="booking-label">New SportyBet code</span><strong class="booking-code">${escapeHtml(code)}</strong></div>
+    <div><span class="booking-label">New SportyBet code</span><strong class="booking-code">${escapeHtml(code)}</strong><span class="hint" data-worth-of="${escapeHtml(code)}"></span></div>
     <div class="row">
       <button class="btn btn-ghost btn-sm" type="button" data-copy-code="${escapeHtml(code)}">Copy code</button>
       <a class="btn btn-red btn-sm" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Open SportyBet ↗</a>

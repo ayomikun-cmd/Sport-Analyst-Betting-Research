@@ -59,6 +59,7 @@ function setup(pages, overrides = {}) {
     merge: log('merge', deps.merge),
     edit: log('edit', deps.edit),
     recheck: overrides.recheck || null,
+    results: overrides.results || null,
     send: async (subscription, payload) => {
       if (overrides.sendFails) throw Object.assign(new Error('gone'), { statusCode: 410 });
       sent.push([subscription, JSON.parse(payload)]);
@@ -519,4 +520,55 @@ test('our edits are checked again an hour before kickoff, and a repaired code is
   assert.equal(fixes.length, 1);
   assert.ok(looks.some(([code, options]) => code === 'E1000' && options.from === 'ABC123' && options.target === 1000));
   assert.equal(new Set(looks.map(([code]) => code)).size, looks.length);
+});
+
+test('results of our edits, one game left and a win are each told once', async () => {
+  const starts = new Date(NOW + 3_600_000).toISOString();
+  const last = { event: 'A vs B', pick: 'Home', kickoff: null };
+  let score = { status: 'open', games: 9, right: 8, wrong: 0, left: 1, killers: [], last };
+  const { feed, sent, clock } = setup(
+    { ...quiet, thirty9bilns: message('thirty9bilns', 700, 'ABC123') },
+    {
+      record: async () => ({ stats: null, results: {} }),
+      results: async (code) => (code === 'E1000' ? score : null),
+      readSlip: () => ({
+        ok: true,
+        odds: 5000,
+        legs: 30,
+        left: 30,
+        starts,
+        chance: 1,
+        worth: 60,
+        events: [],
+        picks: [],
+      }),
+      edit: (code, target) => ({
+        ok: true,
+        code: `E${target}`,
+        url: 'u',
+        odds: target + 5,
+        legs: 9,
+        starts,
+        worth: 79,
+      }),
+    },
+  );
+  await feed.subscribe('phone', { endpoint: 'https://push.test/1' });
+  await feed.tick();
+  const about = (pattern) => sent.filter((row) => pattern.test(row[1].title)).length;
+  for (let round = 0; round < 3; round += 1) {
+    clock.now += 2 * 3_600_000;
+    await feed.tick();
+  }
+  assert.equal(about(/^One game left on E1000$/), 1);
+  score = { ...score, status: 'won', right: 9, left: 0, last: null };
+  for (let round = 0; round < 6; round += 1) {
+    clock.now += 40 * 60_000;
+    await feed.tick();
+  }
+  assert.equal(about(/^Our edit of 39billion's slip won$/), 1);
+  const [row] = (await feed.list()).posts[0].codes;
+  assert.equal(row.worth, 60);
+  assert.equal(row.versions[0].worth, 79);
+  assert.equal(row.versions[0].result.score.right, 9);
 });
