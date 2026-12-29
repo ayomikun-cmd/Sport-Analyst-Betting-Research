@@ -191,3 +191,32 @@ test('the Combine button starts with a review, never with the click itself', asy
   const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.match(app, /\$\('#combine-run'\)\.addEventListener\('click', \(\) => runCombineCodes\(\)\)/);
 });
+
+test('a long edit reads the slip by league, not one match page at a time', async () => {
+  const events = legsOf(ids(40)).map((event, index) => ({
+    ...event,
+    sport: { id: 'sr:sport:1', category: { name: 'X', tournament: { id: `sr:tournament:${index % 10}`, name: 'L' } } },
+  }));
+  const outcomes = ['Home', 'Draw', 'Away'].map((desc, index) => ({ id: String(index + 1), desc, odds: '2.90' }));
+  const asked = [];
+  const { status, data } = await call('/api/edit', { code: 'AAAA11', target: 5 }, (url, init) => {
+    if (url.pathname.endsWith('/AAAA11')) {
+      const selections = events.map(({ eventId }) => ({ eventId, marketId: '1', outcomeId: '1' }));
+      return Response.json({ bizCode: 10000, data: { outcomes: events, ticket: { selections } } });
+    }
+    if (url.pathname.endsWith('/pcEvents')) {
+      const [{ tournamentId, marketId }] = JSON.parse(init.body);
+      asked.push('list');
+      assert.ok(marketId.split(',').includes('18'));
+      const rows = events.filter((event) => tournamentId[0].includes(event.sport.category.tournament.id));
+      return Response.json({
+        bizCode: 10000,
+        data: [{ events: rows.map((event) => ({ ...event, markets: [{ id: '1', desc: '1X2', outcomes }] })) }],
+      });
+    }
+    if (url.pathname.endsWith('/event')) asked.push('page');
+    return mint(url, init);
+  });
+  assert.equal(status, 200, JSON.stringify(data).slice(0, 200));
+  assert.deepEqual(asked, ['list', 'list', 'list']);
+});
