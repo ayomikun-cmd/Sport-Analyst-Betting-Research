@@ -91,32 +91,40 @@ test('a link pasted in capitals still gives its code', async () => {
   assert.equal((await call('/api/trim', { code: link, target: 2 }, reply)).data.code, 'AAAA11');
 });
 
-test('an edit is refused, not cut short, while SportyBet is limiting requests', async () => {
-  let served = 0;
-  const { status, data, asked } = await call('/api/edit', { code: 'AAAA11', target: 5 }, (url) => {
+test('a long edit keeps what it read when SportyBet limits requests, and carries on', async () => {
+  let allowed = 20;
+  const pages = new Map();
+  const reply = (url, init) => {
     if (url.pathname.endsWith('/AAAA11')) return share(ids(50));
-    if (!url.pathname.endsWith('/event')) return null;
-    served += 1;
-    return Response.json(
-      served > 3
-        ? LIMITED
-        : {
-            data: {
-              markets: [
-                {
-                  id: '1',
-                  desc: '1X2',
-                  outcomes: ['1', '2', '3'].map((id) => ({ id, desc: ['Home', 'Draw', 'Away'][id - 1], odds: '2.90' })),
-                },
-              ],
-            },
-          },
-    );
-  });
-  assert.equal(status, 503);
-  assert.match(data.error, /limiting requests/);
-  assert.equal(data.bookingCode, undefined);
-  assert.ok(asked.length < 45, `${asked.length} requests: the waiting matches gave up`);
+    if (!url.pathname.endsWith('/event')) return mint(url, init);
+    if (allowed <= 0) return Response.json(LIMITED);
+    allowed -= 1;
+    const id = url.searchParams.get('eventId');
+    pages.set(id, (pages.get(id) || 0) + 1);
+    const outcomes = ['1', '2', '3'].map((side) => ({
+      id: side,
+      desc: ['Home', 'Draw', 'Away'][side - 1],
+      odds: '2.90',
+    }));
+    const extra = { id: '999999', desc: 'Not used by edits', outcomes: outcomes.slice(0, 2) };
+    return Response.json({ data: { markets: [{ id: '1', desc: '1X2', outcomes }, extra] } });
+  };
+  const env = { TIPSTER_STORE: createMemoryStore() };
+  const first = await call('/api/edit', { code: 'AAAA11', target: 5 }, reply, env);
+  assert.equal(first.status, 503);
+  assert.equal(first.data.read, 20);
+  assert.match(first.data.error, /20 of 50 games are read and saved/);
+  assert.equal(first.data.bookingCode, undefined, 'no slip is made from part of the games');
+
+  allowed = 100;
+  const second = await call('/api/edit', { code: 'AAAA11', target: 5 }, reply, env);
+  assert.equal(second.status, 200, JSON.stringify(second.data).slice(0, 200));
+  assert.equal(second.data.bookingCode.code, 'BIG50A');
+  assert.equal(pages.size, 50);
+  assert.ok(
+    [...pages.values()].every((times) => times === 1),
+    'no match is read twice',
+  );
 });
 
 test('a converted game is "not looked up" while SportyBet is busy, and is found once it is not', async () => {

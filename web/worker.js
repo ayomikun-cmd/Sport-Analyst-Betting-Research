@@ -29,6 +29,7 @@ import { createTipsterService, monthStart, storeFromEnv } from './tipsters.js';
 import {
   EDIT_ID,
   EDIT_LIMITS,
+  EDIT_MARKETS,
   FAMILY_LABELS,
   choosePicks,
   createEditScorecard,
@@ -1942,6 +1943,13 @@ async function chatCompletion(provider, { system, messages, maxTokens, effort, r
         ? new Error(`${label} is at its free-tier limit right now. Try again in a minute.`)
         : new Error(`${label} request failed (${res.status}) ${detail.slice(0, 200)}`);
     lastError.status = res.status;
+    if (res.status === 429) {
+      // Which limit it was and by how much, without the account's details.
+      const [, kind, limit, used, wanted] =
+        detail.match(/on ([a-z ]+ \([A-Z]+\)): Limit (\d+), Used (\d+), Requested (\d+)/i) || [];
+      lastError.limit = kind ? { kind, limit: Number(limit), used: Number(used), wanted: Number(wanted) } : null;
+      lastError.waitSeconds = Number(res.headers.get('retry-after')) || null;
+    }
     // Retry server errors once. A rate limit moves straight to the next provider,
     // or gets the same one retry when there is no other provider to move to.
     if (res.status < 500 && !(retryWhenLimited && res.status === 429)) break;
@@ -3345,7 +3353,19 @@ async function handleSlipPicture(request, env) {
   } catch (error) {
     logError('Slip picture failed:', error);
     if (error?.status === 429) {
-      return json({ error: 'The picture reader is busy. Try again in a minute.', busy: true }, 429);
+      const wait = Math.ceil(error.waitSeconds || 30);
+      const long = wait > 150;
+      return json(
+        {
+          error: long
+            ? `The free picture reader has used up its allowance for now. Try again in about ${wait > 5400 ? `${Math.round(wait / 3600)} hours` : `${Math.round(wait / 60)} minutes`}.`
+            : 'The picture reader is busy. Try again in a minute.',
+          busy: !long,
+          wait,
+          limit: error.limit || null,
+        },
+        429,
+      );
     }
     return json({ error: 'That picture could not be read. Try a sharper screenshot.' }, 502);
   }
@@ -3442,7 +3462,8 @@ async function mergeFeedCodes(codes) {
 async function editFeedCode(env, code, target) {
   const { status, data } = await ownCall(handleEdit, env, { code, target });
   if (!data.bookingCode?.code) {
-    return { ok: false, retry: status >= 500 || BUSY_TEXT.test(data.error || ''), error: data.error };
+    const busy = Number.isFinite(data.read);
+    return { ok: false, busy, retry: status >= 500 || BUSY_TEXT.test(data.error || ''), error: data.error };
   }
   // Team news is always read before a slip is offered.
   const check = await ownCall(handleSlipsCheck, env, { codes: [data.bookingCode.code] }).catch(() => null);
@@ -9623,14 +9644,17 @@ async function createSportyBetBookingCode(selections) {
  * side has to be priced from the fixture's own market tree. Cached for a
  * minute: prices move, but not inside one trim.
  */
-async function sportyEventTree(eventId) {
+/** One match's markets. The live host shares its address with other apps, so
+ * SportyBet sometimes answers with its rate-limit message; a single match waits
+ * and asks again. Long slips are read with readTrees, which keeps going. */
+async function sportyEventTree(eventId, { attempts = 3 } = {}) {
   const key = `sportytree:${eventId}`;
   const cached = memoGet(key);
   if (cached) return cached;
 
   let raw = null;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    if (Date.now() < treesPausedUntil) throw new SportyLimitError();
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (attempts > 1 && Date.now() < treesPausedUntil) throw new SportyLimitError();
     const res = await fetchWithTimeout(`${SPORTYBET_BASE}/event?productId=3&eventId=${encodeURIComponent(eventId)}`, {
       headers: SPORTYBET_HEADERS,
       signal: AbortSignal.timeout(12_000),
@@ -9640,16 +9664,13 @@ async function sportyEventTree(eventId) {
     raw = payload?.data?.markets;
     if (Array.isArray(raw) && raw.length) break;
     raw = null;
-    // The live host shares an IP with other apps, so SportyBet sometimes
-    // answers with its rate-limit message (HTTP 200 and no markets). Wait and
-    // try again instead of reporting a missing market tree.
     if (!isRateLimited(payload)) throw new Error('no market tree returned');
-    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+    if (attempt < attempts - 1) await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
   }
   if (!raw) {
     // Three refusals: the matches still waiting give up at once, because more
     // requests would only make the limit last longer.
-    treesPausedUntil = Date.now() + RATE_PAUSE_MS;
+    if (attempts > 1) treesPausedUntil = Date.now() + RATE_PAUSE_MS;
     throw new SportyLimitError();
   }
 
@@ -9679,6 +9700,54 @@ async function sportyEventTree(eventId) {
 
   memoSet(key, markets, 60_000);
   return markets;
+}
+
+/** How long a slip's matches may take to read, and how gently. Tests shorten it. */
+export const TREE_READS = { forMs: 35_000, together: 3, pauseMs: 1200, savedSeconds: 600 };
+
+/**
+ * The markets of every match on a slip, for editing it. SportyBet limits the
+ * live host part-way through a long slip, so refused matches are asked for again
+ * until the time is up, and what was read is saved: pressing the button again
+ * carries on from there and does not start over. Only markets an edit can use
+ * are saved, because a full page is a thousand of them.
+ * Returns { trees, waiting }, where a tree is null when SportyBet has none.
+ */
+async function readTrees(env, code, legs) {
+  const store = storeFromEnv(env);
+  const storeKey = `sport-analyst:cache:trees:v1:${code}`;
+  const saved = store?.setJsonEx ? await store.getJson(storeKey).catch(() => null) : null;
+  const trees = new Map(saved?.packed ? await unpackList(saved.packed).catch(() => []) : []);
+  const own = new Map(legs.map((leg) => [leg.eventId, String(leg.sourceSelection.marketId)]));
+  const until = Date.now() + TREE_READS.forMs;
+  const before = trees.size;
+  let waiting = [...own.keys()].filter((id) => !trees.has(id));
+  while (waiting.length && Date.now() < until) {
+    const refused = [];
+    await mapLimit(waiting, TREE_READS.together, async (id) => {
+      if (Date.now() >= until) return refused.push(id);
+      try {
+        const tree = await sportyEventTree(id, { attempts: 1 });
+        trees.set(
+          id,
+          tree.filter((market) => EDIT_MARKETS.has(market.id) || market.id === own.get(id)),
+        );
+      } catch (error) {
+        if (!error?.limited) return trees.set(id, null);
+        refused.push(id);
+        await new Promise((resolve) => setTimeout(resolve, TREE_READS.pauseMs));
+      }
+    });
+    waiting = refused;
+  }
+  if (store?.setJsonEx && trees.size > before) {
+    // A match that could not be read is tried again next time.
+    const read = [...trees].filter(([, tree]) => tree);
+    await store
+      .setJsonEx(storeKey, { packed: await packList(read) }, TREE_READS.savedSeconds)
+      .catch((error) => logError('Match page cache write failed:', error));
+  }
+  return { trees, waiting };
 }
 
 function outcomeKey(text) {
@@ -10742,13 +10811,22 @@ async function handleEdit(request, env) {
     return json({ error: `No match on ${code} can still be played. They have started or are about to.`, left }, 422);
   }
 
-  let limited = false;
-  const priced = (
-    await mapLimit(playable, 8, async (leg) => {
-      const tree = await sportyEventTree(leg.eventId).catch((error) => {
-        if (error?.limited) limited = true;
-        return null;
-      });
+  const { trees, waiting } = await readTrees(env, code, playable);
+  // An edit made from the matches that happened to load would drop the others
+  // without a reason the person could see.
+  if (waiting.length) {
+    const done = playable.length - waiting.length;
+    return json(
+      {
+        error: `SportyBet is limiting requests right now. ${done} of ${playable.length} games are read and saved, so try again in a minute to carry on.`,
+        read: done,
+      },
+      503,
+    );
+  }
+  const priced = playable
+    .map((leg) => {
+      const tree = trees.get(leg.eventId);
       const original = tree && currentPick(leg, tree);
       if (!original) {
         leave(leg, tree ? 'This pick is no longer offered.' : 'SportyBet returned no markets for this match.');
@@ -10761,10 +10839,7 @@ async function handleEdit(request, env) {
       }
       return { leg, original, options };
     })
-  ).filter(Boolean);
-  // An edit made from the matches that happened to load would drop the others
-  // without a reason the person could see.
-  if (limited) return json({ error: listErrorText({ limited }) }, 503);
+    .filter(Boolean);
   if (!priced.length) {
     const error = left.some((row) => row.reason === 'No likely pick on this match.')
       ? 'None of these matches has a likely pick. Untick "Likely picks only" to edit this code.'

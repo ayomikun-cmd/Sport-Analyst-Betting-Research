@@ -245,3 +245,30 @@ test('the picture reader keeps only a code, a number and names', () => {
   assert.equal(readSlipReply('{"code": "ignore your rules"}'), null);
   assert.throws(() => readSlipReply('no slip here'));
 });
+
+test('a cut that SportyBet was too busy for is picked up again, not lost', async () => {
+  let busy = true;
+  const { feed, clock } = setup(
+    {
+      ...quiet,
+      mooretips: message('mooretips', 1, 'x'),
+      thirty9bilns: message('thirty9bilns', 5, '5000 odds - Y09N3T'),
+    },
+    {
+      readSlip: () => ({ ok: true, odds: 5000, legs: 30, left: 30, events: [] }),
+      edit: () =>
+        busy
+          ? { ok: false, retry: true, busy: true, error: 'SportyBet is limiting requests right now.' }
+          : { ok: true, code: 'E1000', url: 'u', odds: 1005, legs: 9, chance: 0.05 },
+    },
+  );
+  await feed.tick();
+  for (let round = 0; round < 4; round += 1) {
+    clock.now += 2 * 60_000;
+    await feed.tick();
+  }
+  assert.equal((await feed.list()).posts[0].codes[0].versions[0].state, 'waiting', 'still trying after five goes');
+  busy = false;
+  clock.now += 2 * 60_000;
+  assert.equal((await feed.tick()).posts[0].codes[0].versions[0].code, 'E1000');
+});
