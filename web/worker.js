@@ -1917,6 +1917,7 @@ async function chatCompletion(provider, { system, messages, maxTokens, effort, r
   const level = ['low', 'medium', 'high'].includes(effort) ? effort : 'medium';
   // gpt-oss and Gemini models think before answering; low/medium/high sets how much.
   if (/gpt-oss|qwen3/.test(model) || id === 'gemini') body.reasoning_effort = level;
+  if (effort === 'none' && /qwen3/.test(model)) body.reasoning_effort = 'none';
   const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' };
   if (id === 'openrouter') headers['x-title'] = 'Sport Analyst';
   let lastError;
@@ -3275,12 +3276,12 @@ const PICTURE_PROMPT = `This may be a screenshot of a SportyBet betting slip. Co
 {"code": "the Booking Code, or null", "odds": the Total Odds as a number or null, "teams": ["every team name you can read"]}
 If there is no booking code in the picture, reply {"code": null}.`;
 
-/** A model that can read a picture: Groq's own, or Gemini. */
-function visionProvider(env) {
+/** Models that can read a picture: Groq's, then Gemini when it has a key. */
+function visionProviders(env) {
   const providers = aiProviders(env);
   const groq = providers.find((provider) => provider.id === 'groq');
-  if (groq) return { ...groq, model: env.GROQ_VISION_MODEL || VISION_MODEL };
-  return providers.find((provider) => provider.id === 'gemini') || null;
+  const gemini = providers.find((provider) => provider.id === 'gemini');
+  return [groq && { ...groq, model: env.GROQ_VISION_MODEL || VISION_MODEL }, gemini].filter(Boolean);
 }
 
 /** The slip in the model's reply. Only a code-shaped code and plain numbers and
@@ -3302,31 +3303,32 @@ export function readSlipReply(reply) {
   };
 }
 
-/** Sends one picture to the image model with a question about it. */
-async function askPicture(env, provider, { type, data, prompt, maxTokens }) {
+/** Asks the image model about one picture. Groq's free plan allows 8,000 tokens
+ * a minute and counts the most an answer may use, so maxTokens stays small: a
+ * picture alone is 2,048. Copying text needs no thinking either. */
+async function askPicture(env, { type, data, prompt, maxTokens }) {
   const budget = await aiBudget(env);
   if (!budget.allowed) throw new Error('The daily AI budget is used up');
-  return chatCompletion(provider, {
-    messages: [
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: prompt },
-          { type: 'image_url', image_url: { url: `data:${type};base64,${data}` } },
-        ],
-      },
-    ],
-    maxTokens,
-    effort: 'low',
-  });
+  const content = [
+    { type: 'text', text: prompt },
+    { type: 'image_url', image_url: { url: `data:${type};base64,${data}` } },
+  ];
+  let lastError;
+  for (const provider of visionProviders(env)) {
+    try {
+      return await chatCompletion(provider, { messages: [{ role: 'user', content }], maxTokens, effort: 'none' });
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
 }
 
 /** POST { image: data URL }: the picks on one piece of a slip screenshot. The
  * picture is read and dropped; nothing is stored. */
 async function handleSlipPicture(request, env) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
-  const vision = visionProvider(env);
-  if (!vision)
+  if (!visionProviders(env).length)
     return json({ error: 'Reading pictures needs an AI key, which this copy of the site does not have.' }, 503);
   let body;
   try {
@@ -3338,7 +3340,7 @@ async function handleSlipPicture(request, env) {
     String(body.image || '').match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+=*)$/) || [];
   if (!data) return json({ error: 'Send a JPEG, PNG or WebP picture.' }, 400);
   try {
-    const reply = await askPicture(env, vision, { type, data, prompt: PICKS_PROMPT, maxTokens: 6000 });
+    const reply = await askPicture(env, { type, data, prompt: PICKS_PROMPT, maxTokens: 1500 });
     return json(readPicksReply(reply));
   } catch (error) {
     logError('Slip picture failed:', error);
@@ -3349,14 +3351,14 @@ async function handleSlipPicture(request, env) {
   }
 }
 
-async function readSlipPicture(env, provider, url) {
+async function readSlipPicture(env, url) {
   const res = await fetchWithTimeout(url, { headers: { accept: 'image/*' } });
   const type = String(res.headers.get('content-type') || '').split(';')[0];
   if (!res.ok || !/^image\/(jpeg|png|webp)$/.test(type)) throw new Error(`Picture returned ${res.status} ${type}`);
   const bytes = Buffer.from(await res.arrayBuffer());
   if (bytes.length > PICTURE_LIMIT) return null;
   const data = bytes.toString('base64');
-  const reply = await askPicture(env, provider, { type, data, prompt: PICTURE_PROMPT, maxTokens: 2000 });
+  const reply = await askPicture(env, { type, data, prompt: PICTURE_PROMPT, maxTokens: 600 });
   return readSlipReply(reply);
 }
 
@@ -3465,7 +3467,6 @@ async function editFeedCode(env, code, target) {
 function tipsterFeed(env) {
   const store = storeFromEnv(env);
   if (!store?.incr) return null;
-  const vision = visionProvider(env);
   return createTipsterFeed({
     store,
     fetchText: async (target) => {
@@ -3473,7 +3474,7 @@ function tipsterFeed(env) {
       if (!res.ok) throw new Error(`Telegram returned ${res.status}`);
       return res.text();
     },
-    readPicture: vision ? (url) => readSlipPicture(env, vision, url) : null,
+    readPicture: visionProviders(env).length ? (url) => readSlipPicture(env, url) : null,
     readSlip: readFeedSlip,
     convert: (code) => convertFeedCode(env, code),
     merge: mergeFeedCodes,

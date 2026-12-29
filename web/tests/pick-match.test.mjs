@@ -256,6 +256,9 @@ test('a picture is only read when it is one, and only with a key', async () => {
     assert.equal(response.status, 200);
     assert.equal((await response.json()).legs.length, 1);
     assert.match(asked.model, /qwen/);
+    assert.equal(asked.reasoning_effort, 'none');
+    // 8,000 tokens a minute on the free plan, and the picture takes 2,048.
+    assert.ok(asked.max_completion_tokens <= 2000);
     assert.equal(asked.messages[0].content[1].image_url.url, 'data:image/png;base64,AAAA');
   } finally {
     globalThis.fetch = originalFetch;
