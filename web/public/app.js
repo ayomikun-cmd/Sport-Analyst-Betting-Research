@@ -181,7 +181,7 @@ const STOP = new Set([
 
 const money = (n) => `₦${Number(n || 0).toLocaleString('en-NG', { maximumFractionDigits: 0 })}`;
 const pct = (n) => `${(Number(n) * 100).toFixed(1)}%`;
-const price = (n) => (Number.isFinite(Number(n)) ? Number(n).toFixed(2) : '—');
+const price = (n) => (n !== null && n !== '' && Number.isFinite(Number(n)) ? Number(n).toFixed(2) : '—');
 const escapeHtml = (s) =>
   String(s ?? '').replace(
     /[&<>"']/g,
@@ -1115,11 +1115,13 @@ function renderAskThread() {
           // A counted-market slip is asked for by leg count, so its own count is
           // the headline; an odds target would only repeat the combined odds.
           const legCount = Number(build?.legsRequested) >= 2 ? build.legsRequested : null;
-          const verdict = build?.shared
-            ? `quoted snapshot · ${build.picks?.length || 0} legs${build.target ? ` · target ${price(build.target)} ${targetMet ? 'met' : 'not reached'} at share time` : ''}`
-            : legCount
-              ? `combined odds · ${build.marketLabel || 'one market'} · ${build?.considered || 0} options checked`
-              : `combined odds · ${build?.reachedTarget ? 'target met' : 'target not reached'}${build?.riskyFallback ? ` · riskier legs used · about ${build.winChance}% to land` : ''} · ${build?.considered || 0} options checked`;
+          const verdict = build?.byHand
+            ? `fair combined odds · ${build.marketLabel} · about ${build.winChance}% to land · ${build.considered} matches checked`
+            : build?.shared
+              ? `quoted snapshot · ${build.picks?.length || 0} legs${build.target ? ` · target ${price(build.target)} ${targetMet ? 'met' : 'not reached'} at share time` : ''}`
+              : legCount
+                ? `combined odds · ${build.marketLabel || 'one market'} · ${build?.considered || 0} options checked`
+                : `combined odds · ${build?.reachedTarget ? 'target met' : 'target not reached'}${build?.riskyFallback ? ` · riskier legs used · about ${build.winChance}% to land` : ''} · ${build?.considered || 0} options checked`;
           const cardLegPicks = (build?.picks || []).filter(isCardLeg);
           const cardResultRows = cardLegPicks.map((pick) => build.cardResults?.[cardResultKey(pick)]).filter(Boolean);
           const cardWon = cardResultRows.filter((row) => row.status === 'won').length;
@@ -1129,12 +1131,12 @@ function renderAskThread() {
             : '';
           const buildHtml = build
             ? `
-      <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span>${legCount ? '' : `<span class="tag good">${build.picks?.length || 0} picks</span>`}${build.profile === 'accuracy' ? '<span class="tag">accuracy</span>' : ''}${build.shared && !build.target ? '<span class="tag">read-only</span>' : legCount ? `<span class="tag">${build.picks?.length || 0} legs</span>` : `<span class="tag">target ${price(build.target)}</span>`}${cardRecordTag}</div>
+      <div class="report-head"><span class="tag src">${escapeHtml(build.sportLabel || 'Football')}</span><span class="tag">${escapeHtml(build.startDay && build.endDay ? `${build.startDay} – ${build.endDay}` : build.day || 'upcoming')}</span>${legCount ? '' : `<span class="tag good">${build.picks?.length || 0} picks</span>`}${build.profile === 'accuracy' ? '<span class="tag">accuracy</span>' : ''}${build.shared && !build.target ? '<span class="tag">read-only</span>' : legCount ? `<span class="tag">${build.picks?.length || 0} legs</span>` : build.byHand ? '<span class="tag">add by hand</span>' : `<span class="tag">target ${price(build.target)}</span>`}${cardRecordTag}</div>
       <div class="verdict"><b>${price(build.combined)}</b><span>${verdict}</span></div>
       ${worthHtml(build)}
       ${build.picks?.length ? buildLegsHtml(build, messageIndex) : ''}
       ${build.shared && build.picks?.length ? '<div class="build-actions"><span class="hint">Shared slip — a read-only snapshot of the prices when it was shared, not live odds.</span></div>' : ''}
-      ${build.picks?.length && !build.shared ? `<div class="build-actions"><button class="btn btn-ghost btn-sm" type="button" data-edit-build="${messageIndex}">${build.editing ? 'Hide editor' : 'Edit manually'}</button><button class="btn btn-ghost btn-sm" type="button" data-share-build="${messageIndex}">Share</button>${build.bookingCode?.code && build.picks.length >= 6 ? `<button class="btn btn-ghost btn-sm" type="button" data-plan-code="${escapeHtml(build.bookingCode.code)}">Same payout, fewer games</button>` : ''}<span class="hint">Remove a leg, or swap in another priced pick on the same game.</span></div>` : ''}
+      ${build.picks?.length && !build.shared && !build.byHand ? `<div class="build-actions"><button class="btn btn-ghost btn-sm" type="button" data-edit-build="${messageIndex}">${build.editing ? 'Hide editor' : 'Edit manually'}</button><button class="btn btn-ghost btn-sm" type="button" data-share-build="${messageIndex}">Share</button>${build.bookingCode?.code && build.picks.length >= 6 ? `<button class="btn btn-ghost btn-sm" type="button" data-plan-code="${escapeHtml(build.bookingCode.code)}">Same payout, fewer games</button>` : ''}<span class="hint">Remove a leg, or swap in another priced pick on the same game.</span></div>` : ''}
       ${build.editing ? buildEditorHtml(build, messageIndex) : ''}
       ${
         (build.bookingCodes || []).filter((entry) => entry.code).length > 1

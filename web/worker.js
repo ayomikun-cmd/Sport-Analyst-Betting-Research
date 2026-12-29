@@ -64,6 +64,7 @@ import { marketKey } from './public/market-name.js';
 import { cleanSubscription, createPushHub, subscriptionId } from './push.js';
 import { createTipsterFeed } from './tipster-feed.js';
 import { readBonusPlan } from './bonus.js';
+import { CARD_LIMITS, CARD_MARKETS, cardOption, cardReasons, sellsBothCarded } from './cards.js';
 import { DRAW_LIMITS, drawOption, drawReasons, formBook, parseDrawAsk, rankDraws, resultRows } from './draws.js';
 import { NBA_LIMITS, findNbaGame, nbaOptions, readNbaGames, readNbaInjuries } from './nba.js';
 import { createTeamNews, newsForPick, newsLeague } from './team-news.js';
@@ -612,6 +613,10 @@ const SHARED_LISTS = {
   nba: {
     params: { sportId: 'sr:sport:2', marketId: '219,223', timeline: '168' },
     keep: (raw) => raw.sport?.category?.tournament?.name === 'NBA',
+  },
+  cards: {
+    params: { marketId: Object.values(CARD_MARKETS).join(','), timeline: '168' },
+    keep: (raw) => raw.markets?.length > 0,
   },
 };
 const LIST_FRESH_MS = 5 * 60_000;
@@ -2565,6 +2570,12 @@ function askBuildAnswer(build, buildSport) {
       ? `The slip was split into ${splitCodes} verified SportyBet booking codes (one code holds ${MAX_SHARE_SELECTIONS} legs); no bet was placed.`
       : 'A verified SportyBet booking code is ready to review; no bet was placed.'
     : build.bookingCodeMessage || 'No verified bookmaker booking code was created.';
+  if (build.byHand) {
+    const short = build.legsRequested > picks.length ? ` Only ${picks.length} have card prices ${dateRange}.` : '';
+    const together =
+      picks.length > 1 ? ` All ${picks.length} together land about ${build.winChance}% of the time.` : '';
+    return `These are the ${picks.length} games ${dateRange} where both teams are likeliest to get a card, each about ${averageFair}%.${short}${together} ${build.bookingCodeMessage}`;
+  }
   if (build.marketPreference === 'draw') {
     const short = build.legsRequested > picks.length ? ` Only ${picks.length} draws were on sale for those days.` : '';
     const missed = build.legsRequested || build.reachedTarget ? '' : ` That is short of your ${build.target} odds.`;
@@ -7743,6 +7754,11 @@ async function handleBuild(request, env) {
     return json(draws.body, draws.status);
   }
 
+  if (marketPreference === 'both-teams-card') {
+    const list = await buildCardList({ env, startDay, endDay, legs, minChance, excludedEventIds });
+    if (list) return json(list.body, list.status);
+  }
+
   const football = await buildFootballSlip({
     env,
     target,
@@ -8083,6 +8099,97 @@ const drawFixture = (option) => ({
     btts: null,
   },
 });
+
+/** The matches likeliest to see both teams carded, to be added by hand: a bet
+ * SportyBet has stopped selling. Null when it is selling it, so the ordinary
+ * builder can make a code. */
+async function buildCardList({ env, startDay, endDay, legs, minChance, excludedEventIds }) {
+  let raws;
+  try {
+    ({ raws } = await sportyList(env, 'cards'));
+  } catch (error) {
+    logError('Card prices failed:', error);
+    return { status: 502, body: { error: listErrorText(error) } };
+  }
+  const soon = Date.now() + 5 * 60_000;
+  const matches = raws.filter((raw) => {
+    const kickoff = Number(raw.estimateStartTime);
+    return kickoff > soon && lagosDay(kickoff) >= startDay && lagosDay(kickoff) <= endDay;
+  });
+  if (matches.some(sellsBothCarded)) return null;
+  const pool = matches
+    .map((raw) =>
+      cardOption(raw, [raw.sport?.category?.name, raw.sport?.category?.tournament?.name].filter(Boolean).join(' · ')),
+    )
+    .filter((option) => option && !excludedEventIds.has(`sporty:${option.eventId}`))
+    .sort((a, b) => b.chance - a.chance);
+  const enough = pool.filter((option) => !minChance || option.chance * 100 >= minChance);
+  if (!enough.length) {
+    const best = pool.length ? ` The likeliest is ${Math.round(pool[0].chance * 100)}%.` : '';
+    return {
+      status: 404,
+      body: {
+        error: pool.length
+          ? `No match reaches a ${minChance}% chance of both teams getting a card on those days.${best}`
+          : 'No match on those days has card prices yet. SportyBet adds them a few days ahead, mostly for English football.',
+      },
+    };
+  }
+  const chosen = enough
+    .slice(0, Math.min(legs || (minChance ? CARD_LIMITS.maxLegs : CARD_LIMITS.legs), CARD_LIMITS.maxLegs))
+    .sort((a, b) => a.kickoff.localeCompare(b.kickoff));
+  const picks = await withTeamNews(
+    env,
+    chosen.map((option) => ({
+      eventId: `sporty:${option.eventId}`,
+      event: `${option.home} vs ${option.away}`,
+      home: option.home,
+      away: option.away,
+      league: option.league,
+      kickoff: option.kickoff,
+      sport: 'football',
+      market: COUNTED_MARKETS['both-teams-card'].label,
+      pick: 'Yes',
+      price: null,
+      fair: Number((option.chance * 100).toFixed(1)),
+      probabilityType: "both teams' card prices on SportyBet, multiplied",
+      why: cardReasons(option),
+    })),
+  );
+  const chance = chosen.reduce((total, option) => total * option.chance, 1);
+  return {
+    status: 200,
+    body: {
+      byHand: true,
+      worth: null,
+      newsChecked: picks.filter((pick) => pick.news.checked).length,
+      target: null,
+      legsRequested: legs || null,
+      minChance: minChance || null,
+      marketLabel: COUNTED_MARKETS['both-teams-card'].label,
+      marketPreference: 'both-teams-card',
+      profile: 'accuracy',
+      sport: 'football',
+      reachedTarget: !legs || picks.length >= legs,
+      riskyFallback: false,
+      winChance: Number((chance * 100).toPrecision(3)),
+      day: startDay === endDay ? startDay : null,
+      startDay,
+      endDay,
+      combined: Number((1 / chance).toFixed(2)),
+      picks,
+      considered: pool.length,
+      fixtures: pool.length,
+      leagues: [],
+      requestedLeagues: [],
+      bookingCode: null,
+      bookingCodes: [],
+      bookingCodeMessage:
+        'SportyBet does not sell this bet, so there is no code. Add these games yourself on a bookmaker that does: on Bet9ja open the match, find "Both teams least Cards" and pick 1.',
+      note: `The ${picks.length} likeliest of ${pool.length} matches with card prices. Each team's chance of a card comes from SportyBet; multiplied together they are likely a little low, because a strict referee books both sides.`,
+    },
+  };
+}
 
 /** How many of a day's likeliest draws go on the record, picked or not. */
 const DRAWS_LOGGED = 20;

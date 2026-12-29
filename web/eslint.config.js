@@ -25,6 +25,7 @@ export default [
       'streak.js',
       'bonus.js',
       'draws.js',
+      'cards.js',
       'nba.js',
       'value.js',
       'team-news.js',

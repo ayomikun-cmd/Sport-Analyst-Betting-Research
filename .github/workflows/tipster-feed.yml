@@ -1,0 +1,29 @@
+name: tipster feed
+
+# Asks the live site to look for new tipster posts, so alerts go out when no
+# page is open. The site limits how often it really looks, so this needs no key.
+
+on:
+  schedule:
+    - cron: '*/10 6-22 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: tipster-feed
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Look for new posts, then finish the work on them
+        run: |
+          for round in 1 2; do
+            curl --silent --show-error --fail --max-time 90 --output /dev/null --write-out '%{http_code}\n' \
+              https://sport-analyst-betting-research-web.vercel.app/api/feed/refresh || failed=1
+            [ "$round" = 1 ] && sleep 100
+          done
+          exit "${failed:-0}"

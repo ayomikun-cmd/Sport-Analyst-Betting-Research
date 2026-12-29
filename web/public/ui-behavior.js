@@ -119,6 +119,7 @@ function storedBuild(value) {
     marketPreference: limitedText(value.marketPreference, 32) || 'any',
     cardResults: storedCardResults(value.cardResults),
     marketLabel: limitedText(value.marketLabel, 80),
+    byHand: Boolean(value.byHand),
     combined: Number.isFinite(Number(value.combined)) ? Number(value.combined) : null,
     winChance: Number.isFinite(Number(value.winChance)) ? Number(value.winChance) : null,
     worth: storedWorth(value.worth),
@@ -148,7 +149,7 @@ function storedBuild(value) {
 function storedTrim(value) {
   if (!value || typeof value !== 'object') return null;
   const kept = Array.isArray(value.kept)
-    ? value.kept.slice(0, 20).map((leg) => ({
+    ? value.kept.slice(0, 50).map((leg) => ({
         event: limitedText(leg.event, 120),
         market: limitedText(leg.market, 80),
         selection: limitedText(leg.selection, 80),
