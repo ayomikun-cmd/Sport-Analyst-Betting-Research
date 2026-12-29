@@ -24,6 +24,7 @@
 
 import { marketKey, marketLabel } from './public/market-name.js';
 import { isStreakMarket, streakHappened } from './streak.js';
+import { fitStreakModel } from './streak-model.js';
 
 const KEY_PREFIX = 'sport-analyst:ledger';
 const DAYS_KEY = `${KEY_PREFIX}:days`;
@@ -177,6 +178,9 @@ function legRow(option, now, picked) {
     fair: fair === null ? null : round(fair > 1 ? fair / 100 : fair),
     implied: price ? round(1 / price) : null,
     hoursToKickoff: round((Date.parse(option.kickoff) - now) / 3_600_000, 2),
+    // The streak research rule that ranked this leg, for checking the rules.
+    streakRule: isStreakMarket(option.sportySelection.marketId) ? option.streakRule || null : null,
+    streakGoals: isStreakMarket(option.sportySelection.marketId) ? finite(option.streakGoals) : null,
     picked,
   };
 }
@@ -331,6 +335,9 @@ const CSV_COLUMNS = [
   ['price', (row) => row.price],
   ['implied', (row) => row.implied],
   ['fair', (row) => row.fair],
+  ['closing_price', (row) => row.closingPrice],
+  ['closing_edge', (row) => row.closingEdge],
+  ['streak_rule', (row) => row.streakRule],
   ['fx_home', (row) => row.fixture?.market.home],
   ['fx_draw', (row) => row.fixture?.market.draw],
   ['fx_away', (row) => row.fixture?.market.away],
@@ -414,6 +421,111 @@ export function resultAdjustments(rows) {
  * market (see market-name.js), because the book names the same market per
  * team and a per-team count never reaches a usable sample. Sorted by settled
  * legs. */
+/** Settled streak legs split by each research rule: with the rule and without
+ * it. Shows hit rate, ROI and Brier score so a rule that does not help can be
+ * dropped or changed. */
+export function streakRuleReport(rows, rules = ['small-clubs', 'quiet-big-club', 'free-scoring-big-club']) {
+  const settled = rows.filter(
+    (row) => isStreakMarket(row?.selection?.marketId) && (row.result === 'won' || row.result === 'lost'),
+  );
+  return rules.map((rule) => {
+    const marked = settled.filter((row) => row.streakRule === rule);
+    const rest = settled.filter((row) => row.streakRule !== rule);
+    const withScore = scoreLegs(marked);
+    const without = scoreLegs(rest);
+    return {
+      rule,
+      with: {
+        legs: withScore.legs,
+        won: withScore.won,
+        hitRate: withScore.hitRate,
+        roiPerLeg: withScore.roiPerLeg,
+        brier: withScore.brier,
+      },
+      without: {
+        legs: without.legs,
+        won: without.won,
+        hitRate: without.hitRate,
+        roiPerLeg: without.roiPerLeg,
+        brier: without.brier,
+      },
+      helps:
+        withScore.legs && without.legs
+          ? Boolean(
+              (withScore.hitRate ?? 0) >= (without.hitRate ?? 0) && (withScore.brier ?? 1) <= (without.brier ?? 1),
+            )
+          : null,
+    };
+  });
+}
+
+/** Streak legs still waiting after the match ended because the goal order is
+ * missing, or with no result at all a day later. */
+export function stuckStreakLegs(rows, now = Date.now()) {
+  const stuck = [];
+  for (const row of rows) {
+    if (!isStreakMarket(row?.selection?.marketId)) continue;
+    const kickoff = Date.parse(row.kickoff || '');
+    if (row.result === 'unsettled') {
+      stuck.push({
+        key: row.key,
+        eventId: row.selection.eventId,
+        event: row.fixture?.event || null,
+        market: row.market || null,
+        pick: row.pick || null,
+        kickoff: row.kickoff || null,
+        score: row.score || null,
+        reason: 'The score is known, but the goal order is missing.',
+      });
+    } else if (
+      row.result === 'pending' &&
+      Number.isFinite(kickoff) &&
+      now - kickoff > 24 * 3_600_000 &&
+      String(row.selection.outcomeId) !== '74'
+    ) {
+      stuck.push({
+        key: row.key,
+        eventId: row.selection.eventId,
+        event: row.fixture?.event || null,
+        market: row.market || null,
+        pick: row.pick || null,
+        kickoff: row.kickoff || null,
+        score: null,
+        reason: 'No result found a day after kickoff.',
+      });
+    }
+  }
+  return stuck;
+}
+
+/** Did the build price beat the closing price, and by how much? */
+export function closingReport(rows) {
+  const priced = rows.filter((row) => row.price > 1 && row.closingPrice > 1);
+  const out = {
+    legs: priced.length,
+    better: 0,
+    betterShare: null,
+    averageEdge: null,
+    averageBuild: null,
+    averageClosing: null,
+  };
+  if (!priced.length) return out;
+  let edge = 0;
+  let build = 0;
+  let closing = 0;
+  for (const row of priced) {
+    build += row.price;
+    closing += row.closingPrice;
+    edge += row.price / row.closingPrice - 1;
+    if (row.price > row.closingPrice) out.better += 1;
+  }
+  out.betterShare = round(out.better / priced.length);
+  out.averageEdge = round(edge / priced.length);
+  out.averageBuild = round(build / priced.length);
+  out.averageClosing = round(closing / priced.length);
+  return out;
+}
+
 export function marketRecord(rows, limit = 40) {
   const byMarket = new Map();
   for (const row of rows) {
@@ -457,6 +569,7 @@ export function createLedger({
   fetchForm = null,
   fetchCards = null,
   fetchGoals = null,
+  fetchClosing = null,
   now = () => Date.now(),
 }) {
   async function days() {
@@ -465,7 +578,7 @@ export function createLedger({
 
   async function loadDay(day) {
     const [entries, results] = await Promise.all([store.list(logKey(day)), store.getJson(resultsKey(day))]);
-    return { day, entries: entries || [], results: { events: {}, form: {}, ...(results || {}) } };
+    return { day, entries: entries || [], results: { events: {}, form: {}, closing: {}, ...(results || {}) } };
   }
 
   function legResult(leg, results) {
@@ -484,11 +597,15 @@ export function createLedger({
       for (const entry of entries) {
         const legs = entry.legs.map((leg) => {
           const fixture = entry.fixtures?.[leg.selection.eventId] || null;
+          const closing = results.closing?.[leg.selection.eventId]?.prices?.[leg.key];
+          const price = finite(leg.price);
           return {
             ...leg,
             ...legResult(leg, results),
             fixture,
             form: results.form[leg.selection.eventId] || null,
+            closingPrice: finite(closing),
+            closingEdge: finite(closing) && price ? round(price / finite(closing) - 1) : null,
             source: entry.source,
             target: entry.target,
             loggedAt: entry.loggedAt,
@@ -522,7 +639,13 @@ export function createLedger({
      * Fetches results for finished days and form for logged fixtures.
      * days caps result-list lookups; forms caps form lookups.
      */
-    async settle({ days: dayBudget = 4, forms: formBudget = 0, cards: cardBudget = 4, goals: goalBudget = 10 } = {}) {
+    async settle({
+      days: dayBudget = 4,
+      forms: formBudget = 0,
+      cards: cardBudget = 4,
+      goals: goalBudget = 10,
+      closing: closingBudget = 0,
+    } = {}) {
       const today = ledgerDay(now());
       const recent = (await days()).filter((day) => Date.parse(today) - Date.parse(day) <= LOOKBACK_DAYS * DAY_MS);
       let lookups = 0;
@@ -530,6 +653,7 @@ export function createLedger({
       let formLookups = 0;
       let cardLookups = 0;
       let goalLookups = 0;
+      let closingLookups = 0;
       for (const day of recent) {
         const { entries, results } = await loadDay(day);
         let changed = false;
@@ -540,10 +664,13 @@ export function createLedger({
         const cardIds = new Set();
         // A three-in-a-row leg may need the order the goals went in.
         const streakLegs = new Map();
+        const eventSelections = new Map();
         for (const entry of entries) {
           for (const leg of entry.legs) {
             const id = leg.selection.eventId;
             if (!fixtures.has(id)) fixtures.set(id, entry.fixtures?.[id] || { eventId: id, kickoff: leg.kickoff });
+            if (!eventSelections.has(id)) eventSelections.set(id, []);
+            eventSelections.get(id).push(leg.selection);
             const late = Date.parse(leg.kickoff) + SETTLE_AFTER_MS <= now();
             if (!results.events[id] && late) due.add(id);
             if (late && String(leg.selection.marketId) === '800508') cardIds.add(id);
@@ -576,6 +703,27 @@ export function createLedger({
               results.events[id] = result;
               settled += 1;
               changed = true;
+            }
+          }
+        }
+        // Save the price again shortly before kickoff, to see if the build
+        // price beat the closing line.
+        if (fetchClosing && closingLookups < closingBudget) {
+          for (const [id, fixture] of fixtures) {
+            if (closingLookups >= closingBudget) break;
+            if (results.closing[id]) continue;
+            const kickoff = Date.parse(fixture.kickoff || '');
+            const left = kickoff - now();
+            if (!(left > 2 * 60_000 && left <= 65 * 60_000)) continue;
+            closingLookups += 1;
+            try {
+              const prices = await fetchClosing(fixture, eventSelections.get(id) || []);
+              if (prices && Object.keys(prices).length) {
+                results.closing[id] = { at: new Date(now()).toISOString(), prices };
+                changed = true;
+              }
+            } catch {
+              // Source hiccup: try again on the next run.
             }
           }
         }
@@ -629,7 +777,29 @@ export function createLedger({
         }
         if (changed) await store.setJson(resultsKey(day), results);
       }
-      return { lookups, settled, formLookups, cardLookups, goalLookups };
+      return { lookups, settled, formLookups, cardLookups, goalLookups, closingLookups };
+    },
+
+    /** Sets a missed goal order by hand, so a stuck streak leg can settle. */
+    async setGoalOrder(eventId, goals) {
+      const id = String(eventId || '');
+      const order = String(goals || '')
+        .toUpperCase()
+        .replace(/[^HA]/g, '');
+      if (!id || !order) return 0;
+      let updated = 0;
+      for (const day of await days()) {
+        const results = await store.getJson(resultsKey(day));
+        const event = results?.events?.[id];
+        if (!event || event.status === 'void') continue;
+        const count = (letter) => order.split(letter).length - 1;
+        if (count('H') !== Number(event.home) || count('A') !== Number(event.away)) continue;
+        if (event.goals === order) continue;
+        results.events[id] = { ...event, goals: order };
+        await store.setJson(resultsKey(day), results);
+        updated += 1;
+      }
+      return updated;
     },
 
     async rows() {
@@ -654,12 +824,64 @@ export function createLedger({
       const all = scoreLegs(rows);
       const picked = scoreLegs(rows.filter((row) => row.picked));
       const markets = marketRecord(rows);
+      const streakSlips = slips.filter(
+        ({ legs }) => legs.length && legs.every((leg) => isStreakMarket(leg.selection.marketId)),
+      );
+      const streakStats = { logged: streakSlips.length, settled: 0, won: 0, lost: 0, profit: 0 };
+      const oddsList = [];
+      let legsTotal = 0;
+      for (const { entry, legs } of streakSlips) {
+        legsTotal += legs.length;
+        if (entry.combined > 1) oddsList.push(entry.combined);
+        if (legs.some((leg) => leg.result === 'lost')) {
+          streakStats.settled += 1;
+          streakStats.lost += 1;
+          streakStats.profit -= 1;
+        } else if (legs.every((leg) => leg.result === 'won' || leg.result === 'void')) {
+          streakStats.settled += 1;
+          streakStats.won += 1;
+          streakStats.profit += legs.reduce((total, leg) => total * (leg.result === 'won' ? leg.price : 1), 1) - 1;
+        }
+      }
+      const rules = streakRuleReport(rows);
+      const stuck = stuckStreakLegs(rows, now());
+      const closing = closingReport(rows);
+      const streakModel = fitStreakModel(rows);
+      const recentLegs = rows
+        .filter((row) => ['won', 'lost', 'void', 'unsettled'].includes(row.result))
+        .slice(-60)
+        .reverse()
+        .map((row) => ({
+          event: row.fixture?.event || null,
+          market: row.market || null,
+          pick: row.pick || null,
+          price: row.price ?? null,
+          fair: row.fair ?? null,
+          result: row.result,
+          kickoff: row.kickoff || null,
+          loggedAt: row.loggedAt || null,
+          picked: Boolean(row.picked),
+          score: row.score || null,
+        }));
       return {
         slips: {
           logged: slipStats.logged,
           settled: slipStats.settled,
           won: slipStats.won,
           roi: slipStats.settled ? round(slipStats.profit / slipStats.settled) : null,
+        },
+        streakSlips: {
+          logged: streakStats.logged,
+          settled: streakStats.settled,
+          won: streakStats.won,
+          lost: streakStats.lost,
+          roi: streakStats.settled ? round(streakStats.profit / streakStats.settled) : null,
+          averageLegs: streakStats.logged ? round(legsTotal / streakStats.logged, 2) : null,
+          averageOdds: oddsList.length
+            ? round(oddsList.reduce((sum, value) => sum + value, 0) / oddsList.length, 2)
+            : null,
+          minOdds: oddsList.length ? round(Math.min(...oddsList), 2) : null,
+          maxOdds: oddsList.length ? round(Math.max(...oddsList), 2) : null,
         },
         legs: {
           ...all,
@@ -669,6 +891,11 @@ export function createLedger({
         },
         picked,
         markets,
+        streakRules: rules,
+        stuck: { count: stuck.length, legs: stuck },
+        closing,
+        streakModel,
+        recentLegs,
         enoughData: all.legs >= 300,
         note:
           all.legs >= 300

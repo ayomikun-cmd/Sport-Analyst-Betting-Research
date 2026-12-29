@@ -478,6 +478,7 @@
       <nav class="subnav" data-subnav="me" aria-label="Me" hidden>
         <a href="#slips">My slips</a>
         <a href="#live">Live</a>
+        <a href="#track-record">Track record</a>
         <a href="#following">Following</a>
       </nav>
 
@@ -610,6 +611,18 @@
         </div>
       </section>
 
+      <section id="track-record" class="section" data-tab="me" hidden>
+        <div class="section-head">
+          <h2>Track record</h2>
+          <p class="hint">
+            Every option the builder priced, settled from SportyBet results. Slip win rate, ROI, Brier score,
+            calibration, streak slips and rules, closing prices and stuck settlements, all from <code>/api/ledger</code>.
+            <a href="/api/ledger/export.csv">Download CSV</a>
+          </p>
+        </div>
+        <div id="track-record-out" class="panel empty-state">Loading the record…</div>
+      </section>
+
       <section id="following" class="section" data-tab="me" hidden>
         <div class="section-head">
           <h2>Following</h2>
@@ -673,6 +686,7 @@
     <script type="module" src="/slips-ui.js"></script>
     <script type="module" src="/feed-ui.js"></script>
     <script type="module" src="/sync-ui.js"></script>
+    <script type="module" src="/track-record-ui.js"></script>
     <script type="module" src="/install-ui.js"></script>
   </body>
 </html>

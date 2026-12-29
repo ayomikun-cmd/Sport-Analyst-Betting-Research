@@ -458,6 +458,37 @@ export function matchApiFixture(fixtures, { home, away, kickoff }, scoreTeams) {
   return best && best.score >= 4 ? best.row : null;
 }
 
+/** Two goals in a row by one side, while a third has not yet gone in. */
+export function twoInARow(goals) {
+  const order = String(goals || '');
+  if (/HHH|AAA/.test(order)) return null;
+  if (order.includes('HH')) return 'home';
+  if (order.includes('AA')) return 'away';
+  return null;
+}
+
+/** Warns when a streak pick's match has a side two goals ahead in a row.
+ * Uses the goal order when it is known, else a score that cannot be split. */
+export function streakWarning(state, picks = []) {
+  if (!state || !['live', 'ht'].includes(state.status)) return null;
+  if (!picks.some((pick) => isStreakMarket(pick?.selection?.marketId))) return null;
+  const score = state.regulation || state.score || { home: 0, away: 0 };
+  const goals = state.regulation?.goals || state.goals || null;
+  let side = goals ? twoInARow(goals) : null;
+  if (!side && !goals) {
+    if (score.home >= 2 && score.away === 0) side = 'home';
+    if (score.away >= 2 && score.home === 0) side = 'away';
+  }
+  if (!side) return null;
+  const team = state[side] || (side === 'home' ? 'Home' : 'Away');
+  return {
+    side,
+    team,
+    goals: score[side],
+    text: `${team} scored two goals in a row. One more ends the "No" pick.`,
+  };
+}
+
 /* ---------------------------------------------------------- alert diffs */
 
 const PICK_WORDS = {
@@ -528,6 +559,22 @@ export function alertsBetween(previous, next, watch) {
     alerts.push({ type: 'ht', title: 'Half-time', body: scoreline });
   if (prefs.results && before && before.status !== 'ended' && next.state.status === 'ended')
     alerts.push({ type: 'ft', title: 'Full-time', body: scoreline });
+
+  if (prefs.picks && watch?.picks?.some((pick) => isStreakMarket(pick?.selection?.marketId))) {
+    const nextOrder = next.state.regulation?.goals || next.state.goals || null;
+    const prevOrder = before?.regulation?.goals || before?.goals || null;
+    if (nextOrder && nextOrder !== prevOrder) {
+      const side = twoInARow(nextOrder);
+      const beforeSide = twoInARow(prevOrder || '');
+      if (side && side !== beforeSide) {
+        alerts.push({
+          type: 'streak',
+          title: `Two in a row · ${next.state[side] || (side === 'home' ? 'Home' : 'Away')}`,
+          body: `${scoreline} · the "3 in a row: No" pick is one goal from losing`,
+        });
+      }
+    }
+  }
 
   if (prefs.picks) {
     for (const pick of watch?.picks || []) {

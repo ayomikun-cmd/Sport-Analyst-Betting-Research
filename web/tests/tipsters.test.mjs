@@ -248,6 +248,7 @@ test('the daily cron settles the prediction ledger as well as the tipster picks'
   assert.ok(body.ledger, JSON.stringify(body));
   assert.deepEqual(Object.keys(body.ledger).sort(), [
     'cardLookups',
+    'closingLookups',
     'formLookups',
     'goalLookups',
     'lookups',

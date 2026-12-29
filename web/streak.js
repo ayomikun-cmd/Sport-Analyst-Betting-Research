@@ -16,7 +16,35 @@ export const STREAK_LIMITS = {
   freeScoringGoals: 2.2,
   // Form is one lookup per game, so only this many games are read.
   formLookups: 24,
+  // Rough settled sample before a rule is judged on the track record.
+  ruleMinRows: 30,
 };
+
+/** The three research rules, by the name kept on each settled streak leg. */
+export const STREAK_RULES = [
+  { key: 'small-clubs', label: 'Small clubs in Spain or Italy', defaultPoints: 4 },
+  { key: 'quiet-big-club', label: 'Quiet big club', defaultPoints: 4 },
+  { key: 'free-scoring-big-club', label: 'Free-scoring big club', defaultPoints: -6 },
+];
+
+/** Rule points after the track record has its say: a rule that clearly did
+ * worse than the games without it is switched off (0 points). */
+export function streakRulePoints(rows = []) {
+  const points = Object.fromEntries(STREAK_RULES.map((rule) => [rule.key, rule.defaultPoints]));
+  for (const row of rows) {
+    if (!Object.hasOwn(points, row?.rule)) continue;
+    const withRows = row.with;
+    const without = row.without;
+    if (!withRows || !without || withRows.legs < STREAK_LIMITS.ruleMinRows || without.legs < STREAK_LIMITS.ruleMinRows)
+      continue;
+    const worseBrier = withRows.brier !== null && without.brier !== null && withRows.brier > without.brier;
+    const worseHit = withRows.hitRate !== null && without.hitRate !== null && withRows.hitRate < without.hitRate;
+    const worseRoi =
+      withRows.roiPerLeg !== null && without.roiPerLeg !== null && withRows.roiPerLeg < without.roiPerLeg;
+    if (worseBrier && worseHit && worseRoi) points[row.rule] = 0;
+  }
+  return points;
+}
 
 /** Clubs that dominate the ball and tend to open the game up. */
 const BIG_CLUBS = [
@@ -73,20 +101,32 @@ export function streakRead(event, context = null) {
   if (isSmallClubMatch(event)) {
     return {
       points: STREAK_LIMITS.smallClubs,
+      rule: 'small-clubs',
+      goals: null,
       note: 'Two smaller clubs in Spain or Italy: 3 in a row is less common in these games.',
     };
   }
   const side = formSide(event);
   const average = side ? goalsPerGame(context?.form?.[side]?.results) : null;
-  if (average === null) return { points: 0, note: null };
+  if (average === null) return { points: 0, rule: null, goals: null, note: null };
   const form = `${event[side].name} average ${average.toFixed(1)} goals in recent games`;
   if (average <= STREAK_LIMITS.quietGoals) {
-    return { points: STREAK_LIMITS.quietBigClub, note: `${form}: a big club struggling to score.` };
+    return {
+      points: STREAK_LIMITS.quietBigClub,
+      rule: 'quiet-big-club',
+      goals: average,
+      note: `${form}: a big club struggling to score.`,
+    };
   }
   if (average >= STREAK_LIMITS.freeScoringGoals) {
-    return { points: STREAK_LIMITS.freeScoringBigClub, note: `${form}, so a run of 3 is a real risk.` };
+    return {
+      points: STREAK_LIMITS.freeScoringBigClub,
+      rule: 'free-scoring-big-club',
+      goals: average,
+      note: `${form}, so a run of 3 is a real risk.`,
+    };
   }
-  return { points: 0, note: null };
+  return { points: 0, rule: null, goals: average, note: null };
 }
 
 /* ------------------------------------------------------ settling a streak */

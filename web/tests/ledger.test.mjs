@@ -264,6 +264,7 @@ test('the ledger settles from the results list, adds form as of kickoff, and exp
     formLookups: 2,
     cardLookups: 0,
     goalLookups: 0,
+    closingLookups: 0,
   });
   assert.deepEqual(resultCalls[0], {
     start: lagosDayWindow('2030-01-05')[0],
@@ -276,6 +277,7 @@ test('the ledger settles from the results list, adds form as of kickoff, and exp
     formLookups: 0,
     cardLookups: 0,
     goalLookups: 0,
+    closingLookups: 0,
   });
   assert.deepEqual(formCalls, ['sr:match:1', 'sr:match:2']);
 

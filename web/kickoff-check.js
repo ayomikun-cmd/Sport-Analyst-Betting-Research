@@ -75,6 +75,8 @@ const PREFIX = 'sport-analyst:kickoff';
 const WAITING = `${PREFIX}:waiting`;
 const resultKey = (code) => `${PREFIX}:result:${code}`;
 const phonesKey = (code) => `${PREFIX}:phones:${code}`;
+const streakKey = (code) => `${PREFIX}:streak:${code}`;
+const remindedKey = (code) => `${PREFIX}:reminded:${code}`;
 
 /**
  * Watches the slips people keep in My slips, with no page open. The list is one
@@ -87,6 +89,7 @@ export function createKickoffWatch({
   store,
   check,
   tell = null,
+  notify = null,
   onError = () => null,
   now = () => Date.now(),
   limits = KICKOFF_LIMITS,
@@ -96,10 +99,11 @@ export function createKickoffWatch({
   return {
     result,
 
-    /** Adds slips that have not started and were not checked yet. */
+    /** Adds slips that have not started and were not checked yet. A streak
+     * slip also keeps its chance and two riskiest games for a reminder. */
     async add(slips, phone = null) {
       const waiting = new Set(await store.members(WAITING));
-      for (const { code, starts } of slips) {
+      for (const { code, starts, streak = null } of slips) {
         const member = `${code}|${starts}`;
         if (!(Date.parse(starts || '') > now())) continue;
         if (!waiting.has(member)) {
@@ -108,6 +112,7 @@ export function createKickoffWatch({
           waiting.add(member);
         }
         if (phone) await store.addMember(phonesKey(code), phone);
+        if (streak) await store.setJsonEx(streakKey(code), streak, limits.keepSeconds);
       }
     },
 
@@ -127,6 +132,14 @@ export function createKickoffWatch({
         // Counting the try first keeps two rounds from checking the same slip.
         const attempt = await store.incr(`${PREFIX}:try:${code}:${Math.floor(now() / (2 * MINUTE))}`, 600);
         if (attempt !== 1) continue;
+        const streak = await store.getJson(streakKey(code)).catch(() => null);
+        if (streak && !(await store.getJson(remindedKey(code)).catch(() => null))) {
+          await store.setJsonEx(remindedKey(code), true, 7200);
+          const alert = streakAlert(code, streak);
+          const phones = (tell && (await store.members(phonesKey(code)))) || [];
+          if (phones.length) await tell(phones, alert).catch(() => null);
+          if (notify) await notify(alert).catch(() => null);
+        }
         const tries = await store.incr(`${PREFIX}:tries:${code}`, 7200);
         checked += 1;
         let found;
@@ -153,5 +166,25 @@ export function slipAlert(name, { problems, repaired }) {
     title: repaired ? `Use ${repaired.code} instead of ${name}` : `Check ${name} before you bet`,
     body: problems.slice(0, 3).map(problemLine).join('\n'),
     tag: `kickoff:${name}`,
+  };
+}
+
+/** One message for an open streak slip that has not been checked yet. */
+export function streakAlert(name, { chance = null, odds = null, riskiest = [] } = {}) {
+  const lines = [];
+  if (Number.isFinite(Number(chance)) && Number(chance) > 0) {
+    lines.push(`Chance about ${Math.round(Number(chance) * 100)}%${odds ? ` at ${Number(odds)} odds` : ''}.`);
+  }
+  const risky = (riskiest || []).slice(0, 2);
+  for (const row of risky) {
+    lines.push(
+      `${row.event || 'Game'} (${row.pick || 'pick'})${row.chance ? `: about ${Math.round(row.chance * 100)}%` : ''}.`,
+    );
+  }
+  if (!lines.length) lines.push('Check the picks before the first game starts.');
+  return {
+    title: `Streak slip ${name} starts soon`,
+    body: lines.join('\n'),
+    tag: `streak:${name}`,
   };
 }

@@ -142,6 +142,11 @@ function gameCard(game) {
       <span class="live-league hint">${escapeHtml(game.league || '')}</span>
     </button>
     ${game.picks.map(pickRow).join('')}
+    ${
+      game.streakWarning
+        ? `<p class="hint"><span class="tag warn">Streak risk</span> ${escapeHtml(game.streakWarning.text)}</p>`
+        : ''
+    }
     <div class="live-game-foot">${expected}${ninety}${bellHtml(game)}</div>
     <div class="live-centre" data-centre="${escapeHtml(game.eventId || '')}"${open ? '' : ' hidden'}>${open ? centreHtml(game) : ''}</div>
   </article>`;

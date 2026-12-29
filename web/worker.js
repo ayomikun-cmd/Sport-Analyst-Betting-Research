@@ -46,9 +46,11 @@ import {
   ledgerDay,
   marketRecord,
   resultAdjustments,
+  selectionKey as ledgerSelectionKey,
   settleFromCards,
   settleFromScore,
 } from './ledger.js';
+import { fitStreakModel, streakModelChance } from './streak-model.js';
 import {
   bookChance,
   fitGoalRates,
@@ -61,6 +63,7 @@ import {
   normaliseSportyMarkets,
   pickStatus,
   slipStatus,
+  streakWarning,
 } from './live.js';
 import { marketKey } from './public/market-name.js';
 import { cleanSubscription, createPushHub, subscriptionId } from './push.js';
@@ -86,7 +89,15 @@ import {
   slipWorth,
   slipsForPayout,
 } from './value.js';
-import { STREAK_LIMITS, formSide, goalOrderFromEspn, isOpenBigMatch, isStreakMarket, streakRead } from './streak.js';
+import {
+  STREAK_LIMITS,
+  formSide,
+  goalOrderFromEspn,
+  isOpenBigMatch,
+  isStreakMarket,
+  streakRead,
+  streakRulePoints,
+} from './streak.js';
 
 const ESPN_BASE = 'https://site.api.espn.com/apis/site/v2/sports';
 const ODDS_BASE = 'https://api.the-odds-api.com/v4';
@@ -3288,7 +3299,7 @@ async function handleTipsters(request, env, pathname) {
     // The same daily cron settles the prediction ledger.
     const ledger = ledgerService(env);
     const ledgerSettled = ledger
-      ? await ledger.settle({ days: 10, forms: 40, cards: 60, goals: 60 }).catch((error) => {
+      ? await ledger.settle({ days: 10, forms: 40, cards: 60, goals: 60, closing: 20 }).catch((error) => {
           logError('Ledger settle failed:', error);
           return null;
         })
@@ -3698,6 +3709,7 @@ function kickoffWatch(env) {
     store,
     check: (code, firstTry) => kickoffCheck(env, code, { firstTry }),
     tell: pushConfigured(env) ? (ids, alert) => tipsterFeed(env).tell(ids, alert) : null,
+    notify: env.TELEGRAM_BOT_TOKEN ? (alert) => telegramBot(env).announce(alert) : null,
     onError: logError,
   });
 }
@@ -4430,6 +4442,7 @@ async function handleLiveSlip(url, env) {
       kickoff: state?.kickoff || leg.kickoff,
       state,
       expected: liveExpectedGoals(state, tracked.rates),
+      streakWarning: streakWarning(state, [pick]),
       picks: tracked.picks,
     };
   });
@@ -4969,12 +4982,20 @@ export async function goalOrderFor(fixture, score, options = {}) {
   return null;
 }
 
-/** Adds the goal order to a live state when a pick needs it. */
+/** Adds the goal order to a live state when a pick needs it, or when a side
+ * already has two goals and a live streak warning needs the order. */
 async function withGoalOrder(state, picks, fixture = {}) {
   if (!state?.regulation || !['live', 'ht', 'ended'].includes(state.status)) return state;
-  const needed = picks.some(
-    (pick) => isStreakMarket(pick?.selection?.marketId) && settleFromScore(pick.selection, state.regulation) === null,
-  );
+  const streakPick = picks.some((pick) => isStreakMarket(pick?.selection?.marketId));
+  const liveTwo = ['live', 'ht'].includes(state.status) && (state.regulation.home >= 2 || state.regulation.away >= 2);
+  const needed =
+    streakPick &&
+    !state.regulation.goals &&
+    (liveTwo ||
+      picks.some(
+        (pick) =>
+          isStreakMarket(pick?.selection?.marketId) && settleFromScore(pick.selection, state.regulation) === null,
+      ));
   if (!needed) return state;
   const goals = await goalOrderFor(
     {
@@ -5052,8 +5073,80 @@ function ledgerService(env) {
     fetchResults: fetchSportyResults,
     fetchForm: ledgerFormAsOf,
     fetchCards: (fixture) => ledgerCardsFor(env, fixture),
-    fetchGoals: goalOrderFor,
+    fetchGoals: async (fixture, score) =>
+      (await goalOrderFor(fixture, score).catch(() => null)) ||
+      (await apiFootballGoalOrder(env, fixture, score).catch(() => null)),
+    fetchClosing: (fixture, selections) => closingPricesFor(fixture, selections).catch(() => null),
   });
+}
+
+/** Rule points after the settled streak record has judged each rule. */
+async function streakRulePointsFor(env) {
+  const hit = memoGet('ledger:streakrules');
+  if (hit) return hit;
+  const ledger = ledgerService(env);
+  if (!ledger) return streakRulePoints([]);
+  try {
+    const report = await ledger.report();
+    const points = streakRulePoints(report.streakRules);
+    memoSet('ledger:streakrules', points, 10 * 60_000);
+    return points;
+  } catch {
+    return streakRulePoints([]);
+  }
+}
+
+/** The fitted streak chance model from the track record, cached for a while. */
+async function ledgerStreakModel(env) {
+  const hit = memoGet('ledger:streakmodel');
+  if (hit) return hit;
+  const ledger = ledgerService(env);
+  if (!ledger) return null;
+  try {
+    const model = fitStreakModel(await ledger.rows());
+    memoSet('ledger:streakmodel', model, 10 * 60_000);
+    return model;
+  } catch {
+    return null;
+  }
+}
+
+/** Goal order from API-Football, the second source when ESPN has none. */
+async function apiFootballGoalOrder(env, fixture, score) {
+  if (!apiFootballConfigured(env)) return null;
+  const fixtureId = await apiFixtureId(env, fixture).catch(() => null);
+  if (!fixtureId) return null;
+  const detail = await apiFixtureDetail(env, fixtureId, false).catch(() => null);
+  const goals = (detail?.events || [])
+    .filter((event) => event.type === 'Goal' && event.detail !== 'Missed Penalty' && (event.minute ?? 90) <= 90)
+    .sort((a, b) => (a.minute ?? 0) + (a.extra ?? 0) / 100 - ((b.minute ?? 0) + (b.extra ?? 0) / 100));
+  if (!goals.length) return null;
+  const order = goals.map((event) => (event.side === 'home' ? 'H' : 'A'));
+  const count = (letter) => order.filter((value) => value === letter).length;
+  if (count('H') !== Number(score.home) || count('A') !== Number(score.away)) return null;
+  return order.join('');
+}
+
+/** Fresh prices shortly before kickoff, keyed as the ledger keys selections. */
+async function closingPricesFor(fixture, selections) {
+  if (!fixture?.eventId || !selections?.length) return null;
+  const tree = await sportyEventTree(String(fixture.eventId), { attempts: 1 });
+  const out = {};
+  for (const selection of selections) {
+    const market = tree.find(
+      (row) =>
+        String(row.id) === String(selection.marketId) &&
+        String(row.specifier ?? '') === String(selection.specifier ?? ''),
+    );
+    if (!market) continue;
+    const index = market.outcomes.findIndex((outcome) => String(outcome.id) === String(selection.outcomeId));
+    if (index < 0) continue;
+    const price = Number(market.outcomes[index].odds);
+    if (!(price > 1)) continue;
+    const key = ledgerSelectionKey({ ...selection, eventId: fixture.eventId });
+    if (key) out[key] = price;
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 /** The fixture-level market a builder option sits in, for the ledger. */
@@ -5187,9 +5280,30 @@ async function handleLedger(request, env, pathname) {
     const markets = await ledgerMarkets(env);
     return markets ? json(markets) : json({ error: 'The market record is not available.' }, 503);
   }
+  if (rest === 'stuck' && request.method === 'POST') {
+    if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+    let body;
+    try {
+      body = await readBody(request, 8 * 1024);
+    } catch (error) {
+      return json({ error: String(error.message || 'Invalid body') }, 400);
+    }
+    const eventId = String(body.eventId || '');
+    const goals = String(body.goals || '')
+      .toUpperCase()
+      .replace(/[^HA]/g, '');
+    if (!/^sr:match:\d{1,20}$/.test(eventId) || !goals || goals.length > 40) {
+      return json({ error: 'Give the event and the goal order as H and A letters, like HHAH.' }, 400);
+    }
+    const updated = await ledger.setGoalOrder(eventId, goals);
+    if (!updated) {
+      return json({ error: 'That order does not match the stored score, or the match is not settled yet.' }, 400);
+    }
+    return json({ ok: true, updated });
+  }
   if (!rest) {
     // A small settle on read keeps the numbers current between cron runs.
-    await ledger.settle({ days: 1, cards: 8 }).catch((error) => logError('Ledger settle failed:', error));
+    await ledger.settle({ days: 1, cards: 8, closing: 2 }).catch((error) => logError('Ledger settle failed:', error));
     return json(await ledger.report());
   }
   return json({ error: 'Not found' }, 404);
@@ -8239,7 +8353,7 @@ async function handleReprice(request) {
  * order in which games are taken changes. Form is read for games with one big
  * club, because whether that club is scoring decides the leg.
  */
-async function rankStreakLegs(candidates, pool) {
+async function rankStreakLegs(candidates, pool, env) {
   const priced = new Set(candidates.map((row) => row.eventId));
   const events = pool.filter((event) => priced.has(event.id));
   const needForm = events
@@ -8249,11 +8363,20 @@ async function rankStreakLegs(candidates, pool) {
   await mapLimit(needForm, 4, async (event) => {
     contexts.set(event.id, await fetchMatchContext(event, { corners: false }).catch(() => null));
   });
+  // A rule that the settled record shows does not help is switched off.
+  const rulePoints = await streakRulePointsFor(env);
   const reads = new Map(events.map((event) => [event.id, streakRead(event, contexts.get(event.id))]));
   return candidates.map((row) => {
     const read = reads.get(row.eventId);
-    if (!read?.note) return row;
-    return { ...row, streakPoints: read.points, marketNote: read.note };
+    if (!read?.note && !read?.rule) return row;
+    const points = read.rule ? (rulePoints[read.rule] ?? read.points) : read.points;
+    return {
+      ...row,
+      streakPoints: points,
+      streakRule: read.rule || null,
+      streakGoals: read.goals ?? null,
+      marketNote: read.note,
+    };
   });
 }
 
@@ -9380,7 +9503,25 @@ async function handleSlipsCheck(request, env) {
       await watch.add(
         slips
           .filter((slip) => slip.status === 'waiting')
-          .map((slip) => ({ code: slip.code, starts: slip.firstKickoff })),
+          .map((slip) => {
+            const streakLegs = slip.legs.filter((leg) => isStreakMarket(leg.selection?.marketId));
+            const ahead = slip.legs.filter((leg) => !leg.started);
+            return {
+              code: slip.code,
+              starts: slip.firstKickoff,
+              streak: streakLegs.length
+                ? {
+                    chance: slip.worth?.chance ?? null,
+                    odds: Number(ahead.reduce((total, leg) => total * (leg.price || 1), 1).toFixed(2)),
+                    riskiest: [...ahead]
+                      .filter((leg) => leg.chance > 0)
+                      .sort((a, b) => a.chance - b.chance)
+                      .slice(0, 2)
+                      .map((leg) => ({ event: leg.event, pick: leg.label, chance: leg.chance })),
+                  }
+                : null,
+            };
+          }),
         phone && (await subscriptionId(phone)),
       );
       for (const slip of slips) slip.recheck = slip.status === 'won' ? null : await watch.result(slip.code);
@@ -9595,7 +9736,24 @@ async function buildFootballSlip({
         },
       });
     }
-    candidates = await rankStreakLegs(candidates, pool);
+    candidates = await rankStreakLegs(candidates, pool, env);
+    // Compare the fitted streak model with the book's No chance when it is ready.
+    const streakModel = await ledgerStreakModel(env);
+    if (streakModel?.fitted) {
+      candidates = candidates.map((row) => {
+        const event = poolById.get(row.eventId);
+        const chance = streakModelChance(streakModel, {
+          goals: row.streakGoals,
+          home: event?.home?.name || null,
+          away: event?.away?.name || null,
+          league: row.league || null,
+        });
+        if (chance === null) return row;
+        const no = /\bno\b/i.test(String(row.pick || ''));
+        const bookNo = no ? row.fair : 100 - row.fair;
+        return { ...row, streakModelChance: chance, streakValue: chance - bookNo >= 5 };
+      });
+    }
   }
   let countedNote = '';
   if (counted) {
@@ -10077,7 +10235,17 @@ async function buildFootballSlip({
       ? ' Team news was checked for every game.'
       : ` Team news was checked for ${newsChecked} of ${picked.length} games; the rest are in competitions with no news source, or a source that could not be read.`;
 
+  const streakValuePicks = picked
+    .filter((row) => row.streakValue)
+    .map((row) => ({
+      event: row.event,
+      pick: row.pick,
+      price: row.price,
+      bookChance: row.fair,
+      modelChance: row.streakModelChance,
+    }));
   const body = {
+    streakModel: marketPreference === 'three-in-a-row-no' ? streakValuePicks : undefined,
     worth,
     newsChecked,
     target: legs || chanceMode ? Number(combined.toFixed(2)) : target,
@@ -12341,7 +12509,10 @@ async function route(request, env) {
   if (pathname === '/api/live/poll' && (request.method === 'GET' || request.method === 'POST'))
     return handleLivePoll(request, env);
   if (pathname.startsWith('/api/push/')) return handlePush(request, env, pathname);
-  if ((pathname === '/api/ledger' || pathname.startsWith('/api/ledger/')) && request.method === 'GET')
+  if (
+    (pathname === '/api/ledger' || pathname.startsWith('/api/ledger/')) &&
+    (request.method === 'GET' || request.method === 'POST')
+  )
     return handleLedger(request, env, pathname);
   if (pathname === '/api/feed' || pathname.startsWith('/api/feed/')) return handleFeed(request, env, pathname);
   if (pathname === '/api/telegram' || pathname.startsWith('/api/telegram/'))
