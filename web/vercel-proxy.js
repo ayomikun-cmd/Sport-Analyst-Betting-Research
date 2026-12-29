@@ -42,6 +42,7 @@ export function createProxyHandler({
       AI_PROVIDERS: environment.AI_PROVIDERS,
       AI_DAILY_CAP: environment.AI_DAILY_CAP,
       CANARY_WEBHOOK_URL: environment.CANARY_WEBHOOK_URL,
+      TELEGRAM_BOT_TOKEN: environment.TELEGRAM_BOT_TOKEN,
       ODDS_API_KEY: environment.ODDS_API_KEY,
       ODDS_REGIONS: environment.ODDS_REGIONS,
       // Tipster records share the rate limiter's Upstash database.
