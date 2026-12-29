@@ -111,9 +111,12 @@ test('a price that is far off means it is not the same bet', () => {
 });
 
 test('the reader’s answer is cut down to picks', () => {
-  const reply = `<think>x</think>\`\`\`json
-{"picks":[{"home":"Hull City","away":"Leeds Utd","date":"29/12 20:30","market":"1X2","pick":1,"odds":"4.40"},
-{"home":"","away":"B","pick":"1"},{"home":{"a":1},"away":"B","pick":"1"}],"total":"1,204.50","count":8}\`\`\``;
+  const reply = `<think>A | B | - | 1X2 | 1 | 2</think>
+Hull City | Leeds Utd | 29/12 20:30 | 1X2 | 1 | 4.40
+| Porto | Benfica | - | Over/Under | Over 2.5 | - |
+ - | B | - | 1X2 | 1 | 2
+TOTAL | 1,204.50 | 8
+Roma | Lazio | 02/01 1`;
   const { legs, total, count } = readPicksReply(reply, NOW);
   assert.deepEqual(legs, [
     {
@@ -124,9 +127,10 @@ test('the reader’s answer is cut down to picks', () => {
       selection: '1',
       odds: 4.4,
     },
+    { home: 'Porto', away: 'Benfica', kickoff: null, market: 'Over/Under', selection: 'Over 2.5', odds: null },
   ]);
   assert.deepEqual([total, count], [1204.5, 8]);
-  assert.deepEqual(readPicksReply('{"picks": []}').legs, []);
+  assert.deepEqual(readPicksReply('NONE').legs, []);
   assert.throws(() => readPicksReply('sorry'));
   assert.equal(pictureKickoff('02/01 16:00', NOW), '2027-01-02T15:00:00.000Z');
   assert.equal(pictureKickoff('Tonight', NOW), null);
@@ -248,7 +252,7 @@ test('a picture is only read when it is one, and only with a key', async () => {
   globalThis.fetch = async (_, init) => {
     asked = JSON.parse(init.body);
     return Response.json({
-      choices: [{ message: { content: '{"picks":[{"home":"A","away":"B","pick":"1","market":"1X2","odds":2}]}' } }],
+      choices: [{ message: { content: 'A | B | - | 1X2 | 1 | 2.00' } }],
     });
   };
   try {
@@ -257,8 +261,8 @@ test('a picture is only read when it is one, and only with a key', async () => {
     assert.equal((await response.json()).legs.length, 1);
     assert.match(asked.model, /qwen/);
     assert.equal(asked.reasoning_effort, 'none');
-    // 8,000 tokens a minute on the free plan, and the picture takes 2,048.
-    assert.ok(asked.max_completion_tokens <= 2000);
+    // The free plan allows 1,000 tokens of answer a minute, and two pieces must fit.
+    assert.ok(asked.max_completion_tokens <= 500);
     assert.equal(asked.messages[0].content[1].image_url.url, 'data:image/png;base64,AAAA');
   } finally {
     globalThis.fetch = originalFetch;

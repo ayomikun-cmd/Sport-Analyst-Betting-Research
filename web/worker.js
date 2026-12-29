@@ -3286,7 +3286,7 @@ async function handleTipsters(request, env, pathname) {
 const VISION_MODEL = 'qwen/qwen3.8-27b';
 const PICTURE_LIMIT = 4_000_000;
 const PICTURE_PROMPT = `This may be a screenshot of a SportyBet betting slip. Copy what is printed on it. Reply with JSON only:
-{"code": "the Booking Code, or null", "odds": the Total Odds as a number or null, "teams": ["every team name you can read"]}
+{"code": "the Booking Code, or null", "odds": the Total Odds as a number or null, "teams": ["up to 6 team names you can read"]}
 If there is no booking code in the picture, reply {"code": null}.`;
 
 /** Models that can read a picture: Groq's, then Gemini when it has a key. */
@@ -3316,9 +3316,9 @@ export function readSlipReply(reply) {
   };
 }
 
-/** Asks the image model about one picture. Groq's free plan allows 8,000 tokens
- * a minute and counts the most an answer may use, so maxTokens stays small: a
- * picture alone is 2,048. Copying text needs no thinking either. */
+/** Asks the image model about one picture. Groq's free plan allows 1,000 tokens
+ * of answer a minute and counts the most an answer may use, so maxTokens stays
+ * small enough for two pictures. Copying text needs no thinking either. */
 async function askPicture(env, { type, data, prompt, maxTokens }) {
   const budget = await aiBudget(env);
   if (!budget.allowed) throw new Error('The daily AI budget is used up');
@@ -3353,7 +3353,7 @@ async function handleSlipPicture(request, env) {
     String(body.image || '').match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+=*)$/) || [];
   if (!data) return json({ error: 'Send a JPEG, PNG or WebP picture.' }, 400);
   try {
-    const reply = await askPicture(env, { type, data, prompt: PICKS_PROMPT, maxTokens: 1500 });
+    const reply = await askPicture(env, { type, data, prompt: PICKS_PROMPT, maxTokens: 480 });
     return json(readPicksReply(reply));
   } catch (error) {
     logError('Slip picture failed:', error);
@@ -3383,7 +3383,7 @@ async function readSlipPicture(env, url) {
   const bytes = Buffer.from(await res.arrayBuffer());
   if (bytes.length > PICTURE_LIMIT) return null;
   const data = bytes.toString('base64');
-  const reply = await askPicture(env, { type, data, prompt: PICTURE_PROMPT, maxTokens: 600 });
+  const reply = await askPicture(env, { type, data, prompt: PICTURE_PROMPT, maxTokens: 240 });
   return readSlipReply(reply);
 }
 

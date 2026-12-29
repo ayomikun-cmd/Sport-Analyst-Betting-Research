@@ -260,10 +260,14 @@ export function pricesAgree(theirs, ours) {
 
 /* ------------------------------------------------- reading a slip picture */
 
-export const PICKS_PROMPT = `This is part of a screenshot of a sports betting slip. Copy every complete selection on it, exactly as printed. Do not guess, translate or correct anything. Skip a selection that is cut off at the top or bottom edge.
-Reply with JSON only:
-{"picks": [{"home": "first team", "away": "second team", "date": "DD/MM HH:MM or null", "market": "name of the bet, with its line if printed, or null", "pick": "what was chosen, with its line if printed", "odds": number or null}], "total": the slip's Total Odds as a number or null, "count": the number of selections the slip says it has or null}
-If it shows no betting slip, reply {"picks": []}.`;
+/* One short line a pick, not JSON: Groq's free plan allows 1,000 tokens of answer
+ * a minute, and JSON spends most of them on repeating the field names. */
+export const PICKS_PROMPT = `This is part of a screenshot of a sports betting slip. Copy every complete selection on it, exactly as printed. Do not guess, translate or correct anything. Skip a selection cut off at the top or bottom edge.
+Reply with one line per selection and nothing else, in this form:
+first team | second team | DD/MM HH:MM | name of the bet with its line | what was chosen with its line | odds
+Write - for anything not printed. If the slip prints its Total Odds or how many selections it has, add a last line:
+TOTAL | total odds or - | number of selections or -
+If the picture shows no betting slip, reply NONE.`;
 
 const MAX_PICTURE_PICKS = 30;
 const number = (value) => {
@@ -288,23 +292,31 @@ export function pictureKickoff(text, now = Date.now()) {
  * whatever the picture or the model says. */
 export function readPicksReply(reply, now = Date.now()) {
   const text = String(reply || '').replace(/<think>[\s\S]*?<\/think>/g, '');
-  const block = text.match(/\{[\s\S]*\}/)?.[0];
-  if (!block) throw new Error('The picture reader sent no answer');
-  const data = JSON.parse(block);
-  const short = (value, length) =>
-    typeof value === 'string' || typeof value === 'number' ? String(value).trim().slice(0, length) : '';
-  const legs = (Array.isArray(data.picks) ? data.picks : [])
+  const rows = text
+    .split('\n')
+    .map((line) => line.replace(/^[\s`|*-]+(?=[^\s|])|[\s`|]+$/g, '').split(/\s*\|\s*/))
+    .filter((cells) => cells.length >= 3);
+  if (!rows.length && !/\bNONE\b/i.test(text)) throw new Error('The picture reader sent no answer');
+  const printed = (value, length = 80) => {
+    const cell = String(value ?? '').trim();
+    return cell === '-' ? '' : cell.slice(0, length);
+  };
+  const isTotal = (cells) => /^total$/i.test(cells[0]);
+  const legs = rows
+    // An answer cut short by its limit ends in half a line, which is dropped.
+    .filter((cells) => !isTotal(cells) && cells.length === 6)
     .slice(0, MAX_PICTURE_PICKS)
-    .map((row) => ({
-      home: short(row?.home, 60),
-      away: short(row?.away, 60),
-      kickoff: pictureKickoff(row?.date, now),
-      market: short(row?.market, 80),
-      selection: short(row?.pick, 80),
-      odds: number(row?.odds),
+    .map(([home, away, date, market, pick, odds]) => ({
+      home: printed(home, 60),
+      away: printed(away, 60),
+      kickoff: pictureKickoff(date, now),
+      market: printed(market),
+      selection: printed(pick),
+      odds: number(odds),
     }))
     .filter((leg) => leg.home && leg.away && leg.selection);
-  return { legs, total: number(data.total), count: number(data.count) };
+  const last = rows.find(isTotal) || [];
+  return { legs, total: number(last[1]), count: number(last[2]) };
 }
 
 /** Picks sent back for conversion, cleaned again: they come from the browser. */
