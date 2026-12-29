@@ -1,17 +1,16 @@
 #!/usr/bin/env node
 /**
  * Adds builder slips whose SportyBet codes were minted outside the live worker
- * to the builder's track-record ledger. It runs in a Vercel production build,
- * where the Upstash keys exist, and once per code: a marker in the database
- * stops later builds from writing the same slip twice. Games that have already
- * kicked off are left out, as the ledger never logs a game after its kickoff.
+ * to the builder's track-record ledger. It is run by hand, not during deploy,
+ * and only adds new codes: a marker in the database stops later runs from
+ * writing the same slip twice, and the script never removes or rewrites rows
+ * already in the ledger. Games that have already kicked off are left out, as
+ * the ledger never logs a game after its kickoff.
  *
- * The Vercel build host cannot read SportyBet's market trees, so slip-prices
- * and fixture context are prepared from a machine that can (see
- * slip-history-prep.json). Without that file the code is read from the share
- * page and the book's own probability is used.
+ * slip-history.json keeps the record of the codes. Slip prices and fixture
+ * context can be prepared ahead of time in slip-history-prep.json; without it
+ * the code is read from the share page and the book's own probability is used.
  *
- *   VERCEL_ENV=production node scripts/import-slip-history.mjs
  *   IMPORT_SLIPS=1 node --env-file=.env scripts/import-slip-history.mjs
  */
 import { readFile } from 'node:fs/promises';
@@ -32,8 +31,6 @@ const SHARE_HEADERS = {
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
 };
 const MARK_KEY = 'sport-analyst:ledger:imported';
-const LOG_KEY = 'sport-analyst:ledger:log:';
-const DAYS_KEY = 'sport-analyst:ledger:days';
 const CODE_SHAPE = /^[A-Za-z0-9-]{4,24}$/;
 const LOOKUPS = 6;
 // Version 2 keeps the de-vigged price and fixture context, not just the odds.
@@ -191,21 +188,6 @@ export async function collectFromSporty(code, item) {
   };
 }
 
-/** Removes an earlier import of the same code from the day logs it was added
- * to, so a corrected entry does not leave the old rows in the track record. */
-async function dropEarlierImport(store, code) {
-  const days = await store.members(DAYS_KEY);
-  for (const day of days) {
-    const key = `${LOG_KEY}${day}`;
-    const entries = await store.list(key);
-    const kept = entries.filter((entry) => entry.code !== code);
-    if (kept.length === entries.length) continue;
-    await store.remove(key);
-    for (const entry of kept) await store.append(key, entry);
-    log(`${code}: replaced the earlier ${day} entry`);
-  }
-}
-
 export async function importCode(ledger, store, item, prepared = null) {
   const code = String(item?.code || '').toUpperCase();
   if (!CODE_SHAPE.test(code)) {
@@ -214,11 +196,10 @@ export async function importCode(ledger, store, item, prepared = null) {
   }
   const markKey = `${MARK_KEY}:${code}`;
   const marker = await store.getJson(markKey);
-  if (marker?.version >= IMPORT_VERSION) {
+  if (marker) {
     log(`${code} is already in the ledger`);
     return;
   }
-  if (marker) await dropEarlierImport(store, code);
 
   const source = prepared?.[code]?.picks?.length ? prepared[code] : await collectFromSporty(code, item);
   const now = Date.now();
