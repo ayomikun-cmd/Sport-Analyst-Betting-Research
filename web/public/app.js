@@ -1,13 +1,6 @@
 /* Sport Analyst — client */
 
 import {
-  exportRecordPayload,
-  mergeRecords,
-  normalizeRecords,
-  parseRecordExport,
-  recordMetrics,
-} from './record-store.js';
-import {
   askConversationTitle,
   askHistory,
   parseAskConversations,
@@ -149,33 +142,6 @@ function eventDay(event) {
   return Number.isNaN(at.getTime()) ? null : dateKey(at);
 }
 
-const RECORD_KEY = 'sport-analyst.record.v1';
-let recordLoadIssue = '';
-let recordIssueNotified = false;
-const STOP = new Set([
-  'to',
-  'win',
-  'wins',
-  'the',
-  'fc',
-  'vs',
-  'v',
-  'at',
-  'and',
-  'or',
-  'over',
-  'under',
-  'match',
-  'bet',
-  'both',
-  'teams',
-  'score',
-  'goals',
-  'draw',
-  'home',
-  'away',
-]);
-
 /* ------------------------------------------------------------- formatting */
 
 const money = (n) => `₦${Number(n || 0).toLocaleString('en-NG', { maximumFractionDigits: 0 })}`;
@@ -283,16 +249,6 @@ function isSoon(iso) {
   return diff > 0 && diff < 3 * 3600 * 1000;
 }
 
-function tokens(text) {
-  return String(text || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length > 2 && !STOP.has(t));
-}
-
 let toastTimer;
 function toast(message) {
   const el = $('#toast');
@@ -340,7 +296,6 @@ async function boot() {
     setStatus('down', 'offline');
   }
   loadFeed(state.sport);
-  renderRecord();
   restoreAskConversations();
   bind();
   observeReveals();
@@ -513,18 +468,17 @@ function fixtureCard(event, index) {
 
   const odds = sides
     .map((side) => {
-      const team = side === 'home' ? event.home.name : side === 'away' ? event.away.name : 'Draw';
       const pick = market ? market.best[side] : null;
       if (!pick) {
         return `<div class="odd missing"><span class="odd-label">${side === 'draw' ? 'X' : side === 'home' ? '1' : '2'}</span><span class="odd-price">—</span><span class="odd-fair">no price</span></div>`;
       }
       const fair = market.consensus[side];
       const highlight = !single && pick.price === Math.max(...sides.map((s) => market.best[s]?.price || 0));
-      return `<button class="odd${highlight ? ' best' : ''}" title="Bookmaker price; percentage is de-vigged market probability, not a forecast" data-add="1" data-team="${escapeHtml(team)}" data-side="${side}" data-price="${pick.price}">
+      return `<div class="odd${highlight ? ' best' : ''}">
       <span class="odd-label">${side === 'home' ? '1' : side === 'draw' ? 'X' : '2'}</span>
       <span class="odd-price">${price(pick.price)}</span>
-      <span class="odd-fair">${pct(fair)} market</span>
-    </button>`;
+      <span class="odd-fair">${pct(fair)} chance</span>
+    </div>`;
     })
     .join('');
   const snapshot = event.oddsUpdated || state.updated || '';
@@ -822,28 +776,6 @@ function announceCode(build) {
 document.addEventListener('click', (event) => {
   const button = event.target.closest('[data-plan-code]');
   if (button) document.dispatchEvent(new CustomEvent('sa:plan-code', { detail: { code: button.dataset.planCode } }));
-});
-
-document.addEventListener('sa:add-bet', ({ detail }) => {
-  const rows = loadRecord();
-  if (recordLoadIssue) return toast(recordLoadIssue);
-  if (rows.some((row) => row.code === detail.code)) return toast('That bet is already in My record');
-  rows.unshift({
-    id: crypto.randomUUID(),
-    slip: detail.slip,
-    odds: detail.odds,
-    stake: detail.stake,
-    status: 'open',
-    date: new Date().toISOString(),
-    code: detail.code,
-  });
-  try {
-    saveRecord(rows);
-  } catch (error) {
-    return toast(error.message);
-  }
-  renderRecord();
-  toast('Added to My record');
 });
 
 function rememberCode(code) {
@@ -1400,366 +1332,6 @@ async function runAsk(question, context = {}) {
   }
 }
 
-/* ------------------------------------------------------------- slip lab */
-
-function switchTab(name) {
-  $$('#lab-tabs .tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
-  for (const pane of ['audit', 'convert', 'stake']) $(`#pane-${pane}`).hidden = pane !== name;
-  const out = $('#lab-out');
-  out.className = 'panel empty-state';
-  out.textContent =
-    name === 'audit'
-      ? 'Paste a slip to see combined odds, implied probability and which leg carries the risk.'
-      : name === 'convert'
-        ? 'Paste typed legs to calculate the combined odds. This does not create a bookmaker code.'
-        : 'Enter your own probability and the price on offer to get fair value and a Kelly stake.';
-}
-
-function matchEvent(selection) {
-  const wanted = tokens(selection);
-  if (!wanted.length) return null;
-  let best = null;
-  for (const event of state.events) {
-    const home = tokens(event.home.name);
-    const away = tokens(event.away.name);
-    const hitHome = home.some((t) => wanted.includes(t));
-    const hitAway = away.some((t) => wanted.includes(t));
-    const hitDraw = /draw/i.test(selection) && event.hasDraw;
-    if (!hitHome && !hitAway && !hitDraw) continue;
-    const side = hitDraw && !hitHome && !hitAway ? 'draw' : hitHome ? 'home' : 'away';
-    best = { event, side };
-    if (hitHome || hitAway) break;
-  }
-  return best;
-}
-
-function riskOf(edge) {
-  if (edge === null) return { level: '', note: 'Not in the current feed, so it cannot be priced against the market.' };
-  if (edge >= -0.02) return { level: 'risk-ok', note: `Fair value: ${(edge * 100).toFixed(1)}%.` };
-  if (edge >= -0.08) return { level: 'risk-mid', note: `Slightly priced in: ${(edge * 100).toFixed(1)}%.` };
-  return { level: 'risk-high', note: `Carrying the risk: ${(edge * 100).toFixed(1)}%.` };
-}
-
-async function runAudit() {
-  const text = $('#audit-input').value.trim();
-  if (!text) return toast('Paste at least one leg');
-  const out = $('#lab-out');
-  out.className = 'panel';
-  out.innerHTML = '<div class="skeleton" style="height:180px"></div>';
-  try {
-    const data = await api('/api/convert', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text }),
-    });
-    const legs = data.legs.map((leg) => {
-      const match = matchEvent(leg.selection);
-      const market = match?.event?.market;
-      const lineShop = Boolean(market && market.lineShop);
-      const edge = lineShop ? leg.odds * market.consensus[match.side] - 1 : null;
-      return { ...leg, match, edge, lineShop, risk: riskOf(edge) };
-    });
-    const priced = legs.filter((l) => l.edge !== null);
-    const worst = priced.slice().sort((a, b) => a.edge - b.edge)[0];
-    const cut =
-      worst && worst.edge < -0.06 && legs.length > 1 ? { leg: worst, combined: data.combined / worst.odds } : null;
-
-    out.innerHTML = `
-      <div class="verdict"><b>${price(data.combined)}</b><span>combined · implied ${pct(data.impliedProb)}</span></div>
-      <div class="stat-row" style="margin:12px 0 4px">
-        <div><b>${legs.length}</b><span>legs</span></div>
-        <div><b>${priced.length}</b><span>priced</span></div>
-        <div><b>${data.errors.length}</b><span>ignored</span></div>
-      </div>
-      ${legs.some((l) => l.match && !l.lineShop) ? '<div class="warn-line"><b>No line-shop.</b><span>Some legs sit in a market with one price only, so there is no second price to compare and no edge is shown.</span></div>' : ''}
-      <div class="legs">
-        ${legs
-          .map(
-            (leg) => `<div class="leg ${leg.risk.level}">
-          <span>${escapeHtml(leg.selection)}</span>
-          <span class="leg-price">${price(leg.odds)}</span>
-          <span class="tag${leg.match && !leg.lineShop ? ' warn' : ''}">${leg.edge === null ? (leg.match ? 'single book' : 'unpriced') : `${(leg.edge * 100).toFixed(1)}%`}</span>
-          <span class="leg-note">${escapeHtml(
-            leg.match
-              ? `${leg.match.event.home.name} v ${leg.match.event.away.name} · ${leg.lineShop ? leg.risk.note : 'one price only, so no edge can be measured.'}`
-              : leg.risk.note,
-          )}</span>
-        </div>`,
-          )
-          .join('')}
-      </div>
-      ${cut ? `<p class="hint">Trim the weakest leg (<strong>${escapeHtml(cut.leg.selection)}</strong>) and the slip pays <strong>${price(cut.combined)}</strong>.</p>` : ''}
-      ${data.errors.length ? `<p class="hint" style="margin-top:8px">${data.errors.map(escapeHtml).join('<br />')}</p>` : ''}
-      <p class="hint" style="margin-top:10px">${escapeHtml(data.note)}</p>`;
-  } catch (error) {
-    out.className = 'panel empty-state';
-    out.textContent = `Audit failed: ${error.message}`;
-  }
-}
-
-async function runConvert() {
-  const text = $('#convert-input').value.trim();
-  if (!text) return toast('Paste at least one leg');
-  const out = $('#lab-out');
-  out.className = 'panel';
-  out.innerHTML = '<div class="skeleton" style="height:140px"></div>';
-  try {
-    const data = await api('/api/convert', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text }),
-    });
-    out.innerHTML = `
-      <p class="label" style="margin:0 0 6px">manual slip odds</p>
-      <div class="verdict"><b>${price(data.combined)}</b><span>equivalent decimal odds · implied ${pct(data.impliedProb)}</span></div>
-      <div class="legs">
-        ${data.legs.map((leg) => `<div class="leg"><span>${escapeHtml(leg.selection)}</span><span class="leg-price">${price(leg.odds)}</span><span class="tag">${price(leg.odds)}</span></div>`).join('')}
-      </div>
-      ${data.errors.length ? `<p class="hint">${data.errors.map(escapeHtml).join('<br />')}</p>` : ''}
-      <p class="hint" style="margin-top:10px">${escapeHtml(data.note)}</p>`;
-  } catch (error) {
-    out.className = 'panel empty-state';
-    out.textContent = `Conversion failed: ${error.message}`;
-  }
-}
-
-function runStake() {
-  const p = Number($('#stake-prob').value) / 100;
-  const odds = Number($('#stake-odds').value);
-  const bank = Number($('#stake-bank').value);
-  const fraction = Number($('#stake-fraction').value);
-  const out = $('#lab-out');
-  out.className = 'panel';
-
-  if (!(p > 0 && p < 1) || !(odds > 1) || !(bank > 0)) {
-    out.innerHTML =
-      '<p class="empty-state">Enter a probability between 1 and 99, a price above 1.00 and a bankroll.</p>';
-    return;
-  }
-  const b = odds - 1;
-  const ev = p * b - (1 - p);
-  const kelly = ev / b;
-  const stake = Math.max(0, kelly * fraction * bank);
-
-  out.innerHTML = `
-    <div class="verdict"><b>${ev >= 0 ? '+' : ''}${(ev * 100).toFixed(1)}%</b><span>expected value per ₦1 staked</span></div>
-    <div class="stat-row" style="margin:12px 0 4px">
-      <div><b>${pct(p * odds - 1)}</b><span>edge at this price</span></div>
-      <div><b>${(kelly * 100).toFixed(1)}%</b><span>full kelly</span></div>
-      <div><b>${money(stake)}</b><span>${fraction === 1 ? 'full' : fraction === 0.5 ? 'half' : 'quarter'} kelly stake</span></div>
-    </div>
-    <p class="hint" style="margin-top:10px">${
-      ev <= 0
-        ? 'At your own probability this price is negative value. The maths says pass.'
-        : 'Kelly assumes your probability is right — the number most likely to be wrong. Cap the stake.'
-    }</p>`;
-}
-
-function addToSlip(team, side, odds) {
-  const area = $('#audit-input');
-  const label = side === 'draw' ? 'Draw' : `${team} to win`;
-  const line = `${label} ${price(odds)}`;
-  area.value = area.value.trim() ? `${area.value.trim()}\n${line}` : line;
-  switchTab('audit');
-  toast(`${label} added to the slip`);
-}
-
-/* --------------------------------------------------------------- record */
-
-function loadRecord() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(RECORD_KEY) || '[]');
-    const result = normalizeRecords(raw);
-    recordLoadIssue = '';
-    if (result.skipped && !recordIssueNotified) {
-      toast(`${result.skipped} invalid or duplicate record(s) were skipped. Export a backup before editing.`);
-      recordIssueNotified = true;
-    }
-    return result.records;
-  } catch {
-    recordLoadIssue = 'Saved records could not be read. Import a valid backup before adding or editing records.';
-    if (!recordIssueNotified) {
-      toast(recordLoadIssue);
-      recordIssueNotified = true;
-    }
-    return [];
-  }
-}
-
-function saveRecord(rows) {
-  if (recordLoadIssue) throw new Error(recordLoadIssue);
-  const result = normalizeRecords(rows);
-  if (result.skipped) throw new Error('The record update contained invalid entries and was not saved.');
-  localStorage.setItem(RECORD_KEY, JSON.stringify(result.records));
-  document.dispatchEvent(new CustomEvent('sa:record'));
-}
-
-function renderRecord() {
-  const rows = loadRecord();
-  const metrics = recordMetrics(rows);
-
-  $('#record-stats').innerHTML = `
-    <div><b>${money(metrics.totalStaked)}</b><span>total staked</span></div>
-    <div><b style="color:${metrics.profit >= 0 ? 'var(--good)' : 'var(--red-bright)'}">${metrics.profit >= 0 ? '+' : ''}${money(metrics.profit)}</b><span>${metrics.roi.toFixed(1)}% settled ROI</span></div>
-    <div><b>${metrics.won} / ${metrics.settled}</b><span>won / settled</span></div>`;
-
-  const notice = $('#record-notice');
-  if (notice) {
-    notice.textContent = recordLoadIssue;
-    notice.hidden = !recordLoadIssue;
-  }
-  const actionsDisabled = Boolean(recordLoadIssue);
-  $('#record-actions')
-    .querySelectorAll('button, input')
-    .forEach((control) => {
-      control.disabled = actionsDisabled && control.id !== 'record-import-button' && control.id !== 'record-import';
-    });
-
-  $('#log-body').innerHTML = rows.length
-    ? `<div class="table-scroll"><table class="log">
-        <thead><tr><th>Slip</th><th class="num">Odds</th><th class="num">Stake</th><th>Status</th><th></th></tr></thead>
-        <tbody>
-          ${rows
-            .map(
-              (r) => `<tr>
-            <td>${escapeHtml(r.slip)}${r.code ? `<br /><span class="hint">${escapeHtml(r.code)}</span>` : ''}</td>
-            <td class="num">${price(r.odds)}</td>
-            <td class="num">${money(r.stake)}</td>
-            <td><span class="pill ${r.status}">${r.status}</span></td>
-            <td style="text-align:right">
-              ${r.code && r.status === 'open' ? `<button class="mini" data-check="${escapeHtml(r.id)}" aria-label="Check ${escapeHtml(r.slip)} result on SportyBet">check</button>` : ''}
-              ${['won', 'lost', 'push'].map((s) => `<button class="mini" data-settle="${escapeHtml(r.id)}" data-status="${s}" aria-label="Set ${escapeHtml(r.slip)} as ${s}">${s}</button>`).join('')}
-              <button class="mini" data-del="${escapeHtml(r.id)}" aria-label="Delete ${escapeHtml(r.slip)}">×</button>
-            </td>
-          </tr>`,
-            )
-            .join('')}
-        </tbody>
-      </table></div>`
-    : '<p class="empty-state">No bets logged. Every settled bet here is one you can check later.</p>';
-}
-
-function addBet(event) {
-  event.preventDefault();
-  const slip = $('#log-slip').value.trim();
-  const odds = Number($('#log-odds').value);
-  const stake = Number($('#log-stake').value);
-  if (!slip || slip.length > 500) return toast('Add a slip description up to 500 characters');
-  if (!Number.isFinite(odds) || !(odds > 1) || odds > 1_000_000_000)
-    return toast('Odds must be above 1.00 and no more than 1,000,000,000');
-  if (!Number.isFinite(stake) || !(stake > 0) || stake > 1_000_000_000_000)
-    return toast('Stake must be a positive, finite NGN amount');
-
-  const rows = loadRecord();
-  if (recordLoadIssue) return toast(recordLoadIssue);
-  const rawCode = $('#log-code')?.value.trim() || '';
-  const code = rawCode ? (rawCode.match(/shareCode=([A-Za-z0-9-]+)/i)?.[1] || rawCode).toUpperCase() : '';
-  if (code && !/^[A-Z0-9-]{4,24}$/.test(code)) return toast('That booking code does not look right');
-  rows.unshift({
-    id: crypto.randomUUID(),
-    slip,
-    odds,
-    stake,
-    status: $('#log-status').value,
-    date: new Date().toISOString(),
-    ...(code ? { code } : {}),
-  });
-  try {
-    saveRecord(rows);
-  } catch (error) {
-    return toast(error.message);
-  }
-  $('#log-slip').value = '';
-  if ($('#log-code')) $('#log-code').value = '';
-  $('#log-odds').value = '';
-  $('#log-stake').value = '';
-  renderRecord();
-  toast('Bet logged');
-}
-
-// Settles open bets from the results SportyBet reports on their codes.
-async function checkResults(ids = null) {
-  const rows = loadRecord();
-  if (recordLoadIssue) return toast(recordLoadIssue);
-  const due = rows.filter((r) => r.code && r.status === 'open' && (!ids || ids.includes(r.id)));
-  if (!due.length) return toast('No open bets with a SportyBet code to check');
-  const updates = new Map();
-  const notes = [];
-  for (const row of due) {
-    try {
-      const data = await api('/api/settle', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ code: row.code }),
-      });
-      if (['won', 'lost', 'push'].includes(data.status)) {
-        // Void legs pay at 1.00, so a winner with voids pays the reduced odds.
-        const odds = data.status === 'won' && data.voids && data.settledOdds > 1 ? data.settledOdds : row.odds;
-        updates.set(row.id, { status: data.status, odds });
-        notes.push(`${row.code}: ${data.status}${odds !== row.odds ? ` at ${price(odds)} (void legs)` : ''}`);
-      } else if (data.status === 'manual') {
-        notes.push(`${row.code}: a half-won or half-lost leg, settle by hand`);
-      } else {
-        notes.push(`${row.code}: ${data.pending} leg(s) still to play`);
-      }
-    } catch (error) {
-      notes.push(`${row.code}: ${error.message}`);
-    }
-  }
-  if (updates.size) {
-    try {
-      saveRecord(loadRecord().map((r) => (updates.has(r.id) ? { ...r, ...updates.get(r.id) } : r)));
-    } catch (error) {
-      return toast(error.message);
-    }
-    renderRecord();
-  }
-  toast(notes.join(' · '));
-}
-
-function settle(id, status) {
-  if (!['won', 'lost', 'push'].includes(status)) return;
-  try {
-    saveRecord(loadRecord().map((r) => (r.id === id ? { ...r, status } : r)));
-  } catch (error) {
-    return toast(error.message);
-  }
-  renderRecord();
-}
-
-function downloadRecord() {
-  const records = loadRecord();
-  if (recordLoadIssue) return toast(recordLoadIssue);
-  const payload = exportRecordPayload(records);
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `sport-analyst-record-${dateKey(new Date())}.json`;
-  link.click();
-  URL.revokeObjectURL(url);
-  toast(`${records.length} record(s) exported`);
-}
-
-async function importRecord(file) {
-  if (!file) return;
-  if (file.size > 2_000_000) return toast('Backup files must be smaller than 2 MB');
-  try {
-    const imported = parseRecordExport(await file.text());
-    const current = recordLoadIssue ? [] : loadRecord();
-    const merged = mergeRecords(current, imported.records);
-    localStorage.setItem(RECORD_KEY, JSON.stringify(merged.records));
-    recordLoadIssue = '';
-    recordIssueNotified = false;
-    renderRecord();
-    const newCount = merged.records.length - current.length;
-    const skipped = imported.skipped + imported.records.length - newCount;
-    toast(`${newCount} new record(s) imported; ${skipped} invalid or duplicate row(s) skipped`);
-  } catch (error) {
-    toast(error.message || 'The record backup could not be imported');
-  }
-}
-
 /* ---------------------------------------------------------------- events */
 
 function bind() {
@@ -1854,8 +1426,6 @@ function bind() {
   $('#board').addEventListener('click', (event) => {
     const retry = event.target.closest('[data-retry-feed]');
     if (retry) return loadFeed(state.sport);
-    const add = event.target.closest('[data-add]');
-    if (add) return addToSlip(add.dataset.team, add.dataset.side, Number(add.dataset.price));
     const askAboutEvent = event.target.closest('[data-ask-event]');
     if (askAboutEvent) {
       const fixture = state.events.find((row) => row.id === askAboutEvent.dataset.askEvent);
@@ -2131,45 +1701,6 @@ function bind() {
     renderAskThread();
   });
 
-  $('#lab-tabs').addEventListener('click', (event) => {
-    const tab = event.target.closest('[data-tab]');
-    if (tab) switchTab(tab.dataset.tab);
-  });
-
-  $('#audit-run').addEventListener('click', runAudit);
-  $('#audit-clear').addEventListener('click', () => {
-    $('#audit-input').value = '';
-    switchTab('audit');
-  });
-  $('#convert-run').addEventListener('click', runConvert);
-  $('#stake-run').addEventListener('click', runStake);
-
-  $('#log-form').addEventListener('submit', addBet);
-  $('#record-export').addEventListener('click', downloadRecord);
-  $('#record-import-button').addEventListener('click', () => $('#record-import').click());
-  $('#record-import').addEventListener('change', (event) => {
-    const file = event.target.files?.[0];
-    importRecord(file).finally(() => {
-      event.target.value = '';
-    });
-  });
-  $('#record-check')?.addEventListener('click', () => checkResults());
-  $('#log-body').addEventListener('click', (event) => {
-    const checkButton = event.target.closest('[data-check]');
-    if (checkButton) return checkResults([checkButton.dataset.check]);
-    const settleButton = event.target.closest('[data-settle]');
-    if (settleButton) return settle(settleButton.dataset.settle, settleButton.dataset.status);
-    const del = event.target.closest('[data-del]');
-    if (del) {
-      try {
-        saveRecord(loadRecord().filter((r) => r.id !== del.dataset.del));
-        renderRecord();
-      } catch (error) {
-        toast(error.message);
-      }
-    }
-  });
-
   $('#nav').addEventListener('click', (event) => {
     const link = event.target.closest('a');
     if (!link) return;
@@ -2191,7 +1722,6 @@ function bind() {
     ['scan', '#scan'],
     ['feed', '#feed'],
     ['live', '#live'],
-    ['record', '#record'],
     ['tipsters', '#tipsters'],
   ].map(([id, navTarget]) => ({ element: document.getElementById(id), navTarget }));
   const observer = new IntersectionObserver(
@@ -2211,43 +1741,7 @@ function bind() {
   trackScroll();
 }
 
-/* --------------------------------------------------------------- ledger */
-
-/** Whether settled results are changing the order picks are tried in. */
-function learningHtml(rows) {
-  if (!rows?.length) return '';
-  const moved = rows.filter((row) => row.points);
-  const text = moved.length
-    ? `Results are changing the picks: ${moved.map((row) => `${escapeHtml(row.key)} ${row.points > 0 ? 'moved up' : 'moved down'} after ${row.matches} matches`).join(', ')}.`
-    : 'Results are not changing the picks yet. A bet type needs 100 settled matches and a gap from its price that is too big to be luck, and none has both.';
-  return `<p class="hint">${text}</p>`;
-}
-
-function ledgerHtml(data, learning) {
-  const { slips, legs, picked } = data;
-  const ratio = (n) => (n === null || n === undefined ? '—' : pct(n));
-  const num = (n, places = 3) => (n === null || n === undefined ? '—' : Number(n).toFixed(places));
-  const stats = `<div class="stat-row">
-      <div><b>${slips.logged}</b><span>Slips logged</span></div>
-      <div><b>${slips.settled ? `${slips.won}/${slips.settled}` : '—'}</b><span>Slips won</span></div>
-      <div><b>${picked?.legs ? `${picked.won}/${picked.legs}` : '—'}</b><span>Picked legs won</span></div>
-      <div><b>${legs.logged ?? 0}</b><span>Options logged</span></div>
-      <div><b>${ratio(legs.averageFair)} → ${ratio(legs.hitRate)}</b><span>Fair chance → actual</span></div>
-      <div><b>${num(legs.brier)}</b><span>Brier (fair) · implied ${num(legs.brierImplied)}</span></div>
-    </div>`;
-  const rows = legs.calibration
-    .map(
-      (row) =>
-        `<tr><td>${escapeHtml(row.range)}</td><td class="num">${row.legs}</td><td class="num">${pct(row.expected)}</td><td class="num">${pct(row.actual)}</td></tr>`,
-    )
-    .join('');
-  const table = rows
-    ? `<div class="table-scroll"><table class="log"><thead><tr><th>Fair chance</th><th class="num">Options</th><th class="num">Expected</th><th class="num">Actual</th></tr></thead><tbody>${rows}</tbody></table></div>`
-    : '';
-  const pending = legs.pending ? ` ${legs.pending} option(s) still waiting for results.` : '';
-  const form = legs.logged ? ` Form and head-to-head found for ${legs.withForm ?? 0} of ${legs.logged}.` : '';
-  return `${stats}${table}<p class="hint">${escapeHtml(data.note)}${pending}${form}</p>${learningHtml(learning)}`;
-}
+/* --------------------------------------------------------- shared slips */
 
 /** A shared link opens the exact priced snapshot that was shared, read-only:
  * no editor, no minting, no re-pricing, so the numbers cannot drift from what
@@ -2280,31 +1774,6 @@ async function loadSharedSlip() {
   }
 }
 
-function initLedger() {
-  const body = $('#ledger-body');
-  if (!body) return;
-  let loaded = false;
-  const load = async () => {
-    if (loaded) return;
-    loaded = true;
-    try {
-      const [record, markets] = await Promise.all([api('/api/ledger'), api('/api/ledger/markets').catch(() => null)]);
-      body.innerHTML = ledgerHtml(record, markets?.learning);
-    } catch (error) {
-      body.innerHTML = `<p class="hint">${escapeHtml(error.message)}</p>`;
-    }
-  };
-  if (!('IntersectionObserver' in window)) return load();
-  const observer = new IntersectionObserver((entries) => {
-    if (entries.some((entry) => entry.isIntersecting)) {
-      observer.disconnect();
-      load();
-    }
-  });
-  observer.observe(body);
-}
-
 state.day = dateKey(new Date());
 boot();
-initLedger();
 loadSharedSlip();

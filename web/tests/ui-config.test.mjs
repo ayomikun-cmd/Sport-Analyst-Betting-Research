@@ -2,13 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import worker from '../worker.js';
-import {
-  exportRecordPayload,
-  mergeRecords,
-  normalizeRecords,
-  parseRecordExport,
-  recordMetrics,
-} from '../public/record-store.js';
+import { normalizeRecords } from '../public/record-store.js';
 
 test('Groq model defaults are consistent', async () => {
   const [envExample, setKey, worker, proxy] = await Promise.all([
@@ -111,65 +105,25 @@ test('public conversion fails closed when its configured limiter is unavailable'
   }
 });
 
-test('record validation skips malformed and duplicate rows', () => {
-  const valid = {
-    id: 'one',
-    slip: 'Home win',
-    odds: 2,
-    stake: 100,
-    status: 'open',
-    date: '2026-01-01T10:00:00Z',
-  };
-  const result = normalizeRecords([
-    valid,
-    valid,
-    { ...valid, id: 'bad-odds', odds: Infinity },
-    { ...valid, id: 'bad-status', status: 'pending' },
-  ]);
-
-  assert.deepEqual(
-    result.records.map((row) => row.id),
-    ['one'],
-  );
-  assert.equal(result.skipped, 3);
+test('saved bets drop malformed and repeated rows', () => {
+  const valid = { id: 'one', slip: 'Slip', odds: 2_500_000, stake: 100, status: 'open', date: '2026-01-01T10:00:00Z' };
+  const rows = [valid, valid, { ...valid, id: 'b', odds: Infinity }, { ...valid, id: 'c', status: 'pending' }, null];
+  assert.deepEqual(normalizeRecords(rows), [{ ...valid, date: '2026-01-01T10:00:00.000Z' }]);
+  assert.deepEqual(normalizeRecords('broken'), []);
 });
 
-test('record import merges by id without replacing existing entries', () => {
-  const current = [
-    {
-      id: 'same',
-      slip: 'Existing slip',
-      odds: 2,
-      stake: 100,
-      status: 'open',
-      date: '2026-01-01T10:00:00Z',
-    },
-  ];
-  const incoming = [
-    { ...current[0], slip: 'Changed by imported file' },
-    { ...current[0], id: 'new', slip: 'Imported slip' },
-  ];
-  const payload = exportRecordPayload(incoming, '2026-01-02T00:00:00Z');
-  const imported = parseRecordExport(JSON.stringify(payload));
-  const merged = mergeRecords(current, imported.records);
-
-  assert.equal(merged.records.length, 2);
-  assert.equal(merged.records.find((row) => row.id === 'same').slip, 'Existing slip');
-  assert.equal(merged.skipped, 1);
-});
-
-test('settled ROI excludes open stakes while total staked includes them', () => {
-  const rows = [
-    { id: 'open', slip: 'Open', odds: 2, stake: 100, status: 'open', date: '2026-01-01T00:00:00Z' },
-    { id: 'won', slip: 'Won', odds: 3, stake: 100, status: 'won', date: '2026-01-02T00:00:00Z' },
-    { id: 'lost', slip: 'Lost', odds: 2, stake: 50, status: 'lost', date: '2026-01-03T00:00:00Z' },
-  ];
-  const metrics = recordMetrics(rows);
-
-  assert.equal(metrics.totalStaked, 250);
-  assert.equal(metrics.settledStaked, 150);
-  assert.equal(metrics.profit, 150);
-  assert.equal(metrics.roi, 100);
+test('the page has no removed sections, and every menu link leads somewhere', async () => {
+  const html = await readFile('public/index.html', 'utf8');
+  const ids = new Set([...html.matchAll(/ id="([^"]+)"/g)].map((match) => match[1]));
+  for (const gone of ['lab', 'record', 'methodology', 'ledger']) assert.equal(ids.has(gone), false, gone);
+  for (const [, target] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(ids.has(target), target);
+  // A page script that looks for an element that is gone would stop at that line.
+  for (const file of ['app.js', 'slips-ui.js', 'edit-ui.js', 'feed-ui.js', 'install-ui.js', 'tipsters-ui.js']) {
+    const script = await readFile(`public/${file}`, 'utf8');
+    for (const [, id] of script.matchAll(/\$\('#([a-z-]+)'\)[.\n]/g)) {
+      assert.ok(ids.has(id) || script.includes(`id="${id}"`), `${file} looks for #${id}`);
+    }
+  }
 });
 
 test('configured rate limiters reject with 429 before route work', async () => {

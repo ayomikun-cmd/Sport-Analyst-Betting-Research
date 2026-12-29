@@ -109,7 +109,7 @@ export function newsNames(news, event = '') {
     .join('; ');
 }
 
-/** Money staked since Monday, from the bets in My record. */
+/** Money staked since Monday, from the bets marked as placed. */
 export function spentThisWeek(records, now = new Date()) {
   const monday = new Date(now);
   monday.setHours(0, 0, 0, 0);

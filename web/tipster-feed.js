@@ -114,14 +114,14 @@ const nameKey = (value) =>
  * picture must be on the slip.
  */
 export function sameSlip(seen, slip) {
-  const total = Number(seen?.odds);
-  if (!(total > 1) || !(slip?.odds > 1)) return false;
-  const ratio = slip.odds / total;
-  if (ratio < 0.65 || ratio > 1.55) return false;
-  const teams = (seen.teams || []).map(nameKey).filter((name) => name.length > 2);
-  if (!teams.length) return true;
-  const onSlip = slip.events.map(nameKey);
-  return teams.some((team) => onSlip.some((event) => event.includes(team)));
+  const teams = (seen?.teams || []).map(nameKey).filter((name) => name.length > 2);
+  const onSlip = (slip?.events || []).map(nameKey);
+  const sharesMatch = teams.some((team) => onSlip.some((event) => event.includes(team)));
+  // Once a game has started its price is gone, so only the matches can tell.
+  if (slip?.left < slip?.legs) return sharesMatch;
+  const ratio = slip?.odds / Number(seen?.odds);
+  if (!(ratio >= 0.65 && ratio <= 1.55)) return false;
+  return !teams.length || sharesMatch;
 }
 
 const emptyState = () => ({ sources: {}, posts: [] });

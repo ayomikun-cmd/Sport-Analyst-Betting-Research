@@ -94,7 +94,7 @@ const weekLimit = () => {
   const limit = Number(read(LIMIT_KEY, 0));
   return limit > 0 ? limit : 0;
 };
-const weekSpent = () => spentThisWeek(normalizeRecords(read(RECORD_KEY, [])).records);
+const weekSpent = () => spentThisWeek(normalizeRecords(read(RECORD_KEY, [])));
 
 function renderLimit() {
   const out = $('#plan-limit-status');
@@ -103,8 +103,8 @@ function renderLimit() {
   out.textContent = limit
     ? spent >= limit
       ? `You have used ${naira(spent)} of your ${naira(limit)} for this week. New codes from this planner are off until Monday, or until you change the limit.`
-      : `${naira(spent)} of ${naira(limit)} used this week, going by the bets in My record.`
-    : 'Optional. Counts the bets in My record from Monday to Sunday.';
+      : `${naira(spent)} of ${naira(limit)} used this week, counting the bets you marked as placed.`
+    : 'Optional. Counts the bets you mark as placed, from Monday to Sunday.';
 }
 
 /** Why this stake breaks the weekly limit, or null when it fits. */
@@ -249,11 +249,21 @@ async function bookPlan(index, button) {
 function placed(code) {
   const slip = plan?.slips.find((row) => row.booked?.code === code);
   if (!slip) return;
-  document.dispatchEvent(
-    new CustomEvent('sa:add-bet', {
-      detail: { slip: `${slip.legs}-game slip ${code}`, odds: Math.max(slip.odds, 1.01), stake: plan.stake, code },
-    }),
-  );
+  // Kept in this browser only, to count what has been staked this week.
+  const bets = normalizeRecords(read(RECORD_KEY, []));
+  if (bets.some((row) => row.code === code)) return toast('That bet is already counted');
+  const bet = {
+    id: crypto.randomUUID(),
+    slip: `${slip.legs}-game slip ${code}`,
+    odds: Math.max(slip.odds, 1.01),
+    stake: plan.stake,
+    status: 'open',
+    date: new Date().toISOString(),
+    code,
+  };
+  if (!write(RECORD_KEY, [bet, ...bets])) return toast('This browser is not saving, so the bet was not counted');
+  renderLimit();
+  toast(`${naira(plan.stake)} counted for this week`);
 }
 
 /* ---------------------------------------------------------------- my slips */
@@ -502,7 +512,6 @@ function init() {
 
   document.addEventListener('sa:code', (event) => trackSlip(event.detail?.code));
   document.addEventListener('sa:plan-code', (event) => planForCode(event.detail?.code));
-  document.addEventListener('sa:record', renderLimit);
   document.addEventListener('visibilitychange', () => {
     const last = checkedAt ? Date.parse(checkedAt) : 0;
     if (!document.hidden && Date.now() - last > CHECK_EVERY_MS / 2) checkSlips();
