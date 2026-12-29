@@ -295,7 +295,7 @@ export function createTipsterService({ store, fetchShare, settle, fetchText, fet
   /** Reads a code from SportyBet and dates its first kickoff. */
   async function readPick(code, postedAt, sourceUrl) {
     const data = await fetchShare(code).catch(() => null);
-    const events = Array.isArray(data?.outcomes) ? data.outcomes : [];
+    const events = (Array.isArray(data?.outcomes) ? data.outcomes : []).filter(Boolean);
     if (!events.length) return null;
     const kickoffs = events.map((event) => Number(event.estimateStartTime)).filter(Number.isFinite);
     const firstKickoff = kickoffs.length ? new Date(Math.min(...kickoffs)).toISOString() : null;
@@ -333,7 +333,7 @@ export function createTipsterService({ store, fetchShare, settle, fetchText, fet
       if (pick.firstKickoff && Date.parse(pick.firstKickoff) > now()) continue;
       used += 1;
       const data = await fetchShare(pick.code).catch(() => null);
-      const events = Array.isArray(data?.outcomes) ? data.outcomes : [];
+      const events = (Array.isArray(data?.outcomes) ? data.outcomes : []).filter(Boolean);
       if (!events.length) continue;
       const result = settle(events, data.ticket?.selections || data.ticket?.bets || []);
       if (['won', 'lost', 'push'].includes(result.status)) {

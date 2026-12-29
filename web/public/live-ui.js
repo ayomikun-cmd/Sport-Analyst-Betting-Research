@@ -291,10 +291,14 @@ async function loadSlip(code, { quiet = false } = {}) {
   writeStored(LAST_CODE_KEY, String(code).trim().toUpperCase());
   if (!quiet) $('#live-out').innerHTML = '<div class="panel empty-state">Reading the slip and its games…</div>';
   try {
-    state.slip = await api(`/api/live/slip?code=${encodeURIComponent(code)}`);
+    const slip = await api(`/api/live/slip?code=${encodeURIComponent(code)}`);
+    // Another code was opened while this one was loading.
+    if (state.code !== code) return;
+    state.slip = slip;
     render();
     for (const eventId of state.open) loadCentre(eventId);
   } catch (error) {
+    if (state.code !== code) return;
     if (!quiet) $('#live-out').innerHTML = `<div class="panel empty-state">${escapeHtml(error.message)}</div>`;
   }
   schedule();

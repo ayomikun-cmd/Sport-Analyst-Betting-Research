@@ -504,10 +504,10 @@ test('the manual editor mints a code from the exact legs it was given', async ()
     assert.equal(empty.status, 400);
 
     const many = await post(worker, '/api/rebuild', {
-      selections: Array.from({ length: 21 }, () => selection),
+      selections: Array.from({ length: 51 }, () => selection),
     });
     assert.equal(many.status, 400);
-    assert.match((await many.json()).error, /between 1 and 20/i);
+    assert.match((await many.json()).error, /between 1 and 50/i);
 
     const crossOrigin = await post(worker, '/api/rebuild', { selections: [selection] }, 'https://evil.test');
     assert.equal(crossOrigin.status, 403);

@@ -1305,7 +1305,7 @@ function renderAskSuggestions() {
   if (!box) return;
   const last = [...state.askMessages].reverse().find((message) => message.build || message.trim);
   const build = last?.build;
-  if (!build?.picks?.length) return;
+  if (!build?.picks?.length || build.byHand) return;
   const target = Number(build.target) || 0;
   const lower = Math.max(2, Math.round(target * 0.6));
   const chips = [
@@ -1661,8 +1661,8 @@ function addBet(event) {
   const odds = Number($('#log-odds').value);
   const stake = Number($('#log-stake').value);
   if (!slip || slip.length > 500) return toast('Add a slip description up to 500 characters');
-  if (!Number.isFinite(odds) || !(odds > 1) || odds > 1_000_000)
-    return toast('Odds must be finite, above 1.00, and no greater than 1,000,000');
+  if (!Number.isFinite(odds) || !(odds > 1) || odds > 1_000_000_000)
+    return toast('Odds must be above 1.00 and no more than 1,000,000,000');
   if (!Number.isFinite(stake) || !(stake > 0) || stake > 1_000_000_000_000)
     return toast('Stake must be a positive, finite NGN amount');
 
@@ -1834,7 +1834,7 @@ function bind() {
   });
 
   $('#trim-run').addEventListener('click', async () => {
-    const code = ($('#slip-input').value.trim() || $('#conversion-code').value.trim()).toUpperCase();
+    const code = $('#slip-input').value.trim() || $('#conversion-code').value.trim();
     const target = Number($('#trim-target').value);
     const cap = $('#trim-mode')?.value === 'cap';
     if (!code) return toast('Paste a SportyBet code or link first');
@@ -1852,7 +1852,7 @@ function bind() {
       const swaps = data.swapped || [];
       const goal = cap ? `at most ${target}` : `target ${target}`;
       out.innerHTML = `
-        <div class="report-head"><span class="tag src">${escapeHtml(code)}</span><span class="tag">${goal}</span><span class="tag good">${data.kept.length} legs</span>${swaps.length ? `<span class="tag">${swaps.length} swapped</span>` : ''}</div>
+        <div class="report-head"><span class="tag src">${escapeHtml(data.code)}</span><span class="tag">${goal}</span><span class="tag good">${data.kept.length} legs</span>${swaps.length ? `<span class="tag">${swaps.length} swapped</span>` : ''}</div>
         <div class="verdict"><b>${price(data.combined)}</b><span>${!data.kept.length ? 'no leg fits · ' : data.reached === false ? `${goal} not reached · ` : 'trimmed combined · '}${data.dropped} legs cut · ${swaps.length} options swapped</span></div>
         ${bookingCodeHtml(data.bookingCode)}
         <p class="booking-note">${escapeHtml(data.bookingCodeMessage || 'No new code was created.')}</p>
@@ -1908,7 +1908,7 @@ function bind() {
     }
   });
 
-  $('#combine-run').addEventListener('click', runCombineCodes);
+  $('#combine-run').addEventListener('click', () => runCombineCodes());
 
   $('#conversion-out').addEventListener('click', async (event) => {
     const swap = event.target.closest('[data-swap-leg]');
@@ -2200,11 +2200,15 @@ function bind() {
 
   const sections = [
     ['ask', '#ask'],
+    ['plan', '#plan'],
+    ['slips', '#slips'],
+    ['tipster-feed', '#tipster-feed'],
     ['edit', '#edit'],
     ['scan', '#scan'],
     ['feed', '#feed'],
     ['live', '#live'],
     ['record', '#record'],
+    ['tipsters', '#tipsters'],
   ].map(([id, navTarget]) => ({ element: document.getElementById(id), navTarget }));
   const observer = new IntersectionObserver(
     (entries) => {
@@ -2282,7 +2286,7 @@ async function loadSharedSlip() {
         day: 'shared',
         shared: true,
         bookingCode: data.code
-          ? { code: data.code, url: `https://www.sportybet.com/ng/orders/share/${data.code}` }
+          ? { code: data.code, url: `https://www.sportybet.com/ng/?shareCode=${encodeURIComponent(data.code)}` }
           : null,
       },
     });

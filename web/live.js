@@ -42,7 +42,8 @@ export function liveStateFromSporty(raw) {
         ? periods[0]
         : shown;
   let status;
-  if (/postpon|cancel|abandon|interrupt|suspend/.test(text)) status = 'void';
+  // An interrupted match can still resume, so it is not void yet.
+  if (/postpon|cancel|abandon/.test(text)) status = 'void';
   else if (/ended|^ft$|^aet$|^ap$|after|full/.test(text)) status = 'ended';
   else if (/^ht$|half ?time|halftime|pause|break/.test(text)) status = 'ht';
   else if (/not ?start/.test(text) || Number(raw.status) === 0) status = 'pre';

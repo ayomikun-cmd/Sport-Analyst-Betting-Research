@@ -161,6 +161,8 @@ const SPORTYBET_HEADERS = {
 };
 
 const MAX_RESEARCH_BODY = 4096;
+/** Room for a whole 50-game slip with its match names and picks. */
+const MAX_SLIP_BODY = 48 * 1024;
 const JSON_HEADERS = {
   'content-type': 'application/json; charset=utf-8',
   'cache-control': 'no-store',
@@ -485,6 +487,11 @@ export const LIST_RETRY = { waits: [1200] };
 const RATE_LIMITED = 19411;
 const RATE_PAUSE_MS = 30_000;
 let pausedUntil = 0;
+/** Match pages are counted apart from lists, so they pause on their own. */
+let treesPausedUntil = 0;
+
+const isRateLimited = (payload) =>
+  Number(payload?.bizCode) === RATE_LIMITED || /rate limit/i.test(String(payload?.message || ''));
 
 /** SportyBet has asked for fewer requests. Every list waits it out. */
 class SportyLimitError extends Error {
@@ -534,6 +541,7 @@ export async function readSportyList(request, { expect = false } = {}) {
 /** Lets tests start without a pause or a saved list from the one before. */
 export function forgetSportyLists() {
   pausedUntil = 0;
+  treesPausedUntil = 0;
   sharedLists.clear();
 }
 
@@ -623,6 +631,9 @@ const LIST_FRESH_MS = 5 * 60_000;
 /** An older list still beats none: codes are checked by SportyBet when made. */
 const LIST_USABLE_MS = 45 * 60_000;
 const sharedLists = new Map();
+/** Added to an answer made from a list SportyBet did not send in full. */
+const PARTIAL_NOTE =
+  'SportyBet sent only part of its match list this time, so ask again in a minute to include the rest.';
 
 const slimMatch = (raw) => {
   const category = raw.sport?.category;
@@ -689,7 +700,7 @@ async function sportyList(env, name) {
         // Part of the list is worse than a slightly older whole one, and is
         // never passed on to other servers.
         if (age(best) < LIST_USABLE_MS) return best;
-        return { ...list, at: list.at - LIST_FRESH_MS + 30_000 };
+        return { ...list, partial: true, at: list.at - LIST_FRESH_MS + 30_000 };
       }
       if (store?.setJsonEx) {
         await store
@@ -2626,6 +2637,9 @@ async function askBuildShortlist(request, env, params) {
   };
 }
 
+const AI_OFF =
+  'AI chat is not set up on this copy of the site. I can still build, edit, trim, split and convert slips here.';
+
 async function handleAsk(request, env) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   let body;
@@ -2981,7 +2995,7 @@ async function handleAsk(request, env) {
       });
       return json(result.payload, result.status);
     }
-    return json({ answer: null, aiError: 'GROQ_API_KEY is not configured', event: fixture });
+    return json({ answer: null, aiError: AI_OFF, event: fixture });
   }
 
   try {
@@ -3034,7 +3048,8 @@ function extractBookingCode(input) {
   if (!raw) return '';
   try {
     const url = new URL(raw);
-    const shared = url.searchParams.get('shareCode');
+    // A link can arrive in capitals, name and all.
+    const shared = [...url.searchParams].find(([name]) => /^shareCode$/i.test(name))?.[1];
     const pathCode = url.pathname.match(/\/orders\/share\/([A-Za-z0-9-]+)/i)?.[1];
     const redirectCode = url.pathname.match(/\/go\/sportybet\/([A-Za-z0-9-]+)/i)?.[1];
     if (shared || pathCode || redirectCode) return String(shared || pathCode || redirectCode).toUpperCase();
@@ -3086,7 +3101,7 @@ function settledResult(market, outcome) {
 }
 
 export function settleShareEvents(events, selections = []) {
-  const legs = (events || []).map((event) => {
+  const legs = (events || []).filter(Boolean).map((event) => {
     const selection = selections.find((row) => row?.eventId === event.eventId) || null;
     const markets = event.markets || [];
     const market =
@@ -3218,7 +3233,13 @@ async function handleTipsters(request, env, pathname) {
   }
   if (request.method === 'GET' && !rest) return json({ tipsters: await service.list(), monthStart: monthStart() });
   if (request.method === 'GET') {
-    const record = await service.get(decodeURIComponent(rest), { refresh: true });
+    let handle;
+    try {
+      handle = decodeURIComponent(rest);
+    } catch {
+      return json({ error: 'No tipster with that handle.' }, 404);
+    }
+    const record = await service.get(handle, { refresh: true });
     return record ? json(record) : json({ error: 'No tipster with that handle.' }, 404);
   }
   if (request.method !== 'POST') return json({ error: 'Not found' }, 404);
@@ -3453,6 +3474,8 @@ async function handleFeed(request, env, pathname) {
 /* -------------------------------------------------------------- share */
 
 const SHARE_TTL_SECONDS = 30 * 86_400;
+/** A request for "all games" can hold more picks than one booking code. */
+const MAX_SHARED_PICKS = 200;
 const SHARE_ID_SHAPE = /^[a-z0-9]{10}$/;
 
 function shareStore(env) {
@@ -3487,12 +3510,12 @@ async function handleShare(request, env, pathname) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   let body;
   try {
-    body = await readBody(request);
+    body = await readBody(request, MAX_SLIP_BODY);
   } catch (error) {
     return json({ error: String(error.message || 'Invalid body') }, 400);
   }
   const picks = (Array.isArray(body.picks) ? body.picks : [])
-    .slice(0, MAX_BUILD_LEGS)
+    .slice(0, MAX_SHARED_PICKS)
     .map((pick) => ({
       event: String(pick?.event || '').slice(0, 120),
       league: String(pick?.league || '').slice(0, 80),
@@ -4391,7 +4414,7 @@ async function handleCardResults(request, env) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   let body;
   try {
-    body = await readBody(request);
+    body = await readBody(request, MAX_SLIP_BODY);
   } catch (error) {
     return json({ error: String(error.message || 'Invalid body') }, 400);
   }
@@ -4634,7 +4657,7 @@ async function resolveSportyCode(code) {
   const payload = await res.json().catch(() => null);
   if (!payload) return { ok: false, message: `SportyBet returned ${res.status}` };
   const data = payload.data || {};
-  const events = Array.isArray(data.outcomes) ? data.outcomes : [];
+  const events = (Array.isArray(data.outcomes) ? data.outcomes : []).filter(Boolean);
   const selections = data.ticket?.selections || data.ticket?.bets || [];
   if (!selections.length && !events.length) {
     return { ok: false, message: payload.message || payload.innerMsg || 'That code has no readable selections' };
@@ -4659,7 +4682,7 @@ async function resolveSportyCode(code) {
           outcomeId: String(selection.outcomeId || ''),
           specifier: selection.specifier ?? null,
         },
-        event: event ? `${event.homeTeamName} v ${event.awayTeamName}` : null,
+        event: event?.homeTeamName && event.awayTeamName ? `${event.homeTeamName} v ${event.awayTeamName}` : null,
         home: event?.homeTeamName || null,
         away: event?.awayTeamName || null,
         league: event?.sport?.category?.tournament?.name || null,
@@ -5493,27 +5516,26 @@ async function searchSportyFixtures(term) {
   url.searchParams.set('marketId', '1');
   url.searchParams.set('option', '1');
 
-  let events = [];
-  try {
-    const res = await fetchWithTimeout(url.toString(), {
-      headers: SPORTYBET_HEADERS,
-      signal: AbortSignal.timeout(12_000),
-    });
-    const payload = await res.json().catch(() => null);
-    for (const group of payload?.data?.results || []) {
-      for (const match of group.matches?.upcoming || []) {
-        if (!match.eventId) continue;
-        events.push({
-          id: String(match.eventId),
-          home: match.homeTeamName || '',
-          away: match.awayTeamName || '',
-          start: Number(match.estimateStartTime) || null,
-          league: match.sport?.category?.tournament?.name || null,
-        });
-      }
+  // A failed search is an error and never "no match", so it is not remembered.
+  const res = await fetchWithTimeout(url.toString(), {
+    headers: SPORTYBET_HEADERS,
+    signal: AbortSignal.timeout(12_000),
+  });
+  const payload = await res.json().catch(() => null);
+  if (isRateLimited(payload)) throw new SportyLimitError();
+  if (!res.ok || !payload) throw new Error(`SportyBet search ${res.status}`);
+  const events = [];
+  for (const group of payload.data?.results || []) {
+    for (const match of group?.matches?.upcoming || []) {
+      if (!match?.eventId) continue;
+      events.push({
+        id: String(match.eventId),
+        home: match.homeTeamName || '',
+        away: match.awayTeamName || '',
+        start: Number(match.estimateStartTime) || null,
+        league: match.sport?.category?.tournament?.name || null,
+      });
     }
-  } catch {
-    events = [];
   }
   if (sportySearchCache.size > 500) sportySearchCache.clear();
   sportySearchCache.set(cacheKey, { at: Date.now(), events });
@@ -5686,7 +5708,13 @@ async function mapBet9jaLeg(leg, listed = []) {
   if (leg.sportId && leg.sportId !== 1) {
     return { ...leg, sourceSelection: null, mapReason: 'Only football legs can be carried to SportyBet here.' };
   }
-  const event = findListedFixture(leg, listed) || (await findSportyFixture(leg));
+  let event;
+  try {
+    event = findListedFixture(leg, listed) || (await findSportyFixture(leg));
+  } catch (error) {
+    logError('SportyBet fixture search failed:', error);
+    return { ...leg, sourceSelection: null, mapReason: `${listErrorText(error)} This game was not looked up.` };
+  }
   if (!event) {
     const kickoff = leg.kickoff ? Date.parse(leg.kickoff) : NaN;
     const started = Number.isFinite(kickoff) && kickoff < Date.now();
@@ -5702,13 +5730,15 @@ async function mapBet9jaLeg(leg, listed = []) {
   let tree;
   try {
     tree = await sportyEventTree(event.id);
-  } catch {
+  } catch (error) {
     return {
       ...leg,
       sourceSelection: null,
       mappedEvent: fixture,
       mappedEventId: event.id,
-      mapReason: `SportyBet lists ${fixture} but returned no market tree for it.`,
+      mapReason: error?.limited
+        ? `${listErrorText(error)} SportyBet lists ${fixture}, but its prices were not read.`
+        : `SportyBet lists ${fixture} but returned no market tree for it.`,
     };
   }
   const hit = findSportyOutcome(leg, tree);
@@ -7431,13 +7461,13 @@ async function handleRebuild(request) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   let body;
   try {
-    body = await readBody(request);
+    body = await readBody(request, MAX_SLIP_BODY);
   } catch (error) {
     return json({ error: String(error.message || 'Invalid body') }, 400);
   }
   const rows = Array.isArray(body.selections) ? body.selections : [];
-  if (!rows.length || rows.length > MAX_BUILD_LEGS) {
-    return json({ error: `Keep between 1 and ${MAX_BUILD_LEGS} legs on a slip` }, 400);
+  if (!rows.length || rows.length > MAX_SHARE_SELECTIONS) {
+    return json({ error: `Keep between 1 and ${MAX_SHARE_SELECTIONS} legs on a slip` }, 400);
   }
   const selections = [];
   for (const row of rows) {
@@ -7500,13 +7530,13 @@ async function handleReprice(request) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   let body;
   try {
-    body = await readBody(request);
+    body = await readBody(request, MAX_SLIP_BODY);
   } catch (error) {
     return json({ error: String(error.message || 'Invalid body') }, 400);
   }
   const rows = Array.isArray(body.legs) ? body.legs : [];
-  if (!rows.length || rows.length > MAX_BUILD_LEGS) {
-    return json({ error: `Re-price between 1 and ${MAX_BUILD_LEGS} legs` }, 400);
+  if (!rows.length || rows.length > MAX_SHARE_SELECTIONS) {
+    return json({ error: `Re-price between 1 and ${MAX_SHARE_SELECTIONS} legs` }, 400);
   }
   const safer = body.safer === true;
   const legs = rows.map((row) => ({
@@ -7527,6 +7557,10 @@ async function handleReprice(request) {
   // the book will not offer a usable price on.
   const trees = new Map();
   const repriced = [];
+  // Read together first, so a long slip does not wait for one match at a time.
+  await mapLimit([...new Set(legs.map((leg) => nativeId(leg.eventId)).filter(Boolean))], 6, (id) =>
+    sportyEventTree(id).catch(() => null),
+  );
   for (const leg of legs) {
     const id = nativeId(leg.eventId);
     if (!id) {
@@ -8049,7 +8083,7 @@ async function recentFormBook(env) {
 
 /** Every draw on sale from startDay to endDay, likeliest first. */
 async function drawPool(env, startDay, endDay) {
-  const { at, raws } = await sportyList(env, 'football');
+  const { at, raws, partial = false } = await sportyList(env, 'football');
   const soon = Date.now() + 5 * 60_000;
   const options = [];
   for (const raw of raws) {
@@ -8062,7 +8096,7 @@ async function drawPool(env, startDay, endDay) {
     const option = drawOption(raw, league);
     if (option) options.push({ ...option, at });
   }
-  return rankDraws(options);
+  return Object.assign(rankDraws(options), { partial });
 }
 
 const drawPick = (option, extra = {}) => ({
@@ -8105,8 +8139,9 @@ const drawFixture = (option) => ({
  * builder can make a code. */
 async function buildCardList({ env, startDay, endDay, legs, minChance, excludedEventIds }) {
   let raws;
+  let partial;
   try {
-    ({ raws } = await sportyList(env, 'cards'));
+    ({ raws, partial } = await sportyList(env, 'cards'));
   } catch (error) {
     logError('Card prices failed:', error);
     return { status: 502, body: { error: listErrorText(error) } };
@@ -8186,7 +8221,7 @@ async function buildCardList({ env, startDay, endDay, legs, minChance, excludedE
       bookingCodes: [],
       bookingCodeMessage:
         'SportyBet does not sell this bet, so there is no code. Add these games yourself on a bookmaker that does: on Bet9ja open the match, find "Both teams least Cards" and pick 1.',
-      note: `The ${picks.length} likeliest of ${pool.length} matches with card prices. Each team's chance of a card comes from SportyBet; multiplied together they are likely a little low, because a strict referee books both sides.`,
+      note: `The ${picks.length} likeliest of ${pool.length} matches with card prices. Each team's chance of a card comes from SportyBet; multiplied together they are likely a little low, because a strict referee books both sides.${partial ? ` ${PARTIAL_NOTE}` : ''}`,
     },
   };
 }
@@ -8313,7 +8348,7 @@ async function buildDrawSlip({ env, startDay, endDay, legs, target, minChance, e
       bookingCode,
       bookingCodes: [],
       bookingCodeMessage,
-      note: `The ${picks.length} likeliest draws out of ${pool.length} matches in ${new Set(pool.map((option) => option.league)).size} leagues. Each one lands about ${Math.round(average)}% of the time, so expect roughly ${((average / 100) * picks.length).toFixed(1)} of the ${picks.length} to come in. ${formNote} Team news was checked for ${newsChecked} of ${picks.length}; small leagues have no news source.`,
+      note: `The ${picks.length} likeliest draws out of ${pool.length} matches in ${new Set(pool.map((option) => option.league)).size} leagues. Each one lands about ${Math.round(average)}% of the time, so expect roughly ${((average / 100) * picks.length).toFixed(1)} of the ${picks.length} to come in. ${formNote} Team news was checked for ${newsChecked} of ${picks.length}; small leagues have no news source.${pool.partial ? ` ${PARTIAL_NOTE}` : ''}`,
     },
   };
 }
@@ -9591,6 +9626,7 @@ async function sportyEventTree(eventId) {
 
   let raw = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (Date.now() < treesPausedUntil) throw new SportyLimitError();
     const res = await fetchWithTimeout(`${SPORTYBET_BASE}/event?productId=3&eventId=${encodeURIComponent(eventId)}`, {
       headers: SPORTYBET_HEADERS,
       signal: AbortSignal.timeout(12_000),
@@ -9603,11 +9639,15 @@ async function sportyEventTree(eventId) {
     // The live host shares an IP with other apps, so SportyBet sometimes
     // answers with its rate-limit message (HTTP 200 and no markets). Wait and
     // try again instead of reporting a missing market tree.
-    const limited = payload?.bizCode === 19411 || /rate limit/i.test(String(payload?.message || ''));
-    if (!limited) throw new Error('no market tree returned');
+    if (!isRateLimited(payload)) throw new Error('no market tree returned');
     if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
   }
-  if (!raw) throw new Error('SportyBet rate limit on market tree');
+  if (!raw) {
+    // Three refusals: the matches still waiting give up at once, because more
+    // requests would only make the limit last longer.
+    treesPausedUntil = Date.now() + RATE_PAUSE_MS;
+    throw new SportyLimitError();
+  }
 
   const markets = raw
     .map((market) => {
@@ -10698,9 +10738,13 @@ async function handleEdit(request, env) {
     return json({ error: `No match on ${code} can still be played. They have started or are about to.`, left }, 422);
   }
 
+  let limited = false;
   const priced = (
     await mapLimit(playable, 8, async (leg) => {
-      const tree = await sportyEventTree(leg.eventId).catch(() => null);
+      const tree = await sportyEventTree(leg.eventId).catch((error) => {
+        if (error?.limited) limited = true;
+        return null;
+      });
       const original = tree && currentPick(leg, tree);
       if (!original) {
         leave(leg, tree ? 'This pick is no longer offered.' : 'SportyBet returned no markets for this match.');
@@ -10714,6 +10758,9 @@ async function handleEdit(request, env) {
       return { leg, original, options };
     })
   ).filter(Boolean);
+  // An edit made from the matches that happened to load would drop the others
+  // without a reason the person could see.
+  if (limited) return json({ error: listErrorText({ limited }) }, 503);
   if (!priced.length) {
     const error = left.some((row) => row.reason === 'No likely pick on this match.')
       ? 'None of these matches has a likely pick. Untick "Likely picks only" to edit this code.'
