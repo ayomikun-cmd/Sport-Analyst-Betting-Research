@@ -176,12 +176,20 @@ const decodeEntities = (text) =>
 export function codeCandidates(text) {
   const raw = String(text || '');
   const found = [];
-  for (const match of raw.matchAll(/shareCode=([A-Za-z0-9]{4,12})/gi)) found.push(match[1].toUpperCase());
+  const add = (match, code = match[1]) => found.push({ at: match.index + match[0].lastIndexOf(match[1]), code });
+  for (const match of raw.matchAll(/shareCode=([A-Za-z0-9]{4,12})/gi)) add(match, match[1].toUpperCase());
+  const links = found.length;
   for (const match of raw.matchAll(/(?<![A-Za-z0-9])([A-Z0-9]{5,10})(?![A-Za-z0-9])/g)) {
     const token = match[1];
-    if (/[A-Z]/.test(token) && /\d/.test(token) && !/^\d+[KM]$/.test(token)) found.push(token);
+    if (/[A-Z]/.test(token) && /\d/.test(token) && !/^\d+[KM]$/.test(token)) add(match);
   }
-  return [...new Set(found)];
+  // Some codes are letters only, so those count only where a post labels them:
+  // "105 odds - SZJYLE", "Code: SZJYLE".
+  for (const match of raw.matchAll(/\b(?:odds|code)\s*[-–:]\s*([A-Z0-9]{6,8})(?![A-Za-z0-9])/gi)) {
+    if (/^[A-Z0-9]*[A-Z][A-Z0-9]*$/.test(match[1])) add(match);
+  }
+  const inOrder = [...found.slice(0, links), ...found.slice(links).sort((a, b) => a.at - b.at)];
+  return [...new Set(inOrder.map((row) => row.code))];
 }
 
 /** Messages from a t.me/s/<channel> preview page, oldest first. */
@@ -198,11 +206,15 @@ export function parseTelegramPreview(html, channel) {
     if (!post || !time) continue;
     const id = Number(post.split('/').pop());
     if (!Number.isFinite(id)) continue;
+    const photos = [...block.matchAll(/tgme_widget_message_photo_wrap[^>]*background-image:url\('([^']+)'\)/g)].map(
+      (match) => match[1],
+    );
     messages.push({
       id,
       url: `https://t.me/${channel}/${id}`,
       postedAt: new Date(time).toISOString(),
       text: `${decodeEntities(textHtml)} ${links}`.trim(),
+      photos,
     });
   }
   return messages.sort((a, b) => a.id - b.id);

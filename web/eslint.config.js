@@ -17,6 +17,7 @@ export default [
     files: [
       'worker.js',
       'tipsters.js',
+      'tipster-feed.js',
       'ledger.js',
       'edit.js',
       'live.js',

@@ -752,7 +752,7 @@ article.fx[data-reveal]:nth-child(3n + 2), article.fx[data-reveal]:nth-child(3n)
 .edit-tally { color: var(--muted); font-family: var(--mono); font-size: 12px; }
 
 @media (max-width: 880px) {
-  .mobile-nav { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .mobile-nav { grid-template-columns: repeat(9, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
   #edit-form > .btn, #plan-form > .btn { width: 100%; justify-self: stretch; }

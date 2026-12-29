@@ -33,6 +33,8 @@ async function sha256Hex(text) {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+export const subscriptionId = async (subscription) => (await sha256Hex(subscription.endpoint)).slice(0, 32);
+
 /** Validates a browser PushSubscription JSON. */
 export function cleanSubscription(raw) {
   const endpoint = String(raw?.endpoint || '');
@@ -90,7 +92,7 @@ export function createPushHub({ store, send, snapshot, prefetch = null, now = ()
       if (!subscription) throw new Error('That push subscription is not valid.');
       const watches = cleanWatches(rawWatches);
       if (!Object.keys(watches).length) throw new Error('Choose at least one match to follow.');
-      const id = (await sha256Hex(subscription.endpoint)).slice(0, 32);
+      const id = await subscriptionId(subscription);
       const existing = (await store.getJson(subKey(id))) || { createdAt: new Date(now()).toISOString(), watches: {} };
       const merged = { ...existing.watches, ...watches };
       const ids = Object.keys(merged).slice(-MAX_WATCHES);
@@ -111,7 +113,7 @@ export function createPushHub({ store, send, snapshot, prefetch = null, now = ()
     async unsubscribe(rawSubscription, eventIds = null) {
       const subscription = cleanSubscription(rawSubscription);
       if (!subscription) throw new Error('That push subscription is not valid.');
-      const id = (await sha256Hex(subscription.endpoint)).slice(0, 32);
+      const id = await subscriptionId(subscription);
       const record = await store.getJson(subKey(id));
       if (!record) return { following: [] };
       if (!Array.isArray(eventIds)) {
@@ -129,7 +131,7 @@ export function createPushHub({ store, send, snapshot, prefetch = null, now = ()
     async following(rawSubscription) {
       const subscription = cleanSubscription(rawSubscription);
       if (!subscription) return [];
-      const id = (await sha256Hex(subscription.endpoint)).slice(0, 32);
+      const id = await subscriptionId(subscription);
       return Object.keys((await store.getJson(subKey(id)))?.watches || {});
     },
 

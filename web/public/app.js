@@ -332,7 +332,9 @@ async function boot() {
       askStatus.hidden = Boolean(health.ai);
       askStatus.textContent = health.ai
         ? ''
-        : 'AI chat is offline: GROQ_API_KEY is not configured on the server. Slip building still uses bookmaker data; AI discussion and research need that key.';
+        : ['localhost', '127.0.0.1'].includes(location.hostname)
+          ? 'This is the test copy on this computer, and it has no AI key. AI chat works on the live site. Slip building works here too.'
+          : 'AI chat is off right now. Slip building still works.';
     }
     renderChips();
   } catch {
@@ -974,9 +976,6 @@ function buildLegRow(pick, build = null) {
   const recordTag = record
     ? `<span class="tag market-record" title="${record.legs} settled ${escapeHtml(record.market)} option${record.legs === 1 ? '' : 's'} logged by this app">${record.won}/${record.legs} hit</span>`
     : '';
-  const shareTag = Number.isFinite(pick.slipShare)
-    ? `<span class="tag share" title="${pick.slipShare}% of the ${pick.slipSample} slips built on this site included this pick. Bookmakers do not publish a worldwide figure.">${pick.slipShare}%<span class="tag-label"> of slips here</span></span>`
-    : '';
   const modelTag = pick.model
     ? `<span class="tag ${pick.model.disputed ? 'bad' : 'good'}" title="${escapeHtml(pick.modelNote || 'Goals model read')}">model ${Math.round(Number(pick.model.probability) * 100)}%${pick.model.disputed ? ' short' : ''}</span>`
     : '';
@@ -989,7 +988,7 @@ function buildLegRow(pick, build = null) {
       : pick.model?.disputed && pick.modelNote
         ? `<span class="hint">${escapeHtml(pick.modelNote)}</span>`
         : '';
-  return `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span>${modelSwapLine}${modelFlagLine}${legNotesHtml(pick)}</span><span class="leg-price">${price(pick.price)}<small class="odds-snapshot" data-odds-snapshot="${escapeHtml(pick.oddsUpdated || '')}"></small></span><span class="leg-tags"><span class="tag" title="${escapeHtml(pick.probabilityType || 'Bookmaker-derived probability')}">${pick.fair}%<span class="tag-label"> market</span></span>${modelTag}${resultTag}${shareTag}${recordTag}${pick.risky ? '<span class="tag bad" title="Under a 40% chance at the book’s prices, or priced above 4.00">risky</span>' : ''}</span></div>`;
+  return `<div class="leg"><span>${escapeHtml(pick.event)}<br /><span class="hint">${escapeHtml(pick.sportLabel ? `${pick.sportLabel} · ` : '')}${escapeHtml(pick.league)} · ${escapeHtml(pick.market || 'Market')} · ${escapeHtml(pick.pick)}</span>${modelSwapLine}${modelFlagLine}${legNotesHtml(pick)}</span><span class="leg-price">${price(pick.price)}</span><span class="leg-tags">${modelTag}${resultTag}${recordTag}${pick.risky ? '<span class="tag bad" title="Under a 40% chance at the book’s prices, or priced above 4.00">risky</span>' : ''}</span></div>`;
 }
 
 /** The card stays short by default: a handful of legs plus a toggle. The
