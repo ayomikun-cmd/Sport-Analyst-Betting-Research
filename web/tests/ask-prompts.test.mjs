@@ -267,12 +267,13 @@ test('thin competitions are priced after senior ones', () => {
 
 test('the builder draws on every SportyBet football match that day and skips started ones', async (t) => {
   const originalFetch = globalThis.fetch;
-  // Midday, so there is a rest of the day to build from whenever this runs.
+  // Midday, so there is a rest of the day to build from at any real hour.
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse(`${lagosDay(Date.now())}T11:00:00Z`) });
   const now = Date.now();
   const today = lagosDay(now);
-  // Late kickoffs still on the same Lagos day as now.
-  const dayEnd = Date.parse(`${today}T00:00:00Z`) - 3_600_000 + 86_400_000;
+  // Kickoffs stay near midday, well clear of the 5-minute booking margin at
+  // Lagos midnight, and the late game sits clearly on the next day.
+  const nextDay = Date.parse(`${today}T00:00:00Z`) - 3_600_000 + 86_400_000;
   const raw = (id, start, label, prices = ['1.30', '5.00', '9.00']) => ({
     eventId: `sr:match:${id}`,
     homeTeamName: `Home ${id}`,
@@ -283,8 +284,8 @@ test('the builder draws on every SportyBet football match that day and skips sta
   });
   const upcoming = [
     raw(1, now - 30 * 60_000, 'Cup'), // already kicked off
-    ...Array.from({ length: 14 }, (_, i) => raw(10 + i, Math.min(dayEnd - 60_000, now + (20 + i) * 60_000), 'Cup')),
-    raw(99, dayEnd + 3 * 3_600_000, 'Cup'), // next day
+    ...Array.from({ length: 14 }, (_, i) => raw(10 + i, now + (20 + i * 5) * 60_000, 'Cup')),
+    raw(99, nextDay + 3 * 3_600_000, 'Cup'), // next day
   ];
   const urls = [];
   globalThis.fetch = async (input) => {
