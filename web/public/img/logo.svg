@@ -1,12 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Sport Analyst">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Sport Analyst">
   <defs>
     <linearGradient id="sa" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ff2d3f" />
-      <stop offset="1" stop-color="#8f0410" />
+      <stop offset="0" stop-color="#ff3b47" />
+      <stop offset="1" stop-color="#cc0615" />
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="16" fill="#0b0b0f" />
-  <path d="M32 6l21 8v18c0 13-8.6 21.6-21 26C19.6 53.6 11 45 11 32V14z" fill="url(#sa)" />
-  <path d="M32 19l8.2 6-3.1 9.6h-10.2L23.8 25z" fill="#0b0b0f" opacity="0.92" />
-  <circle cx="32" cy="41.5" r="3.2" fill="#0b0b0f" opacity="0.92" />
+  <polygon points="256.0,66.0 457.6,212.5 380.6,449.5 131.4,449.5 54.4,212.5" fill="url(#sa)" stroke="url(#sa)" stroke-width="56" stroke-linejoin="round" />
+  <g fill="none" stroke="#fff" stroke-width="46" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M138 356l80-84 58 56 96-116" />
+    <path d="M296 206h82v82" />
+  </g>
 </svg>

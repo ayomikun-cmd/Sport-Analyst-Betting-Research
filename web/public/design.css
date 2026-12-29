@@ -257,7 +257,6 @@ main.wrap { padding-top: 10px; }
 .team img, .team-badge { width: 22px; height: 22px; border-radius: 6px; }
 .odds { gap: 6px; }
 .odd { border: 1px solid #29292e; border-radius: 9px; background: #19191d; padding: 9px 5px; }
-.odd:hover { transform: translateY(-1px); border-color: rgba(227, 6, 19, 0.55); background: rgba(227, 6, 19, 0.1); }
 .odd-label { font-size: 9px; }
 .odd-price { margin-top: 2px; font-size: 17px; }
 .odd-fair { font-size: 9px; }
@@ -750,7 +749,7 @@ article.fx[data-reveal]:nth-child(3n + 2), article.fx[data-reveal]:nth-child(3n)
 .edit-tally { color: var(--muted); font-family: var(--mono); font-size: 12px; }
 
 @media (max-width: 880px) {
-  .mobile-nav { grid-template-columns: repeat(9, minmax(0, 1fr)); }
+  .mobile-nav { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
   #edit-form > .btn, #plan-form > .btn { width: 100%; justify-self: stretch; }

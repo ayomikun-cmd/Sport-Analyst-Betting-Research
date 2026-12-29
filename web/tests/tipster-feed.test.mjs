@@ -230,6 +230,9 @@ test('picture helpers', () => {
   assert.equal(pictureAllowed('http://cdn4.telesco.pe/a'), false);
   assert.ok(codeSpellings('JLE4T0').includes('JLE4TO'));
   assert.equal(sameSlip({ odds: null }, { odds: 5, events: [] }), false);
+  const started = { odds: 1, legs: 9, left: 0, events: ['Altrincham FC v Barrow AFC'] };
+  assert.equal(sameSlip({ odds: 821, teams: ['Barrow AFC'] }, started), true, 'the matches tell once prices are gone');
+  assert.equal(sameSlip({ odds: 821, teams: [] }, started), false);
   assert.equal(sameSlip({ odds: 5, teams: ['Lyon'] }, { odds: 5, events: ['Porto v Benfica'] }), false);
   assert.equal(postAlert({ source: 'mooretips', codes: [], pictures: [] }), null);
 });

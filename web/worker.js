@@ -2672,7 +2672,7 @@ async function handleAsk(request, env) {
   if (tipster) {
     const who = tipster.handle ? `${tipster.handle}'s` : "a tipster's";
     return json({
-      answer: `I can't give you ${who} record honestly. Sport Analyst doesn't log tipsters' picks before kickoff, and a record rebuilt from screenshots after the results are known is easy to cherry-pick. If you paste one of their codes, I'll read each leg against the live price, form and head-to-head. ${tipsters ? ' To start a fair record, add their Telegram channel or an X post in Tipsters: only picks posted before kickoff are counted.' : ''} For your own bets, use My record, which keeps stake, odds and ROI.`,
+      answer: `I can't give you ${who} record honestly. Sport Analyst doesn't log tipsters' picks before kickoff, and a record rebuilt from screenshots after the results are known is easy to cherry-pick. If you paste one of their codes, I'll read each leg against the live price, form and head-to-head. ${tipsters ? ' To start a fair record, add their Telegram channel or an X post in Tipsters: only picks posted before kickoff are counted.' : ''} To follow your own codes, add them to My slips.`,
       aiError: null,
       event: null,
     });
@@ -3362,6 +3362,10 @@ async function convertFeedCode(env, code) {
   if (!data.bookingCode?.code) {
     const started = data.perLeg?.length && data.perLeg.every((leg) => /already kicked off/.test(leg.reason));
     if (started) return { ok: false, retry: false, error: 'Its games have started.' };
+    if (String(data.error).includes(BET9JA_BLOCKED)) {
+      const error = `${BET9JA_BLOCKED}, so there is no SportyBet copy. Load the code on Bet9ja to see its games.`;
+      return { ok: false, retry: false, error };
+    }
     return { ok: false, retry: BUSY_TEXT.test(data.error || ''), error: data.error || 'It could not be converted.' };
   }
   const carried = data.perLeg.filter((leg) => leg.status === 'carried');
@@ -5252,7 +5256,7 @@ async function handleSlip(request, env) {
         code,
         resolved: false,
         message:
-          'The bookmaker slip reader is unavailable right now. Verify the code or paste the selections into the slip audit.',
+          'The bookmaker slip reader is unavailable right now. Verify the code or paste the match names and picks into Ask.',
       },
       502,
     );
@@ -5264,7 +5268,7 @@ async function handleSlip(request, env) {
       code,
       resolved: false,
       book: null,
-      message: `The SportyBet reader could not resolve ${code}. Verify the code or paste the selections into the slip audit. Bet9ja, BetKing, GokaBet and 1xBet codes do not have a supported reader.`,
+      message: `The SportyBet reader could not resolve ${code}. Verify the code or paste the match names and picks into Ask. Bet9ja, BetKing, GokaBet and 1xBet codes do not have a supported reader.`,
     });
   }
 
@@ -5397,11 +5401,14 @@ const BET9JA_HEADERS = {
   'user-agent': SPORTYBET_HEADERS['user-agent'],
 };
 
+const BET9JA_BLOCKED = 'Bet9ja does not let this site open its codes right now';
+
 async function resolveBet9jaCode(code) {
   const res = await fetchWithTimeout(`${BET9JA_COUPON}?couponCode=${encodeURIComponent(code)}`, {
     headers: BET9JA_HEADERS,
     signal: AbortSignal.timeout(15_000),
   });
+  if (res.status === 403) return { ok: false, blocked: true, message: BET9JA_BLOCKED };
   const payload = await res.json().catch(() => null);
   if (!res.ok || !payload) return { ok: false, message: `Bet9ja returned ${res.status}` };
   if (payload.R !== 'OK') {
@@ -10882,8 +10889,7 @@ async function handleTrim(request) {
     logError('Slip trim lookup failed:', error);
     return json(
       {
-        error:
-          'The bookmaker slip reader is unavailable right now. Verify the code or paste the selections into the audit.',
+        error: 'The bookmaker slip reader is unavailable right now. Verify the code or try again shortly.',
       },
       502,
     );
@@ -10892,7 +10898,7 @@ async function handleTrim(request) {
     return json(
       {
         error:
-          'The SportyBet reader could not resolve this code. Verify it or paste the selections into the slip audit.',
+          'The SportyBet reader could not resolve this code. Verify it or paste the match names and picks into Ask.',
       },
       400,
     );
