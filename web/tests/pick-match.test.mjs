@@ -131,6 +131,8 @@ Roma | Lazio | 02/01 1`;
   ]);
   assert.deepEqual([total, count], [1204.5, 8]);
   assert.deepEqual(readPicksReply('NONE').legs, []);
+  const [joined] = readPicksReply('Fulham - Arsenal | 30/12 20:30 | Red Card | No | 1.13', NOW).legs;
+  assert.deepEqual([joined.home, joined.away, joined.market, joined.odds], ['Fulham', 'Arsenal', 'Red Card', 1.13]);
   assert.throws(() => readPicksReply('sorry'));
   assert.equal(pictureKickoff('02/01 16:00', NOW), '2027-01-02T15:00:00.000Z');
   assert.equal(pictureKickoff('Tonight', NOW), null);
