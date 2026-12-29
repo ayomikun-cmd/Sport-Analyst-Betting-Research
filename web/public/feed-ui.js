@@ -113,7 +113,8 @@ function slipHtml(row) {
         detail: `${row.sporty.legs} of ${games(row.legs)} · ${odds(row.sporty.odds)} odds`,
       })}${missingHtml(row.missing)}${versions}`;
     }
-    return `${theirs}${row.state === 'failed' ? problem(row.error) : '<p class="hint">Making the SportyBet copy…</p>'}`;
+    if (row.state !== 'failed') return `${theirs}<p class="hint">Making the SportyBet copy…</p>`;
+    return `${theirs}${problem(row.error)}<div class="row"><button class="btn btn-red btn-sm" type="button" data-picture>Convert from a screenshot</button></div>`;
   }
   if (row.state !== 'done') {
     const label = row.book ? `${row.book} code` : 'Code';
@@ -303,6 +304,10 @@ function init() {
       toast(`${follow.dataset.follow} is in My slips`);
       // Sent second: My slips shows its own message when its list is full.
       document.dispatchEvent(new CustomEvent('sa:code', { detail: { code: follow.dataset.follow } }));
+      return;
+    }
+    if (event.target.closest('[data-picture]')) {
+      document.querySelector('#picture-convert').scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
     const copy = event.target.closest('[data-copy]');

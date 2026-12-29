@@ -131,7 +131,7 @@ test('a converted game is "not looked up" while SportyBet is busy, and is found 
           GN: 'L',
           M_NAME: '1X2',
           SGN: '1',
-          V: '1.5',
+          V: '1.95',
           SPORT_ID: 1,
           STARTDATEUTC: new Date(later).toISOString(),
         },

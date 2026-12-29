@@ -63,6 +63,7 @@ import {
 import { marketKey } from './public/market-name.js';
 import { cleanSubscription, createPushHub, subscriptionId } from './push.js';
 import { createTipsterFeed } from './tipster-feed.js';
+import { PICKS_PROMPT, matchPick, pictureLegs, pricesAgree, readPicksReply } from './pick-match.js';
 import { readBonusPlan } from './bonus.js';
 import { CARD_LIMITS, CARD_MARKETS, cardOption, cardReasons, sellsBothCarded } from './cards.js';
 import { DRAW_LIMITS, drawOption, drawReasons, formBook, parseDrawAsk, rankDraws, resultRows } from './draws.js';
@@ -3301,27 +3302,61 @@ export function readSlipReply(reply) {
   };
 }
 
+/** Sends one picture to the image model with a question about it. */
+async function askPicture(env, provider, { type, data, prompt, maxTokens }) {
+  const budget = await aiBudget(env);
+  if (!budget.allowed) throw new Error('The daily AI budget is used up');
+  return chatCompletion(provider, {
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: prompt },
+          { type: 'image_url', image_url: { url: `data:${type};base64,${data}` } },
+        ],
+      },
+    ],
+    maxTokens,
+    effort: 'low',
+  });
+}
+
+/** POST { image: data URL }: the picks on one piece of a slip screenshot. The
+ * picture is read and dropped; nothing is stored. */
+async function handleSlipPicture(request, env) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
+  const vision = visionProvider(env);
+  if (!vision)
+    return json({ error: 'Reading pictures needs an AI key, which this copy of the site does not have.' }, 503);
+  let body;
+  try {
+    body = await readBody(request, PICTURE_LIMIT);
+  } catch (error) {
+    return json({ error: String(error.message || 'Invalid body') }, 400);
+  }
+  const [, type, data] =
+    String(body.image || '').match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+=*)$/) || [];
+  if (!data) return json({ error: 'Send a JPEG, PNG or WebP picture.' }, 400);
+  try {
+    const reply = await askPicture(env, vision, { type, data, prompt: PICKS_PROMPT, maxTokens: 6000 });
+    return json(readPicksReply(reply));
+  } catch (error) {
+    logError('Slip picture failed:', error);
+    if (error?.status === 429) {
+      return json({ error: 'The picture reader is busy. Try again in a minute.', busy: true }, 429);
+    }
+    return json({ error: 'That picture could not be read. Try a sharper screenshot.' }, 502);
+  }
+}
+
 async function readSlipPicture(env, provider, url) {
   const res = await fetchWithTimeout(url, { headers: { accept: 'image/*' } });
   const type = String(res.headers.get('content-type') || '').split(';')[0];
   if (!res.ok || !/^image\/(jpeg|png|webp)$/.test(type)) throw new Error(`Picture returned ${res.status} ${type}`);
   const bytes = Buffer.from(await res.arrayBuffer());
   if (bytes.length > PICTURE_LIMIT) return null;
-  const budget = await aiBudget(env);
-  if (!budget.allowed) throw new Error('The daily AI budget is used up');
-  const reply = await chatCompletion(provider, {
-    messages: [
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: PICTURE_PROMPT },
-          { type: 'image_url', image_url: { url: `data:${type};base64,${bytes.toString('base64')}` } },
-        ],
-      },
-    ],
-    maxTokens: 2000,
-    effort: 'low',
-  });
+  const data = bytes.toString('base64');
+  const reply = await askPicture(env, provider, { type, data, prompt: PICTURE_PROMPT, maxTokens: 2000 });
   return readSlipReply(reply);
 }
 
@@ -3363,7 +3398,7 @@ async function convertFeedCode(env, code) {
     const started = data.perLeg?.length && data.perLeg.every((leg) => /already kicked off/.test(leg.reason));
     if (started) return { ok: false, retry: false, error: 'Its games have started.' };
     if (String(data.error).includes(BET9JA_BLOCKED)) {
-      const error = `${BET9JA_BLOCKED}, so there is no SportyBet copy. Load the code on Bet9ja to see its games.`;
+      const error = `${BET9JA_BLOCKED}, so it cannot be copied automatically. Load the code on Bet9ja and take a screenshot of the slip.`;
       return { ok: false, retry: false, error };
     }
     return { ok: false, retry: BUSY_TEXT.test(data.error || ''), error: data.error || 'It could not be converted.' };
@@ -5565,7 +5600,14 @@ async function listedFixtures(env) {
 /** The list holds hundreds of matches, so only ones at the same kickoff count. */
 function findListedFixture(leg, listed) {
   const kickoff = Date.parse(leg.kickoff || '');
-  if (!Number.isFinite(kickoff)) return null;
+  if (!Number.isFinite(kickoff)) {
+    // With no date to go by, both names have to agree in full, on one match only.
+    const [home, away] = [teamTokens(leg.home), teamTokens(leg.away)];
+    const same = listed.filter(
+      (event) => sameTokens(home, teamTokens(event.home)) && sameTokens(away, teamTokens(event.away)),
+    );
+    return same.length === 1 ? same[0] : null;
+  }
   return matchSportyFixture(
     listed.filter((event) => event.start && Math.abs(event.start - kickoff) <= 10 * 60_000),
     leg,
@@ -5649,68 +5691,6 @@ function isPeriodMarket(label) {
 }
 
 /** The same selection on SportyBet's tree, by line where a line exists. */
-function findSportyOutcome(leg, tree) {
-  const selection = String(leg.selection || '').trim();
-  const line = Number.isFinite(leg.line) ? leg.line : null;
-  // A full-match pick must never land on a half-time market, and vice versa.
-  const sourceIsPeriod = isPeriodMarket(leg.market);
-  const markets = tree.filter((row) => sourceIsPeriod || !isPeriodMarket(row.desc));
-  const compact = selection.replace(/[\s-]/g, '').toUpperCase();
-
-  // Books send 1X2 and double chance as shorthand (1/X/2, 1X/12/X2). Matching
-  // those as plain text lands a "2" on the two-goals outcome of a Goal Bounds
-  // market, which is a different bet, so they are translated explicitly.
-  if (marketFamily(leg.market) === 'result' && /^[1X2]$/.test(compact)) {
-    const wanted = compact === '1' ? 'home' : compact === 'X' ? 'draw' : 'away';
-    const market = markets.find(
-      (row) => /^1x2$|match result|winner|moneyline/i.test(row.desc) && !/[&+]/i.test(row.desc),
-    );
-    const outcome = market?.outcomes.find((row) => outcomeKey(row.desc) === wanted);
-    if (market && outcome) return { market, outcome };
-  }
-  if (marketFamily(leg.market) === 'doubleChance' && /^(1X|12|X2)$/.test(compact)) {
-    const wanted = compact === '1X' ? 'home or draw' : compact === '12' ? 'home or away' : 'draw or away';
-    const market = markets.find((row) => /double chance/i.test(row.desc) && !/[&+]/i.test(row.desc));
-    const outcome = market?.outcomes.find((row) => outcomeKey(row.desc) === wanted);
-    if (market && outcome) return { market, outcome };
-  }
-
-  if (/^over\b/i.test(selection) || /^under\b/i.test(selection)) {
-    const side = /^over/i.test(selection) ? 'over' : 'under';
-    // A corner pick has to land on a corner line. Matching it against the goal
-    // totals would carry the same shape on the wrong statistic.
-    const cornerPick = marketFamily(leg.market) === 'corners' || marketFamily(leg.selection) === 'corners';
-    const market = markets.find(
-      (row) =>
-        (cornerPick ? /corner/i.test(row.desc) : /over\/under|total goals|^total$/i.test(row.desc)) &&
-        (line == null || row.total === line),
-    );
-    const outcome = market?.outcomes.find((row) => new RegExp(`^${side}\\b`, 'i').test(row.desc));
-    if (outcome) return { market, outcome };
-  }
-
-  const range = selection.match(/(\d+)\s*-\s*(\d+)/);
-  if (range) {
-    const market = markets.find((row) => /multigoal|multi goal/i.test(row.desc));
-    const outcome = market?.outcomes.find((row) =>
-      row.desc.replace(/[^0-9-]/g, '').includes(`${range[1]}-${range[2]}`),
-    );
-    if (outcome) return { market, outcome };
-  }
-
-  // Never let a shorthand result pick fall through to another market whose
-  // outcome happens to share its label; a miss here becomes a skip with
-  // alternatives instead of the wrong bet.
-  if (/^[1X2]$/.test(compact) || /^(1X|12|X2)$/.test(compact)) return null;
-
-  const key = outcomeKey(selection);
-  for (const market of markets) {
-    const outcome = market.outcomes.find((row) => outcomeKey(row.desc) === key);
-    if (outcome && (line == null || market.total === line)) return { market, outcome };
-  }
-  return null;
-}
-
 async function mapBet9jaLeg(leg, listed = []) {
   if (leg.sportId && leg.sportId !== 1) {
     return { ...leg, sourceSelection: null, mapReason: 'Only football legs can be carried to SportyBet here.' };
@@ -5748,8 +5728,13 @@ async function mapBet9jaLeg(leg, listed = []) {
         : `SportyBet lists ${fixture} but returned no market tree for it.`,
     };
   }
-  const hit = findSportyOutcome(leg, tree);
-  if (!hit) {
+  const hit = matchPick(leg, tree);
+  const agrees = hit.outcome && pricesAgree(leg.odds, hit.outcome.odds);
+  if (!agrees) {
+    const missing = `SportyBet lists ${fixture} but does not price ${leg.market || 'this market'}${leg.line != null ? ` ${leg.line}` : ''} · ${leg.selection || 'this pick'}.`;
+    const priceGap =
+      hit.outcome &&
+      `The closest bet on SportyBet (${hit.market.desc}: ${hit.outcome.desc}) pays ${hit.outcome.odds}, too far from ${leg.odds} to be the same one.`;
     return {
       ...leg,
       sourceSelection: null,
@@ -5757,7 +5742,9 @@ async function mapBet9jaLeg(leg, listed = []) {
       // Kept so the fixture's market tree can still price a replacement for
       // this leg; without it a swap has nothing to search.
       mappedEventId: event.id,
-      mapReason: `SportyBet lists ${fixture} but does not price ${leg.market || 'this market'}${leg.line != null ? ` ${leg.line}` : ''} · ${leg.selection || 'this pick'}.`,
+      mapReason: priceGap || hit.reason || missing,
+      // Nothing can be called close to a bet that was not understood.
+      unknownBet: Boolean(hit.reason),
     };
   }
   return {
@@ -5785,14 +5772,20 @@ async function handleCodeConvert(request, env = {}) {
   const wantsEnvelope = new URL(request.url).searchParams.get('format') === 'json';
   let body;
   try {
-    body = await readBody(request);
+    body = await readBody(request, MAX_SLIP_BODY);
   } catch (error) {
     return json({ error: String(error.message || 'Invalid body') }, 400);
   }
 
-  const code = extractBookingCode(body.code);
+  // Picks read from a screenshot come as they are, in place of a code.
+  const fromPicture = Array.isArray(body.legs) ? pictureLegs(body.legs) : null;
+  if (fromPicture && !fromPicture.length) return json({ error: 'No picks were read from that picture.' }, 400);
+  if (fromPicture?.length > MAX_SHARE_SELECTIONS) {
+    return json({ error: `One SportyBet code holds ${MAX_SHARE_SELECTIONS} games.` }, 400);
+  }
+  const code = fromPicture ? null : extractBookingCode(body.code);
   const target = String(body.target || '').toLowerCase();
-  if (!code || !CODE_SHAPE.test(code))
+  if (!fromPicture && (!code || !CODE_SHAPE.test(code)))
     return json({ error: 'Paste a valid booking code or SportyBet slip link.' }, 400);
   if (target !== 'sportybet') {
     return json(
@@ -5818,10 +5811,10 @@ async function handleCodeConvert(request, env = {}) {
           ['SportyBet', resolveSportyCode],
           ['Bet9ja', resolveBet9jaCode],
         ];
-  let resolved = null;
-  let sourceBook = null;
+  let resolved = fromPicture && { ok: true, legs: fromPicture };
+  let sourceBook = fromPicture ? 'Your screenshot' : null;
   const readerErrors = [];
-  for (const [book, reader] of readers) {
+  for (const [book, reader] of fromPicture ? [] : readers) {
     try {
       const attempt = await reader(code);
       if (attempt.ok) {
@@ -5874,7 +5867,7 @@ async function handleCodeConvert(request, env = {}) {
   // A Bet9ja leg arrives with no native selection IDs, so each one is matched
   // to a real SportyBet fixture and market. Whatever maps is carried forward;
   // the rest keep a per-leg reason instead of failing the whole slip.
-  if (sourceBook === 'Bet9ja') {
+  if (sourceBook !== 'SportyBet') {
     // A swapped leg already carries a real SportyBet selection; mapping it again
     // would only rediscover that its original market is not priced there.
     // The saved match list answers most legs without a search each.
@@ -5906,6 +5899,7 @@ async function handleCodeConvert(request, env = {}) {
     });
   };
   const alternativesFor = (leg) => {
+    if (leg.unknownBet) return [];
     const eventId = leg.sourceSelection?.eventId || leg.mappedEventId || null;
     const tree = eventId ? trees.get(eventId) : null;
     // A full-match pick must not be offered a half-time replacement.
@@ -6080,7 +6074,9 @@ async function handleCodeConvert(request, env = {}) {
     );
   }
 
-  const combined = inCode.reduce((total, leg) => total * (leg.odds || 1), 1);
+  // What the new code pays, so SportyBet's prices and not the other bookmaker's.
+  const paid = (leg) => leg.converted?.odds ?? leg.odds ?? null;
+  const combined = inCode.reduce((total, leg) => total * (paid(leg) || 1), 1);
   const payload = {
     sourceBook,
     targetBook: 'SportyBet',
@@ -6088,11 +6084,11 @@ async function handleCodeConvert(request, env = {}) {
     bookingCode,
     combined: Number(combined.toFixed(4)),
     legs: inCode.length,
-    legsList: inCode.map(({ event, market, selection, odds }) => ({
-      event: event || null,
-      market: market || null,
-      selection: selection || null,
-      odds: odds ?? null,
+    legsList: inCode.map((leg) => ({
+      event: leg.event || null,
+      market: leg.market || null,
+      selection: leg.selection || null,
+      odds: paid(leg),
     })),
     partial: skipped.length > 0,
     skipped,
@@ -11480,6 +11476,7 @@ async function route(request, env) {
       '/api/ask',
       '/api/slip',
       '/api/convert-code',
+      '/api/slip-picture',
       '/api/combine',
       '/api/trim',
       '/api/edit',
@@ -11571,6 +11568,7 @@ async function route(request, env) {
   if (pathname === '/api/ask' && request.method === 'POST') return handleAsk(request, env);
   if (pathname === '/api/slip' && request.method === 'POST') return handleSlip(request, env);
   if (pathname === '/api/convert-code' && request.method === 'POST') return handleCodeConvert(request, env);
+  if (pathname === '/api/slip-picture' && request.method === 'POST') return handleSlipPicture(request, env);
   if (pathname === '/api/combine' && request.method === 'POST') return handleCombine(request);
   if (pathname === '/api/trim' && request.method === 'POST') return handleTrim(request);
   if (pathname === '/api/edit' && request.method === 'POST') return handleEdit(request, env);
