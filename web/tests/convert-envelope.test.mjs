@@ -197,19 +197,23 @@ test('gap 1: a corners leg decodes to the corners family with its line and carri
   assert.equal(stub.sent[0][0].marketId, '5', 'the corner market is the one minted');
 });
 
-test('gap 2: cards decode to the cards family but say referee data is missing', async () => {
+test('gap 2: a cards pick lands on the cards market and says referee data is missing', async () => {
   const id = '912001';
   const stub = stubFetch({
     legs: [bet9jaLeg({ id, market: 'Bookings Over/Under', sgn: 'Over', odds: 1.8, key: 'S_OU@3.5' })],
     fixtures: [sportyFixture({ id })],
-    // The book prices cards under a name the goal-totals matcher must not take.
-    markets: [totalsMarket({ id: '7', desc: 'Total Cards', total: 3.5, prefix: 'k' })],
+    // The goals line comes first and must not be taken for the cards one.
+    markets: [
+      totalsMarket({ id: '18', total: 3.5 }),
+      totalsMarket({ id: '7', desc: 'Total Cards', total: 3.5, prefix: 'k' }),
+    ],
   });
 
   const { body } = await withFetch(stub.handler, () => convertEnvelope(CODE));
   const [leg] = body.legs;
   assert.equal(leg.market.family, 'cards');
-  assert.equal(leg.status, 'skipped');
+  assert.equal(leg.status, 'mapped');
+  assert.equal(stub.sent[0][0].marketId, '7');
   assert.equal(leg.support.expressible, true);
   assert.match(leg.support.note, /referee/i);
 });

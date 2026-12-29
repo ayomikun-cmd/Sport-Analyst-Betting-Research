@@ -325,7 +325,15 @@
               </label>
               <button class="btn btn-red" id="convert-code-run" type="submit">Read and rebuild</button>
             </form>
-            <p class="hint conversion-limit">SportyBet is currently the only supported source and destination.</p>
+            <div class="picture-convert" id="picture-convert">
+              <b>Or use a screenshot</b>
+              <p class="hint">
+                For Bet9ja, GOKAbet or any other bookmaker. Open the slip there, take a screenshot that shows every game,
+                and add it here. A long slip can be up to 4 screenshots. Pictures are read once and not kept.
+              </p>
+              <input id="picture-files" type="file" accept="image/*" multiple hidden />
+              <button class="btn btn-ghost" id="picture-run" type="button">Add screenshots</button>
+            </div>
             <details class="combine-panel">
               <summary>Combine SportyBet codes</summary>
               <p class="hint">

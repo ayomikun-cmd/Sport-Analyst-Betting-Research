@@ -1102,3 +1102,9 @@ table.log tr[data-tipster]:hover td { background: var(--panel-2); }
   .topbar { padding-top: env(safe-area-inset-top); }
   .mobile-nav { margin-bottom: env(safe-area-inset-bottom); }
 }
+
+/* Converting from screenshots */
+.picture-convert { display: grid; justify-items: start; gap: 8px; margin: 16px 0; padding-top: 16px; border-top: 1px solid var(--line); }
+.picture-convert .hint { margin: 0; }
+.picture-check { margin: 0 0 12px; color: #f0b35b; font-weight: 600; }
+.picture-check.sure { color: var(--good); }

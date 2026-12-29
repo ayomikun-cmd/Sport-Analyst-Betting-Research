@@ -18,6 +18,7 @@ export default [
       'worker.js',
       'tipsters.js',
       'tipster-feed.js',
+      'pick-match.js',
       'ledger.js',
       'edit.js',
       'live.js',

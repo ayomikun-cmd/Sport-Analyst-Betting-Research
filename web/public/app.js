@@ -8,6 +8,7 @@ import {
   setBusy,
 } from './ui-behavior.js';
 import { oddsSnapshot } from './feed-state.js';
+import { PICTURE_LIMITS, cutPictures, joinPieces, readingCheck } from './slip-picture.js';
 import { newsNames } from './slips-state.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -673,11 +674,15 @@ function renderConversionResult(data, title) {
     <p class="booking-note">${escapeHtml(data.supportMessage || 'This creates a shareable code only. No bet is placed.')}</p>`;
 }
 let codeConvertSwaps = [];
+/** The picks read from screenshots, while those are what is being converted. */
+let pictureSlip = null;
 
 async function runCodeConvert(swaps = codeConvertSwaps) {
   const code = $('#conversion-code').value.trim();
-  if (!code) return toast('Paste a booking code or link');
-  rememberCode(code);
+  if (!pictureSlip) {
+    if (!code) return toast('Paste a booking code or link');
+    rememberCode(code);
+  }
   codeConvertSwaps = swaps;
   const button = $('#convert-code-run');
   const out = $('#conversion-out');
@@ -688,7 +693,11 @@ async function runCodeConvert(swaps = codeConvertSwaps) {
     const response = await fetch('/api/convert-code', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code, target: $('#conversion-target').value, swaps }),
+      body: JSON.stringify({
+        ...(pictureSlip ? { legs: pictureSlip.legs } : { code }),
+        target: $('#conversion-target').value,
+        swaps,
+      }),
     });
     const data = await response.json().catch(() => ({}));
     // A slip where nothing carried answers 422, but its per-leg report is still
@@ -700,11 +709,16 @@ async function runCodeConvert(swaps = codeConvertSwaps) {
       {
         ...data,
         note: data.note || data.error,
-        supportMessage:
-          'SportyBet and Bet9ja source slips are supported. BetKing, GokaBet and 1xBet codes cannot yet be read or minted.',
+        supportMessage: pictureSlip
+          ? 'Compare every game and pick below with your own slip before you bet. No bet has been placed.'
+          : 'This works for SportyBet codes, and for Bet9ja codes when Bet9ja allows it. For other bookmakers, use a screenshot.',
       },
       `${data.sourceBook} → ${data.targetBook}`,
     );
+    if (pictureSlip) {
+      const { sure, text } = readingCheck(pictureSlip);
+      out.insertAdjacentHTML('afterbegin', `<p class="picture-check${sure ? ' sure' : ''}">${escapeHtml(text)}</p>`);
+    }
     // The report lands well below the form, so without this the button looks
     // like it did nothing. Instant, not smooth: a jump is not lost when the
     // animation cannot run (background tab, reduced motion, no frames yet).
@@ -714,6 +728,61 @@ async function runCodeConvert(swaps = codeConvertSwaps) {
     out.textContent = error.message;
   } finally {
     setBusy(button, false);
+  }
+}
+
+/** Reads screenshots piece by piece, then converts what was on them. */
+async function convertPictures(files) {
+  if (!files.length) return;
+  if (files.length > PICTURE_LIMITS.files) return toast(`Add up to ${PICTURE_LIMITS.files} screenshots at a time`);
+  const button = $('#picture-run');
+  const out = $('#conversion-out');
+  const say = (text) => {
+    out.className = 'panel';
+    out.innerHTML = `<p class="hint" role="status">${escapeHtml(text)}</p>`;
+  };
+  setBusy(button, true, 'Reading…');
+  say('Opening your screenshots…');
+  out.scrollIntoView({ block: 'center', behavior: 'instant' });
+  try {
+    const pieces = await cutPictures(files);
+    const parts = [];
+    for (const [index, image] of pieces.entries()) {
+      say(pieces.length > 1 ? `Reading part ${index + 1} of ${pieces.length}…` : 'Reading your slip…');
+      parts.push(await readPicture(image, say));
+    }
+    const slip = joinPieces(parts);
+    if (!slip.legs.length) {
+      throw new Error(
+        'No games were found on that picture. Use a screenshot of the open slip, with the team names showing.',
+      );
+    }
+    pictureSlip = slip;
+    $('#conversion-code').value = '';
+    say(`Read ${slip.legs.length} ${slip.legs.length === 1 ? 'pick' : 'picks'}. Finding them on SportyBet…`);
+    await runCodeConvert([]);
+  } catch (error) {
+    out.className = 'panel empty-state';
+    out.textContent = error.message;
+  } finally {
+    setBusy(button, false);
+  }
+}
+
+/** One piece. The free reader allows only so much a minute, so a busy answer
+ * is waited out rather than losing the pieces already read. */
+async function readPicture(image, say) {
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await fetch('/api/slip-picture', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ image }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.ok) return data;
+    if (response.status !== 429 || attempt >= 3) throw new Error(data.error || `HTTP ${response.status}`);
+    say('The picture reader is busy. Carrying on in a moment…');
+    await new Promise((resolve) => setTimeout(resolve, 20_000));
   }
 }
 
@@ -1304,6 +1373,7 @@ async function runAsk(question, context = {}) {
     if (data.convert) {
       $('#conversion-code').value = data.convert.code;
       if ($('#conversion-target')) $('#conversion-target').value = data.convert.target;
+      pictureSlip = null;
       if (data.convert.run) runCodeConvert([]);
     }
     if (!data.answer) {
@@ -1446,10 +1516,19 @@ function bind() {
 
   $('#code-convert-form').addEventListener('submit', (event) => {
     event.preventDefault();
+    pictureSlip = null;
     runCodeConvert([]);
   });
 
+  $('#picture-run').addEventListener('click', () => $('#picture-files').click());
+  $('#picture-files').addEventListener('change', (event) => {
+    const files = [...event.target.files];
+    event.target.value = '';
+    convertPictures(files);
+  });
+
   $('#conversion-code').addEventListener('input', () => {
+    pictureSlip = null;
     codeConvertSwaps = [];
   });
 
