@@ -324,14 +324,18 @@ export function createTipsterService({ store, fetchShare, settle, fetchText, fet
     };
   }
 
-  /** Settles a few open picks per call, oldest first. */
+  /** Settles a few open picks per call, the longest unchecked first, so a slip
+   * that never settles does not hold up the others. */
   async function settleOpen(tipster, budget = SETTLE_BUDGET) {
     let used = 0;
-    for (const pick of tipster.picks) {
+    const open = tipster.picks
+      .filter((pick) => pick.status === 'open' || pick.status === 'manual')
+      .filter((pick) => !(pick.firstKickoff && Date.parse(pick.firstKickoff) > now()))
+      .sort((a, b) => (a.checkedAt || '').localeCompare(b.checkedAt || ''));
+    for (const pick of open) {
       if (used >= budget) break;
-      if (pick.status !== 'open' && pick.status !== 'manual') continue;
-      if (pick.firstKickoff && Date.parse(pick.firstKickoff) > now()) continue;
       used += 1;
+      pick.checkedAt = new Date(now()).toISOString();
       const data = await fetchShare(pick.code).catch(() => null);
       const events = (Array.isArray(data?.outcomes) ? data.outcomes : []).filter(Boolean);
       if (!events.length) continue;
@@ -369,7 +373,48 @@ export function createTipsterService({ store, fetchShare, settle, fetchText, fet
     return validations;
   }
 
+  const newChannel = (handle, channel, name) => ({
+    handle,
+    name,
+    source: 'telegram',
+    channel,
+    url: `https://t.me/${channel}`,
+    createdAt: new Date(now()).toISOString(),
+    lastMessageId: 0,
+    picks: [],
+  });
+
   return {
+    /**
+     * Keeps the record of a punter whose posts the feed already reads. codes are
+     * { code, postedAt, url } the feed found, some of them inside pictures, which
+     * a channel's text alone would miss.
+     */
+    async track({ channel, name, codes = [] }) {
+      const handle = normaliseHandle(channel);
+      const tipster = (await load(handle)) || newChannel(handle, channel, name);
+      tipster.name = name;
+      let used = await scanTelegram(tipster).catch(() => 0);
+      const known = new Set(tipster.picks.map((pick) => pick.code));
+      for (const row of codes) {
+        if (used >= SCAN_VALIDATIONS) break;
+        if (known.has(row.code)) continue;
+        used += 1;
+        const pick = await readPick(row.code, row.postedAt, row.url);
+        if (pick) tipster.picks.push(pick);
+      }
+      tipster.picks.sort((a, b) => (a.postedAt < b.postedAt ? -1 : 1));
+      await settleOpen(tipster);
+      await save(tipster);
+      const results = Object.fromEntries(
+        tipster.picks.map((pick) => [
+          pick.code,
+          { status: pick.status, settledAt: pick.settledAt || null, odds: pick.settledOdds || null },
+        ]),
+      );
+      return { stats: summary(tipster, now()).allTime, results };
+    },
+
     async list() {
       const handles = await store.members(indexKey);
       const rows = (await Promise.all(handles.map((handle) => load(handle)))).filter(Boolean);
@@ -411,16 +456,7 @@ export function createTipsterService({ store, fetchShare, settle, fetchText, fet
       const handle = normaliseHandle(channel);
       const existing = await load(handle);
       if (existing) return this.get(handle, { refresh: true });
-      const tipster = {
-        handle,
-        name: channel,
-        source: 'telegram',
-        channel,
-        url: `https://t.me/${channel}`,
-        createdAt: new Date(now()).toISOString(),
-        lastMessageId: 0,
-        picks: [],
-      };
+      const tipster = newChannel(handle, channel, channel);
       await scanTelegram(tipster);
       await save(tipster);
       return this.get(handle);

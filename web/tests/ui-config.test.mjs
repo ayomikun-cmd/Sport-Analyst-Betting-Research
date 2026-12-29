@@ -33,7 +33,15 @@ test('mobile and accessible navigation are present', async () => {
   assert.match(html, /class="mobile-nav"/);
   assert.match(html, /id="main-content"/);
   const primaryNav = html.match(/<nav[^>]*id="nav"[^>]*>([\s\S]*?)<\/nav>/)?.[1] || '';
-  assert.match(primaryNav, /href="#feed"[^>]*>Fixtures/);
+  for (const [id, label] of [
+    ['tipster-feed', 'Feed'],
+    ['tipsters', 'Discover'],
+    ['scan', 'Convert'],
+    ['alerts', 'Alerts'],
+    ['slips', 'Me'],
+  ]) {
+    assert.match(primaryNav, new RegExp(`href="#${id}"[^>]*>${label}`));
+  }
   assert.doesNotMatch(primaryNav, /href="#(?:build|research)"/);
   assert.doesNotMatch(html, /id="(?:build|research|build-run|research-form)"/);
   assert.match(app, /data-ask-event=/);
@@ -118,7 +126,16 @@ test('the page has no removed sections, and every menu link leads somewhere', as
   for (const gone of ['lab', 'record', 'methodology', 'ledger']) assert.equal(ids.has(gone), false, gone);
   for (const [, target] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(ids.has(target), target);
   // A page script that looks for an element that is gone would stop at that line.
-  for (const file of ['app.js', 'slips-ui.js', 'edit-ui.js', 'feed-ui.js', 'install-ui.js', 'tipsters-ui.js']) {
+  for (const file of [
+    'app.js',
+    'slips-ui.js',
+    'edit-ui.js',
+    'feed-ui.js',
+    'install-ui.js',
+    'tipsters-ui.js',
+    'live-ui.js',
+    'views.js',
+  ]) {
     const script = await readFile(`public/${file}`, 'utf8');
     for (const [, id] of script.matchAll(/\$\('#([a-z-]+)'\)[.\n]/g)) {
       assert.ok(ids.has(id) || script.includes(`id="${id}"`), `${file} looks for #${id}`);

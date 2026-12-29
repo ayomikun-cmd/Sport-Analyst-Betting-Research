@@ -24,19 +24,15 @@
 
     <header class="topbar">
       <div class="wrap topbar-inner">
-        <a class="brand" href="#scan"
+        <a class="brand" href="#tipster-feed"
           ><img class="brand-logo" src="/img/logo.svg" alt="Sport Analyst" />SPORT<span>ANALYST</span></a
         >
         <nav class="nav" id="nav" aria-label="Primary navigation">
-          <a href="#ask" class="active">Ask</a>
-          <a href="#plan">Plan</a>
-          <a href="#slips">My slips</a>
-          <a href="#tipster-feed">Tips</a>
-          <a href="#edit">Edit</a>
-          <a href="#scan">Convert</a>
-          <a href="#feed">Fixtures</a>
-          <a href="#live">Live</a>
-          <a href="#tipsters">Tipsters</a>
+          <a href="#tipster-feed" data-tab-link="feed">Feed</a>
+          <a href="#tipsters" data-tab-link="discover">Discover</a>
+          <a href="#scan" data-tab-link="convert">Convert</a>
+          <a href="#alerts" data-tab-link="alerts">Alerts<b class="badge" data-unread hidden></b></a>
+          <a href="#slips" data-tab-link="me">Me</a>
         </nav>
         <button class="btn btn-red btn-sm install-app" id="install-app" type="button" hidden>Install app</button>
         <div class="status" id="status"><span class="dot"></span><span id="status-text">connecting</span></div>
@@ -44,9 +40,39 @@
     </header>
 
     <main class="wrap" id="main-content">
-      <section id="ask" class="section reveal">
+      <section id="tipster-feed" class="section" data-tab="feed">
+        <h2 class="sr-only">Feed</h2>
+        <form class="ask-bar" id="ask-bar">
+          <span aria-hidden="true">✦</span>
+          <input
+            class="input"
+            id="ask-bar-input"
+            placeholder="Ask for a slip or about a match"
+            autocomplete="off"
+            aria-label="Ask Sport Analyst"
+          />
+          <button class="btn btn-red btn-sm" type="submit">Ask</button>
+        </form>
+        <div class="feed-tabs" id="tipfeed-tabs" role="group" aria-label="Whose slips to show">
+          <button type="button" data-feed-tab="following" aria-pressed="true">Following</button>
+          <button type="button" data-feed-tab="all" aria-pressed="false">Everyone</button>
+          <button type="button" data-feed-tab="top" aria-pressed="false">Top punters</button>
+        </div>
+        <div class="feed-tools">
+          <select class="select" id="tipfeed-status" aria-label="Which slips to show">
+            <option value="all">All slips</option>
+            <option value="open">Still to start</option>
+            <option value="settled">Won or lost</option>
+          </select>
+          <span class="hint" id="tipfeed-note" role="status"></span>
+          <button class="btn btn-ghost btn-sm" type="button" id="tipfeed-refresh">Refresh</button>
+        </div>
+        <div id="tipfeed-list"><div class="skeleton" style="height: 180px"></div></div>
+      </section>
+
+      <section id="ask" class="section" data-tab="feed" hidden>
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">01</span>
+          <a class="back-link" href="#tipster-feed">← Feed</a>
           <h2>Ask Sport Analyst</h2>
           <p class="hint">
             Build a slip for a date range and target odds, ask follow-up questions about it, or research a fixture.
@@ -141,158 +167,135 @@
         </div>
       </section>
 
-      <section id="plan" class="section reveal">
-        <div class="section-head">
-          <span class="sec-index" aria-hidden="true">02</span>
-          <h2>Start from your stake</h2>
-          <p class="hint">
-            Say what you want to risk and what you want back. You get a few slips to compare, with the real chance of
-            each and SportyBet's win bonus counted.
-          </p>
-        </div>
-        <div class="convert-card">
-          <form id="plan-form">
-            <label class="field"
-              ><span class="label">Stake (₦)</span
-              ><input class="input" id="plan-stake" type="number" min="1" max="1000000" step="any" value="100" />
-            </label>
-            <label class="field"
-              ><span class="label">Win (₦)</span
-              ><input class="input" id="plan-win" type="number" min="2" step="any" placeholder="e.g. 1000000" />
-            </label>
-            <label class="field"
-              ><span class="label">When</span
-              ><select class="select" id="plan-days">
-                <option value="7">Next 7 days</option>
-                <option value="3">Next 3 days</option>
-                <option value="today">Today</option>
-                <option value="tomorrow">Tomorrow</option>
-              </select>
-            </label>
-            <label class="field"
-              ><span class="label">Weekly limit (₦)</span
-              ><input class="input" id="plan-limit" type="number" min="0" step="any" placeholder="No limit" />
-            </label>
-            <p class="hint" id="plan-limit-status" role="status"></p>
-            <button class="btn btn-red" id="plan-run" type="submit">Show my options</button>
-          </form>
-        </div>
-        <div id="plan-out" aria-live="polite" hidden></div>
-      </section>
+      <nav class="subnav" data-subnav="discover" aria-label="Discover" hidden>
+        <a href="#tipsters">Punters</a>
+        <a href="#feed">Fixtures</a>
+      </nav>
 
-      <section id="slips" class="section reveal">
+      <section id="tipsters" class="section" data-tab="discover" hidden>
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">03</span>
-          <h2>My slips</h2>
+          <h2>Punters</h2>
           <p class="hint">
-            Your open codes side by side: games they share, odds that moved, closed picks and players newly out, while
-            there is still time to change them. Kept in this browser.
+            Records kept honestly: a code counts only if it was posted before its first match kicked off, and it is
+            settled from SportyBet's own results at one unit a slip.
           </p>
         </div>
-        <div class="convert-card">
-          <form id="slips-form">
-            <label class="field" for="slips-code"><span class="label">SportyBet code or link</span></label>
-            <div class="row">
-              <input class="input" id="slips-code" placeholder="Paste code or link" autocomplete="off" spellcheck="false" />
-              <button class="btn btn-red" type="submit">Add</button>
-            </div>
-          </form>
+        <div class="feed-tools">
+          <select class="select" id="tipster-sort" aria-label="Order of punters">
+            <option value="winRate">Best win rate</option>
+            <option value="roi">Best returns</option>
+            <option value="followers">Most followers</option>
+          </select>
         </div>
         <div class="panel">
-          <div id="slips-list"></div>
-          <div class="row">
-            <button class="btn btn-ghost btn-sm" type="button" id="slips-check">Check now</button>
-            <button class="btn btn-ghost btn-sm" type="button" id="slips-alerts" hidden>Turn on alerts</button>
-          </div>
-          <p class="hint" id="slips-checked" role="status"></p>
-          <label class="edit-check"
-            ><input type="checkbox" id="nba-watch" /><span>Tell me when SportyBet opens more NBA games</span></label
-          >
-          <p class="hint" id="nba-status" role="status"></p>
+          <div id="tipster-list" aria-live="polite"><p class="empty-state">Loading punters…</p></div>
         </div>
-        <div id="slips-overlap"></div>
-      </section>
-
-      <section id="tipster-feed" class="section reveal">
-        <div class="section-head">
-          <span class="sec-index" aria-hidden="true">04</span>
-          <h2>Tipster codes</h2>
-          <p class="hint">
-            New codes from Moore Tips, Sammy Odims and 39billion, soon after they post on Telegram. Bet9ja codes come with
-            a SportyBet copy, and long slips are cut to about 1,000 and 10,000 odds.
-          </p>
-        </div>
-        <div class="row feed-actions">
-          <button class="btn btn-red btn-sm" type="button" id="tipfeed-alert" hidden>Alert me when they post</button>
-          <span class="hint" id="tipfeed-note" aria-live="polite"></span>
-        </div>
-        <div id="tipfeed-list"><p class="empty-state">Loading codes…</p></div>
-      </section>
-
-      <section id="edit" class="section reveal">
-        <div class="section-head">
-          <span class="sec-index" aria-hidden="true">05</span>
-          <h2>Edit my code</h2>
-          <p class="hint">
-            Paste your SportyBet code. Every match is checked for a pick where SportyBet keeps a smaller cut, then you
-            get a new code at the odds you choose.
-          </p>
-        </div>
-        <div class="convert-card">
-          <form id="edit-form">
-            <label class="field" for="edit-code"><span class="label">SportyBet code or link</span></label>
-            <input
-              class="input"
-              id="edit-code"
-              placeholder="Paste code or link"
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <fieldset class="edit-targets">
-              <legend class="label">Total odds</legend>
-              <label><input type="radio" name="edit-target" value="1000" checked /><span>1,000</span></label>
-              <label><input type="radio" name="edit-target" value="10000" /><span>10,000</span></label>
-              <label><input type="radio" name="edit-target" value="custom" /><span>Other</span></label>
-              <label><input type="radio" name="edit-target" value="keep" /><span>Keep every match</span></label>
-            </fieldset>
-            <label class="field" id="edit-custom-field" hidden
-              ><span class="label">Your total odds</span>
+        <div class="tipster-add">
+          <form class="panel tipster-form" id="tipster-follow">
+            <b>Track another Telegram channel</b>
+            <span class="hint">Public channels only. New posts are read from the channel's own timestamps.</span>
+            <div class="row">
               <input
                 class="input"
-                id="edit-custom"
-                type="number"
-                min="2"
-                max="100000"
-                step="any"
-                placeholder="e.g. 500"
-              />
-            </label>
-            <label class="edit-check"
-              ><input type="checkbox" id="edit-likely" /><span
-                >Likely picks only (55% chance or better, going by SportyBet's prices)</span
-              ></label
+                id="tipster-channel"
+                placeholder="t.me/channel or @channel"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="Telegram channel"
+              /><button class="btn btn-ghost" type="submit">Track</button>
+            </div>
+          </form>
+          <form class="panel tipster-form" id="tipster-x">
+            <b>Add an X post</b>
+            <span class="hint"
+              >Paste the post link. Its time comes from the post itself, so it cannot be backdated.</span
             >
-            <label class="edit-check"
-              ><input type="checkbox" id="edit-same-kind" /><span
-                >Same kind of bet only (a handicap stays a handicap)</span
-              ></label
+            <div class="row">
+              <input
+                class="input"
+                id="tipster-x-url"
+                placeholder="https://x.com/name/status/…"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="X post link"
+              /><button class="btn btn-ghost" type="submit">Add</button>
+            </div>
+          </form>
+          <form class="panel tipster-form" id="tipster-post">
+            <b>Post your own slip</b>
+            <span class="hint"
+              >Build a public record under a handle. Your first post gives you a key, kept in this browser.</span
             >
-            <button class="btn btn-red" id="edit-run" type="submit">Edit my code</button>
+            <div class="row">
+              <input
+                class="input"
+                id="tipster-handle"
+                placeholder="Handle"
+                autocomplete="off"
+                spellcheck="false"
+                maxlength="32"
+                aria-label="Your handle"
+              /><input
+                class="input"
+                id="tipster-code"
+                placeholder="SportyBet code"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="SportyBet code"
+              /><button class="btn btn-red" type="submit">Post</button>
+            </div>
+            <details class="edit-left" id="tipster-keys">
+              <summary>Posting keys</summary>
+              <p class="hint">
+                A handle can only be used with its key. If the key is lost, so is the handle, so keep the file somewhere
+                safe and private.
+              </p>
+              <div id="tipster-key-list"></div>
+              <div class="row">
+                <button class="btn btn-ghost btn-sm" type="button" id="tipster-key-restore">Restore from file</button>
+                <input id="tipster-key-file" type="file" accept="application/json,.json" hidden />
+              </div>
+            </details>
           </form>
         </div>
-        <div id="edit-out" class="panel" aria-live="polite" hidden></div>
-        <article class="panel" id="edit-score">
-          <h3>Do the swaps help?</h3>
-          <p class="hint">
-            Each edit is saved when it is made. After full time, the old pick and the new pick are both checked.
-          </p>
-          <div id="edit-score-body"><p class="hint">Loading results…</p></div>
-        </article>
+        <div id="tipster-detail" class="panel empty-state" style="margin-top: 14px">
+          Tap a punter to see every counted pick, its kickoff and how it settled.
+        </div>
       </section>
 
-      <section id="scan" class="section reveal">
+      <section id="feed" class="section" data-tab="discover" hidden>
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">06</span>
+          <h2>Upcoming fixtures</h2>
+          <p class="hint">Choose a price to add it to your slip, or open a match for research.</p>
+          <div class="chips" id="league-chips"></div>
+          <div class="day-tabs" id="day-tabs">
+            <button class="day-tab active" data-day="today">Today</button>
+            <button class="day-tab" data-day="tomorrow">Tomorrow</button>
+            <input type="date" id="day-date" class="day-date" aria-label="Pick a date" />
+          </div>
+        </div>
+        <p class="feed-meta" id="feed-meta" aria-live="polite" aria-busy="true">
+          <span id="feed-count">loading fixtures…</span>
+          <time class="odds-snapshot" id="feed-snapshot" data-odds-snapshot=""></time>
+        </p>
+        <div class="board" id="board">
+          <div class="skeleton" style="height: 200px"></div>
+          <div class="skeleton" style="height: 200px"></div>
+        </div>
+        <p class="feed-disclaimer">
+          Prices are bookmaker snapshots; displayed percentages are market-derived, not independent forecasts. Confirm
+          the current price before making any decision.
+        </p>
+      </section>
+
+      <nav class="subnav" data-subnav="convert" aria-label="Convert" hidden>
+        <a href="#scan">Convert</a>
+        <a href="#edit">Edit odds</a>
+        <a href="#plan">Build</a>
+      </nav>
+
+      <section id="scan" class="section" data-tab="convert" hidden>
+        <div class="section-head">
           <h2>Convert a booking code</h2>
           <p class="hint">Paste a code or slip link, then rebuild it on a supported book.</p>
         </div>
@@ -400,9 +403,163 @@
         </div>
       </section>
 
-      <section id="live" class="section reveal">
+      <section id="edit" class="section" data-tab="convert" hidden>
         <div class="section-head">
-          <span class="sec-index live-dot" aria-hidden="true">●</span>
+          <h2>Edit my code</h2>
+          <p class="hint">
+            Paste your SportyBet code. Every match is checked for a pick where SportyBet keeps a smaller cut, then you
+            get a new code at the odds you choose.
+          </p>
+        </div>
+        <div class="convert-card">
+          <form id="edit-form">
+            <label class="field" for="edit-code"><span class="label">SportyBet code or link</span></label>
+            <input
+              class="input"
+              id="edit-code"
+              placeholder="Paste code or link"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <fieldset class="edit-targets">
+              <legend class="label">Total odds</legend>
+              <label><input type="radio" name="edit-target" value="1000" checked /><span>1,000</span></label>
+              <label><input type="radio" name="edit-target" value="10000" /><span>10,000</span></label>
+              <label><input type="radio" name="edit-target" value="custom" /><span>Other</span></label>
+              <label><input type="radio" name="edit-target" value="keep" /><span>Keep every match</span></label>
+            </fieldset>
+            <label class="field" id="edit-custom-field" hidden
+              ><span class="label">Your total odds</span>
+              <input
+                class="input"
+                id="edit-custom"
+                type="number"
+                min="2"
+                max="100000"
+                step="any"
+                placeholder="e.g. 500"
+              />
+            </label>
+            <label class="edit-check"
+              ><input type="checkbox" id="edit-likely" /><span
+                >Likely picks only (55% chance or better, going by SportyBet's prices)</span
+              ></label
+            >
+            <label class="edit-check"
+              ><input type="checkbox" id="edit-same-kind" /><span
+                >Same kind of bet only (a handicap stays a handicap)</span
+              ></label
+            >
+            <button class="btn btn-red" id="edit-run" type="submit">Edit my code</button>
+          </form>
+        </div>
+        <div id="edit-out" class="panel" aria-live="polite" hidden></div>
+        <article class="panel" id="edit-score">
+          <h3>Do the swaps help?</h3>
+          <p class="hint">
+            Each edit is saved when it is made. After full time, the old pick and the new pick are both checked.
+          </p>
+          <div id="edit-score-body"><p class="hint">Loading results…</p></div>
+        </article>
+      </section>
+
+      <section id="plan" class="section" data-tab="convert" hidden>
+        <div class="section-head">
+          <h2>Start from your stake</h2>
+          <p class="hint">
+            Say what you want to risk and what you want back. You get a few slips to compare, with the real chance of
+            each and SportyBet's win bonus counted.
+          </p>
+        </div>
+        <div class="convert-card">
+          <form id="plan-form">
+            <label class="field"
+              ><span class="label">Stake (₦)</span
+              ><input class="input" id="plan-stake" type="number" min="1" max="1000000" step="any" value="100" />
+            </label>
+            <label class="field"
+              ><span class="label">Win (₦)</span
+              ><input class="input" id="plan-win" type="number" min="2" step="any" placeholder="e.g. 1000000" />
+            </label>
+            <label class="field"
+              ><span class="label">When</span
+              ><select class="select" id="plan-days">
+                <option value="7">Next 7 days</option>
+                <option value="3">Next 3 days</option>
+                <option value="today">Today</option>
+                <option value="tomorrow">Tomorrow</option>
+              </select>
+            </label>
+            <label class="field"
+              ><span class="label">Weekly limit (₦)</span
+              ><input class="input" id="plan-limit" type="number" min="0" step="any" placeholder="No limit" />
+            </label>
+            <p class="hint" id="plan-limit-status" role="status"></p>
+            <button class="btn btn-red" id="plan-run" type="submit">Show my options</button>
+          </form>
+        </div>
+        <div id="plan-out" aria-live="polite" hidden></div>
+      </section>
+
+      <section id="alerts" class="section" data-tab="alerts" hidden>
+        <div class="section-head">
+          <h2>Alerts</h2>
+          <p class="hint" id="alerts-count"></p>
+        </div>
+        <div class="row alerts-tools">
+          <button class="btn btn-red btn-sm" type="button" id="tipfeed-alert" hidden>Turn on notifications</button>
+          <button class="btn btn-ghost btn-sm" type="button" id="alerts-read" hidden>Mark all read</button>
+        </div>
+        <p class="hint" id="alerts-note" role="status"></p>
+        <div id="alerts-list"><p class="panel empty-state">Loading alerts…</p></div>
+      </section>
+
+      <nav class="subnav" data-subnav="me" aria-label="Me" hidden>
+        <a href="#slips">My slips</a>
+        <a href="#live">Live</a>
+        <a href="#following">Following</a>
+      </nav>
+
+      <section id="slips" class="section" data-tab="me" hidden>
+        <div class="section-head">
+          <h2>My slips</h2>
+          <p class="hint">
+            Your open codes side by side: games they share, odds that moved, closed picks and players newly out, while
+            there is still time to change them. Kept in this browser.
+          </p>
+        </div>
+        <div class="convert-card">
+          <form id="slips-form">
+            <label class="field" for="slips-code"><span class="label">SportyBet code or link</span></label>
+            <div class="row">
+              <input
+                class="input"
+                id="slips-code"
+                placeholder="Paste code or link"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button class="btn btn-red" type="submit">Add</button>
+            </div>
+          </form>
+        </div>
+        <div class="panel">
+          <div id="slips-list"></div>
+          <div class="row">
+            <button class="btn btn-ghost btn-sm" type="button" id="slips-check">Check now</button>
+            <button class="btn btn-ghost btn-sm" type="button" id="slips-alerts" hidden>Turn on alerts</button>
+          </div>
+          <p class="hint" id="slips-checked" role="status"></p>
+          <label class="edit-check"
+            ><input type="checkbox" id="nba-watch" /><span>Tell me when SportyBet opens more NBA games</span></label
+          >
+          <p class="hint" id="nba-status" role="status"></p>
+        </div>
+        <div id="slips-overlap"></div>
+      </section>
+
+      <section id="live" class="section" data-tab="me" hidden>
+        <div class="section-head">
           <h2>Live tracker</h2>
           <p class="hint">
             Open a SportyBet code to follow its games: live score and clock, where each pick stands, the book's and the
@@ -446,115 +603,12 @@
         </div>
       </section>
 
-      <section id="feed" class="section reveal">
+      <section id="following" class="section" data-tab="me" hidden>
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">07</span>
-          <h2>Upcoming fixtures</h2>
-          <p class="hint">Choose a price to add it to your slip, or open a match for research.</p>
-          <div class="chips" id="league-chips"></div>
-          <div class="day-tabs" id="day-tabs">
-            <button class="day-tab active" data-day="today">Today</button>
-            <button class="day-tab" data-day="tomorrow">Tomorrow</button>
-            <input type="date" id="day-date" class="day-date" aria-label="Pick a date" />
-          </div>
+          <h2>Following</h2>
+          <p class="hint">Their slips fill your Feed and Alerts. Kept in this browser.</p>
         </div>
-        <p class="feed-meta" id="feed-meta" aria-live="polite" aria-busy="true">
-          <span id="feed-count">loading fixtures…</span>
-          <time class="odds-snapshot" id="feed-snapshot" data-odds-snapshot=""></time>
-        </p>
-        <div class="board" id="board">
-          <div class="skeleton" style="height: 200px"></div>
-          <div class="skeleton" style="height: 200px"></div>
-        </div>
-        <p class="feed-disclaimer">
-          Prices are bookmaker snapshots; displayed percentages are market-derived, not independent forecasts. Confirm
-          the current price before making any decision.
-        </p>
-      </section>
-
-      <section id="tipsters" class="section reveal">
-        <div class="section-head">
-          <span class="sec-index" aria-hidden="true">08</span>
-          <h2>Tipsters</h2>
-          <p class="hint">
-            Records kept honestly: a code counts only if it was posted before its first match kicked off, and it is
-            settled from SportyBet's own results at one unit a slip.
-          </p>
-        </div>
-        <div class="panel">
-          <div id="tipster-list" aria-live="polite"><p class="empty-state">Loading tipsters…</p></div>
-        </div>
-        <div class="tipster-add">
-          <form class="panel tipster-form" id="tipster-follow">
-            <b>Follow a Telegram channel</b>
-            <span class="hint">Public channels only. New posts are read from the channel's own timestamps.</span>
-            <div class="row">
-              <input
-                class="input"
-                id="tipster-channel"
-                placeholder="t.me/channel or @channel"
-                autocomplete="off"
-                spellcheck="false"
-                aria-label="Telegram channel"
-              /><button class="btn btn-ghost" type="submit">Follow</button>
-            </div>
-          </form>
-          <form class="panel tipster-form" id="tipster-x">
-            <b>Add an X post</b>
-            <span class="hint"
-              >Paste the post link. Its time comes from the post itself, so it cannot be backdated.</span
-            >
-            <div class="row">
-              <input
-                class="input"
-                id="tipster-x-url"
-                placeholder="https://x.com/name/status/…"
-                autocomplete="off"
-                spellcheck="false"
-                aria-label="X post link"
-              /><button class="btn btn-ghost" type="submit">Add</button>
-            </div>
-          </form>
-          <form class="panel tipster-form" id="tipster-post">
-            <b>Post your own slip</b>
-            <span class="hint"
-              >Build a public record under a handle. Your first post gives you a key, kept in this browser.</span
-            >
-            <div class="row">
-              <input
-                class="input"
-                id="tipster-handle"
-                placeholder="Handle"
-                autocomplete="off"
-                spellcheck="false"
-                maxlength="32"
-                aria-label="Your handle"
-              /><input
-                class="input"
-                id="tipster-code"
-                placeholder="SportyBet code"
-                autocomplete="off"
-                spellcheck="false"
-                aria-label="SportyBet code"
-              /><button class="btn btn-red" type="submit">Post</button>
-            </div>
-            <details class="edit-left" id="tipster-keys">
-              <summary>Posting keys</summary>
-              <p class="hint">
-                A handle can only be used with its key. If the key is lost, so is the handle, so keep the file somewhere
-                safe and private.
-              </p>
-              <div id="tipster-key-list"></div>
-              <div class="row">
-                <button class="btn btn-ghost btn-sm" type="button" id="tipster-key-restore">Restore from file</button>
-                <input id="tipster-key-file" type="file" accept="application/json,.json" hidden />
-              </div>
-            </details>
-          </form>
-        </div>
-        <div id="tipster-detail" class="panel empty-state" style="margin-top: 14px">
-          Pick a tipster to see every counted pick, its kickoff and how it settled.
-        </div>
+        <div class="panel"><div id="following-list"></div></div>
       </section>
     </main>
 
@@ -564,17 +618,47 @@
       <span>Research, not betting advice. 18+. Never stake what you cannot lose.</span>
     </div>
 
+    <dialog class="slip-sheet" id="slip-sheet" aria-labelledby="slip-sheet-title">
+      <div class="sheet-head">
+        <h2 id="slip-sheet-title">Slip</h2>
+        <button class="btn btn-ghost btn-sm" type="button" data-close>Close</button>
+      </div>
+      <div class="sheet-body" id="slip-sheet-body"></div>
+    </dialog>
     <div class="toast" id="toast"></div>
     <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile navigation">
-      <a href="#ask" class="active"><span aria-hidden="true">✦</span><small>Ask</small></a>
-      <a href="#plan"><span aria-hidden="true">₦</span><small>Plan</small></a>
-      <a href="#slips"><span aria-hidden="true">☰</span><small>Slips</small></a>
-      <a href="#tipster-feed"><span aria-hidden="true">★</span><small>Tips</small></a>
-      <a href="#edit"><span aria-hidden="true">✎</span><small>Edit</small></a>
-      <a href="#scan"><span aria-hidden="true">↗</span><small>Convert</small></a>
-      <a href="#feed"><span aria-hidden="true">⚽</span><small>Fixtures</small></a>
-      <a href="#live"><span aria-hidden="true">●</span><small>Live</small></a>
+      <a href="#tipster-feed" data-tab-link="feed"
+        ><span class="tab-icon"
+          ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5V20h-5v-5H9v5H4z" /></svg></span
+        ><small>Feed</small></a
+      >
+      <a href="#tipsters" data-tab-link="discover"
+        ><span class="tab-icon"
+          ><svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="8.5" />
+            <path d="m15.5 8.5-2 5-5 2 2-5z" /></svg></span
+        ><small>Discover</small></a
+      >
+      <a href="#scan" data-tab-link="convert" class="raised"
+        ><span class="tab-icon"
+          ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h14l-4-4M20 15H6l4 4" /></svg></span
+        ><small>Convert</small></a
+      >
+      <a href="#alerts" data-tab-link="alerts"
+        ><span class="tab-icon"
+          ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4" /></svg
+          ><b class="badge" data-unread hidden></b></span
+        ><small>Alerts</small></a
+      >
+      <a href="#slips" data-tab-link="me"
+        ><span class="tab-icon"
+          ><svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="8.5" r="3.5" />
+            <path d="M5 20c.6-4 3.3-6 7-6s6.4 2 7 6" /></svg></span
+        ><small>Me</small></a
+      >
     </nav>
+    <script type="module" src="/views.js"></script>
     <script type="module" src="/app.js"></script>
     <script type="module" src="/tipsters-ui.js"></script>
     <script type="module" src="/live-ui.js"></script>

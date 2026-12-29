@@ -3406,6 +3406,24 @@ async function ownCall(handler, env, body) {
 const BUSY_TEXT =
   /rate limit|limiting requests|could not be reached|try again|unavailable right now|unreachable|returned 5/i;
 
+const slipPick = (leg) => ({
+  id: leg.eventId,
+  event: leg.event || 'Match',
+  league: [leg.country, leg.league].filter(Boolean).join(' · ') || null,
+  kickoff: leg.kickoff,
+  market: leg.market || '',
+  pick: leg.selection || '',
+  odds: leg.odds,
+  result: leg.result === 'pending' ? null : leg.result || null,
+  score: leg.score || null,
+});
+
+const firstStart = (legs) =>
+  legs
+    .map((leg) => leg.kickoff)
+    .filter(Boolean)
+    .sort()[0] || null;
+
 async function readFeedSlip(code) {
   const slip = await resolveSportyCode(code);
   if (!slip.ok) {
@@ -3418,7 +3436,9 @@ async function readFeedSlip(code) {
     odds: Number(left.reduce((total, leg) => total * leg.odds, 1).toFixed(2)),
     legs: slip.legs.length,
     left: left.length,
+    starts: firstStart(slip.legs),
     events: slip.legs.map((leg) => leg.event || ''),
+    picks: slip.legs.map(slipPick),
   };
 }
 
@@ -3435,8 +3455,11 @@ async function convertFeedCode(env, code) {
   }
   const carried = data.perLeg.filter((leg) => leg.status === 'carried');
   const total = (rows, price) => Number(rows.reduce((sum, row) => sum * (price(row) || 1), 1).toFixed(2));
+  const copy = await readFeedSlip(data.bookingCode.code).catch(() => null);
   return {
     ok: true,
+    starts: copy?.starts || null,
+    picks: copy?.picks || [],
     code: data.bookingCode.code,
     url: data.bookingCode.url,
     legs: data.legs,
@@ -3464,7 +3487,15 @@ async function mergeFeedCodes(codes) {
   if (legs.length < 2) return { ok: false, error: 'Its games have started.' };
   const booked = await createSportyBetBookingCode(legs.map((leg) => leg.sourceSelection));
   const odds = Number(legs.reduce((total, leg) => total * leg.odds, 1).toFixed(2));
-  return { ok: true, code: booked.code, url: booked.url, legs: legs.length, odds };
+  return {
+    ok: true,
+    code: booked.code,
+    url: booked.url,
+    legs: legs.length,
+    odds,
+    starts: firstStart(legs),
+    picks: legs.map(slipPick),
+  };
 }
 
 async function editFeedCode(env, code, target) {
@@ -3485,6 +3516,17 @@ async function editFeedCode(env, code, target) {
     chance: data.chance,
     swaps: data.swaps,
     reached: data.reached,
+    picks: data.legs.map((leg) => ({
+      id: leg.eventId,
+      event: leg.event,
+      kickoff: leg.kickoff,
+      market: leg.market,
+      pick: leg.pick,
+      odds: leg.price,
+      from: leg.from && { market: leg.from.market, pick: leg.from.pick, odds: leg.from.price },
+      why: leg.why,
+    })),
+    out: data.left.map((row) => ({ id: row.eventId, reason: row.reason })),
     newsChecked: legs.filter((leg) => leg.news?.checked).length,
     warnings: legs
       .filter((leg) => leg.news?.against)
@@ -3511,6 +3553,7 @@ function tipsterFeed(env) {
     // His games start within hours, so an alert is still useful for a while.
     send: pushConfigured(env) ? pushSender(env, 2 * 3600) : null,
     announce: env.TELEGRAM_BOT_TOKEN ? (alert) => telegramBot(env).announce(alert) : null,
+    record: (punter) => tipsterService(env).track(punter),
     onError: logError,
   });
 }
@@ -3523,20 +3566,28 @@ async function handleFeed(request, env, pathname) {
   const rest = pathname.slice('/api/feed'.length).replace(/^\//, '');
   if (request.method === 'GET' && !rest) return json(await feed.list());
   if (request.method === 'GET' && rest === 'refresh') return json(await feed.tick());
+  if (request.method === 'GET' && rest === 'slip') {
+    const { searchParams } = new URL(request.url);
+    const slip = await feed.slip(searchParams.get('post'), searchParams.get('code'));
+    return slip ? json(slip) : json({ error: 'That slip is no longer in the feed.' }, 404);
+  }
   if (request.method !== 'POST' || !['subscribe', 'unsubscribe', 'subscribed'].includes(rest)) {
     return json({ error: 'Not found' }, 404);
   }
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   if (!pushConfigured(env)) return json({ error: NO_PUSH }, 503);
   let subscription;
+  let chosen;
   try {
-    subscription = cleanSubscription((await readBody(request)).subscription);
+    const body = await readBody(request);
+    subscription = cleanSubscription(body.subscription);
+    chosen = body.sources;
   } catch (error) {
     return json({ error: String(error.message || 'Invalid body') }, 400);
   }
   if (!subscription) return json({ error: 'That push subscription is not valid.' }, 400);
   const id = await subscriptionId(subscription);
-  if (rest === 'subscribe') await feed.subscribe(id, subscription);
+  if (rest === 'subscribe') await feed.subscribe(id, subscription, chosen);
   if (rest === 'unsubscribe') await feed.unsubscribe(id);
   return json({ subscribed: await feed.subscribed(id) });
 }
@@ -5032,6 +5083,7 @@ async function resolveSportyCode(code) {
         // Still on sale: the market is open and so is the outcome.
         open: Boolean(outcome) && Number(market.status ?? 0) === 0 && Number(outcome.isActive ?? 1) === 1,
         result: settledResult(market, outcome),
+        score: event?.setScore || null,
       };
     })
     .filter((leg) => leg.event || leg.selection);
@@ -11136,7 +11188,15 @@ async function handleEdit(request, env) {
   if (!resolved.ok) return json({ error: `SportyBet cannot read ${code}. Check it, or it may have expired.` }, 400);
 
   const left = [];
-  const leave = (leg, reason) => left.push({ event: leg.event, pick: leg.selection, reason });
+  const leave = (leg, reason) =>
+    left.push({
+      eventId: leg.eventId,
+      event: leg.event,
+      pick: leg.selection,
+      market: leg.market,
+      odds: leg.odds,
+      reason,
+    });
   const seen = new Set();
   const playable = resolved.legs.filter((leg) => {
     const startsIn = Date.parse(leg.kickoff) - Date.now();
@@ -11256,7 +11316,12 @@ async function handleEdit(request, env) {
     estimated: after.estimated,
     sameMatches: { combined: before.combined, chance: percentText(before.chance) },
     swaps: kept.filter((row) => row.swapped).length,
+    original: {
+      combined: Number(resolved.legs.reduce((total, leg) => total * (leg.odds || 1), 1).toFixed(2)),
+      picks: resolved.legs.map(slipPick),
+    },
     legs: kept.map((row) => ({
+      eventId: row.leg.eventId,
       event: row.leg.event,
       league: row.leg.league,
       kickoff: row.leg.kickoff,

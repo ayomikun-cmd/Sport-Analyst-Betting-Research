@@ -1,4 +1,6 @@
-/* Sport Analyst — tipster records (client) */
+/* Sport Analyst — Discover: punters, their records and who is followed (client) */
+
+import { avatar, followButton, followersText, follows, getPunters, punterByHandle, punterById } from './punters.js';
 
 const KEYS_STORAGE = 'sa.tipsterKeys';
 const $ = (selector) => document.querySelector(selector);
@@ -96,36 +98,76 @@ async function restoreKey(file) {
 
 const pct = (value) => (value === null || value === undefined ? '—' : `${value > 0 ? '+' : ''}${value}%`);
 
-function renderList(rows) {
-  const out = $('#tipster-list');
-  if (!rows.length) {
-    out.innerHTML =
-      '<p class="empty-state">No tipsters yet. Follow a Telegram channel, add an X post, or post your own slip below.</p>';
-    return;
+// Fewer settled slips than this say more about luck than about the punter.
+const ENOUGH = 5;
+let records = [];
+let sort = 'winRate';
+
+/** Everyone with a record or a place in the feed, as one list. */
+function everyone() {
+  const rows = records.map((row) => ({ ...row, stats: row.allTime, punter: punterByHandle(row.handle) }));
+  const listed = new Set(rows.map((row) => row.handle));
+  for (const punter of getPunters()) {
+    if (!listed.has(punter.handle)) {
+      rows.push({ handle: punter.handle, name: punter.name, source: 'telegram', stats: punter.stats, punter });
+    }
   }
-  out.innerHTML = `<div class="table-scroll"><table class="log">
-    <thead><tr><th>Tipster</th><th>Source</th><th class="num">This month</th><th class="num">Win rate</th><th class="num">ROI</th><th class="num">All time</th><th class="num">All-time ROI</th><th class="num">Open</th></tr></thead>
-    <tbody>${rows
-      .map(
-        (row) => `<tr data-tipster="${escapeHtml(row.handle)}" tabindex="0">
-        <td><b>${escapeHtml(row.name)}</b></td>
-        <td>${escapeHtml(SOURCE_LABEL[row.source] || row.source)}</td>
-        <td class="num">${row.thisMonth.won}/${row.thisMonth.settled}</td>
-        <td class="num">${row.thisMonth.winRate === null ? '—' : `${row.thisMonth.winRate}%`}</td>
-        <td class="num">${pct(row.thisMonth.roi)}</td>
-        <td class="num">${row.allTime.won}/${row.allTime.settled}</td>
-        <td class="num">${pct(row.allTime.roi)}</td>
-        <td class="num">${row.allTime.open}</td>
-      </tr>`,
-      )
-      .join('')}</tbody></table></div>
-    <p class="hint" style="margin-top:8px">Won/settled at one unit a slip. Posts deleted before we read the channel cannot be counted, so a channel is read whenever its record is opened and once a day.</p>`;
+  return rows;
+}
+
+const settledOf = (row) => row.stats?.settled || 0;
+
+function sorted(rows) {
+  const value = {
+    winRate: (row) => row.stats?.winRate ?? -1,
+    roi: (row) => row.stats?.roi ?? -1000,
+    followers: (row) => row.punter?.followers || 0,
+  }[sort];
+  return rows.sort((a, b) => {
+    // A record of one lucky slip does not lead the table.
+    const enough = sort === 'followers' ? 0 : (settledOf(b) >= ENOUGH) - (settledOf(a) >= ENOUGH);
+    return enough || value(b) - value(a) || settledOf(b) - settledOf(a);
+  });
+}
+
+function punterRow(row, place) {
+  const about = [
+    followersText(row.punter?.followers) || SOURCE_LABEL[row.source] || '',
+    settledOf(row) ? `${row.stats.won} of ${settledOf(row)} won` : 'no results yet',
+    row.stats?.roi === null || row.stats?.roi === undefined ? '' : `returns ${pct(row.stats.roi)}`,
+  ].filter(Boolean);
+  const enough = settledOf(row) >= ENOUGH;
+  return `<li class="punter">
+    ${place ? `<span class="place">${enough || sort === 'followers' ? place : '–'}</span>` : ''}
+    <button class="punter-open" type="button" data-tipster="${escapeHtml(row.handle)}">${avatar(row.name)}<span><b>${escapeHtml(row.name)}</b><small>${escapeHtml(about.join(' · '))}</small></span></button>
+    ${enough ? `<span class="punter-rate"><b>${row.stats.winRate ?? 0}%</b><small>won</small></span>` : ''}
+    ${row.punter ? followButton(row.punter.id) : '<span class="tag">Record only</span>'}
+  </li>`;
+}
+
+function renderList() {
+  const rows = sorted(everyone());
+  $('#tipster-list').innerHTML = rows.length
+    ? `<ol class="punters">${rows.map((row, index) => punterRow(row, index + 1)).join('')}</ol>
+      <p class="hint">Places and win rates need ${ENOUGH} settled slips. A slip counts only if it was posted before its first game, and only SportyBet codes can be checked. "Returns" is profit from the same stake on every slip.</p>`
+    : '<p class="empty-state">No punters yet.</p>';
+  renderFollowing();
+}
+
+function renderFollowing() {
+  const rows = follows()
+    .map(punterById)
+    .filter(Boolean)
+    .map((punter) => everyone().find((row) => row.handle === punter.handle));
+  $('#following-list').innerHTML = rows.length
+    ? `<ul class="punters">${rows.map((row) => punterRow(row)).join('')}</ul>`
+    : '<p class="empty-state">You do not follow anyone yet. Find punters in <a href="#tipsters">Discover</a>.</p>';
 }
 
 async function loadList() {
   try {
-    const data = await api('/api/tipsters');
-    renderList(data.tipsters || []);
+    records = (await api('/api/tipsters')).tipsters || [];
+    renderList();
   } catch (error) {
     $('#tipster-list').innerHTML = `<p class="empty-state">${escapeHtml(error.message)}</p>`;
   }
@@ -170,6 +212,8 @@ async function openTipster(handle) {
   out.className = 'panel';
   out.innerHTML = '<div class="skeleton" style="height:140px"></div>';
   try {
+    if (location.hash !== '#tipsters') location.hash = 'tipsters';
+    out.scrollIntoView({ behavior: 'smooth', block: 'center' });
     renderDetail(await api(`/api/tipsters/${encodeURIComponent(handle)}`));
     loadList();
   } catch (error) {
@@ -194,17 +238,18 @@ function init() {
   if (!$('#tipsters')) return;
   loadList();
 
-  $('#tipster-list').addEventListener('click', (event) => {
-    const row = event.target.closest('[data-tipster]');
-    if (row) openTipster(row.dataset.tipster);
+  for (const list of ['#tipster-list', '#following-list']) {
+    $(list).addEventListener('click', (event) => {
+      const row = event.target.closest('[data-tipster]');
+      if (row) openTipster(row.dataset.tipster);
+    });
+  }
+  $('#tipster-sort').addEventListener('change', (event) => {
+    sort = event.target.value;
+    renderList();
   });
-  $('#tipster-list').addEventListener('keydown', (event) => {
-    const row = event.target.closest('[data-tipster]');
-    if (row && (event.key === 'Enter' || event.key === ' ')) {
-      event.preventDefault();
-      openTipster(row.dataset.tipster);
-    }
-  });
+  document.addEventListener('sa:punters', renderList);
+  document.addEventListener('sa:follows', renderList);
 
   $('#tipster-follow').addEventListener('submit', (event) => {
     event.preventDefault();
@@ -215,7 +260,7 @@ function init() {
       $('#tipster-channel').value = '';
       renderDetail(record);
       loadList();
-      toast(`Following ${record.name}: ${record.picks.length} SportyBet code(s) found`);
+      toast(`${record.name} is on the record: ${record.picks.length} SportyBet code(s) found`);
     });
   });
 

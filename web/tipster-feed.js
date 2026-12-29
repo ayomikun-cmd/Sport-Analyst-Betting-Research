@@ -6,7 +6,11 @@
  *   - Sammy Odims posts pictures of SportyBet slips, read by an image model,
  *     then edited to about 1,000 and 10,000 odds;
  *   - 39billion posts one huge slip cut into codes of about 100 odds. They are
- *     put back together, then edited to about 1,000 and 10,000 odds.
+ *     put back together, then edited to about 1,000 and 10,000 odds;
+ *   - six more punters post SportyBet and Bet9ja codes as text.
+ *
+ * Every slip is kept next to its edits, so a page can show what was posted and
+ * then what each edit changed. Results come from the tipster records.
  *
  * Nothing calls this on a fast timer of its own. Open pages and a scheduled
  * GitHub workflow call tick(), and a lock keeps one tick running at a time, so
@@ -20,6 +24,7 @@ const STATE_KEY = `${PREFIX}:v1`;
 const LOCK_KEY = `${PREFIX}:lock`;
 const SUBS_KEY = `${PREFIX}:subs`;
 const subKey = (id) => `${PREFIX}:sub:${id}`;
+const slipKey = (code) => `${PREFIX}:slip:${code}`;
 
 const MINUTE = 60_000;
 export const FEED_LIMITS = {
@@ -38,36 +43,42 @@ export const FEED_LIMITS = {
   // Alert anyway when the work on a post is taking this long.
   alertWaitMs: 5 * MINUTE,
   keepMs: 4 * 24 * 60 * MINUTE,
-  posts: 40,
+  posts: 90,
+  // A punter who posts all day must not push the quiet ones off the page.
+  postsPerSource: 15,
   codesPerPost: 8,
   picturesPerPost: 3,
+  // How often one punter's results are read.
+  recordEveryMs: 30 * MINUTE,
 };
 
+/**
+ * book      what the codes are when a post does not say
+ * targets   total odds a long slip is cut to
+ * pictures  slips are posted as pictures; the free picture reader is too small
+ *           to read every channel's adverts
+ * main      alerts go out for these unless a person chose others
+ */
+const punter = (channel, name, extra = {}) => ({
+  id: channel,
+  name,
+  channel,
+  url: `https://t.me/${channel}`,
+  book: 'sportybet',
+  targets: [1000, 10_000],
+  ...extra,
+});
+
 export const FEED_SOURCES = [
-  {
-    id: 'mooretips',
-    name: 'Moore Tips',
-    channel: 'mooretips',
-    url: 'https://t.me/mooretips',
-    book: 'bet9ja',
-    targets: [],
-  },
-  {
-    id: 'sammy_odims',
-    name: 'Sammy Odims',
-    channel: 'sammy_odims',
-    url: 'https://t.me/sammy_odims',
-    book: 'sportybet',
-    targets: [1000, 10_000],
-  },
-  {
-    id: '39billion',
-    name: '39billion',
-    channel: 'thirty9bilns',
-    url: 'https://t.me/thirty9bilns',
-    book: 'sportybet',
-    targets: [1000, 10_000],
-  },
+  punter('mooretips', 'Moore Tips', { book: 'bet9ja', targets: [], main: true }),
+  punter('sammy_odims', 'Sammy Odims', { pictures: true, main: true }),
+  punter('thirty9bilns', '39billion', { id: '39billion', pictures: true, main: true }),
+  punter('sportsxanalytics', 'SportsX Analytics'),
+  punter('opoji1stson', 'Opoji1stson'),
+  punter('mightychadox', 'Mighty Chadox'),
+  punter('mrlanterntips', 'Mr Lantern'),
+  punter('lordshipszn', 'Lordship'),
+  punter('billionaireeze', 'Billionaire Eze'),
 ];
 
 const odds = (value) =>
@@ -79,6 +90,36 @@ const short = (target) => (target >= 1000 ? `${target / 1000}k` : String(target)
 function gokabetCodes(text) {
   if (!/goka/i.test(text)) return [];
   return [...new Set([...text.matchAll(/(?<!\d)(\d{8})(?!\d)/g)].map((match) => match[1]))];
+}
+
+/**
+ * SportyBet codes made of letters only, such as RCGPRH. A word in capitals looks
+ * the same, so one counts only when the post holds nothing but codes, or when it
+ * stands next to a code that has a digit. SportyBet then has to open it.
+ */
+export function letterCodes(text, codes = []) {
+  const words = String(text || '')
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean);
+  const isCode = (word) => /^[A-Z0-9]{6}$/.test(word);
+  const onlyCodes = words.length <= 8 && words.every(isCode);
+  return [
+    ...new Set(
+      words.filter(
+        (word, index) =>
+          /^[A-Z]{6}$/.test(word) &&
+          !codes.includes(word) &&
+          (onlyCodes || codes.includes(words[index - 1]) || codes.includes(words[index + 1])),
+      ),
+    ),
+  ];
+}
+
+/** Which bookmaker a code is from, going by its shape, or null for the ones
+ * that cannot be opened here (Stake, 1xBet, Champbet and so on). */
+export function bookOf(code) {
+  if (/^[A-Z0-9]{6}$/.test(code)) return 'SportyBet';
+  return /^\d[A-Z0-9]{6}$/.test(code) && /[A-Z]/.test(code) ? 'Bet9ja' : null;
 }
 
 /** Pictures come from Telegram's own servers; nothing else is fetched. */
@@ -134,11 +175,13 @@ const settled = (row) => ['done', 'failed', 'skipped'].includes(row.state);
  * fetchText   (url) → text, or throws
  * readPicture (url) → { code, odds, teams } or null when no slip is in it; null
  *             instead of the function when no image model is set up
- * readSlip    (code) → { ok, odds, legs, left, events, error, retry }; odds cover the
- *             games that have not started, and left counts them
- * convert     (code) → { ok, code, url, odds, legs, total, sourceOdds, missing, error, retry }
- * merge       (codes) → { ok, code, url, odds, legs, error, retry }, one slip from several codes
- * edit        (code, target) → { ok, code, url, odds, legs, chance, swaps, reached, warnings, error, retry }
+ * readSlip    (code) → { ok, odds, legs, left, starts, events, picks, error, retry }; odds
+ *             cover the games that have not started, and left counts them
+ * convert     (code) → { ok, code, url, odds, legs, total, sourceOdds, starts, picks, missing, error, retry }
+ * merge       (codes) → { ok, code, url, odds, legs, starts, picks, error, retry }, one slip from several codes
+ * edit        (code, target) → { ok, code, url, odds, legs, chance, swaps, reached, warnings, picks, out, error, retry }
+ *             a pick is { id, event, kickoff, market, pick, odds }, with { from, why } when it was swapped
+ * record      ({ channel, name, codes }) → { stats, results }, results by code; null without records
  * send        (subscription, payload) or null when phone alerts are off
  * announce    (alert) for the Telegram bot, or null when there is none
  */
@@ -152,6 +195,7 @@ export function createTipsterFeed({
   edit,
   send = null,
   announce = null,
+  record = null,
   onError = () => null,
   sources = FEED_SOURCES,
   limits = FEED_LIMITS,
@@ -171,11 +215,22 @@ export function createTipsterFeed({
   }
 
   async function save(state) {
+    const perSource = {};
     state.posts = state.posts
       .filter((post) => now() - Date.parse(post.postedAt) < limits.keepMs)
       .sort((a, b) => (a.postedAt < b.postedAt ? 1 : -1))
+      .filter((post) => (perSource[post.source] = (perSource[post.source] || 0) + 1) <= limits.postsPerSource)
       .slice(0, limits.posts);
     await store.setJson(STATE_KEY, state);
+  }
+
+  /** The games on a slip, kept apart from the posts because they are long. */
+  async function keepSlip(code, slip) {
+    if (!slip.picks?.length) return;
+    const saved = { picks: slip.picks, out: slip.out || [] };
+    await (store.setJsonEx
+      ? store.setJsonEx(slipKey(code), saved, limits.keepMs / 1000)
+      : store.setJson(slipKey(code), saved));
   }
 
   /** Adds a post when it carries a code or picture not seen before. */
@@ -185,8 +240,17 @@ export function createTipsterFeed({
     if (now() - Date.parse(postedAt) > limits.freshMs) return null;
     const known = new Set(state.posts.flatMap((post) => post.codes.map((row) => row.code)));
     const bet9ja = source.book === 'bet9ja' || /bet9ja/i.test(text);
+    const found = codeCandidates(text);
+    const guesses = bet9ja ? [] : letterCodes(text, found);
     const codes = [
-      ...codeCandidates(text).map((code) => ({ code, state: 'waiting', ...(bet9ja && { book: 'Bet9ja' }) })),
+      ...[...found, ...guesses]
+        .filter((code) => bet9ja || bookOf(code))
+        .map((code) => ({
+          code,
+          state: 'waiting',
+          ...((bet9ja || bookOf(code) === 'Bet9ja') && { book: 'Bet9ja' }),
+          ...(guesses.includes(code) && { guess: true }),
+        })),
       ...gokabetCodes(text).map((code) => ({
         code,
         book: 'GOKAbet',
@@ -196,9 +260,8 @@ export function createTipsterFeed({
     ]
       .filter((row) => !known.has(row.code))
       .slice(0, limits.codesPerPost);
-    // Moore Tips' pictures are adverts and winning tickets; his codes are text.
     const pictures =
-      source.book === 'sportybet' && !codes.length && !ADVERT.test(text)
+      source.pictures && !codes.length && !ADVERT.test(text)
         ? photos
             .filter(pictureAllowed)
             .slice(0, limits.picturesPerPost)
@@ -226,6 +289,7 @@ export function createTipsterFeed({
   async function scanTelegram(state, source, memory) {
     const html = await fetchText(`https://t.me/s/${source.channel}`);
     const messages = parseTelegramPreview(html, source.channel);
+    memory.followers = channelFollowers(html) || memory.followers || null;
     if (!messages.length) throw new Error('Telegram returned no posts');
     for (const message of messages) {
       if (message.id <= (memory.lastId || 0)) continue;
@@ -304,17 +368,31 @@ export function createTipsterFeed({
   async function readCode(row) {
     if (row.book !== 'Bet9ja') {
       const slip = await attempt(row, () => readSlip(row.code));
-      if (!slip) return;
+      if (!slip) {
+        // It was a word in capitals after all.
+        if (row.guess && row.state === 'failed') row.state = 'skipped';
+        return;
+      }
       row.state = 'done';
       row.error = null;
-      Object.assign(row, { book: 'SportyBet', legs: slip.legs, left: slip.left, odds: slip.odds });
+      Object.assign(row, {
+        book: 'SportyBet',
+        legs: slip.legs,
+        left: slip.left,
+        odds: slip.odds,
+        starts: slip.starts || null,
+      });
+      await keepSlip(row.code, slip);
       return;
     }
     const moved = await attempt(row, () => convert(row.code));
     if (!moved) return;
     row.error = null;
     // A second read can find games that SportyBet was too busy to return.
-    if (!row.sporty || moved.legs >= row.sporty.legs) takeConversion(row, moved);
+    if (!row.sporty || moved.legs >= row.sporty.legs) {
+      takeConversion(row, moved);
+      await keepSlip(moved.code, moved);
+    }
     if (moved.missing.length && row.tries < 2) row.nextTry = now() + limits.retryMs;
     else row.state = 'done';
   }
@@ -322,6 +400,7 @@ export function createTipsterFeed({
   function takeConversion(row, moved) {
     row.legs = moved.total;
     row.odds = moved.sourceOdds;
+    row.starts = moved.starts || null;
     row.sporty = { code: moved.code, url: moved.url, legs: moved.legs, odds: moved.odds };
     row.missing = moved.missing.slice(0, 20);
   }
@@ -333,6 +412,8 @@ export function createTipsterFeed({
     version.error = null;
     for (const key of ['code', 'url', 'odds', 'legs', 'chance', 'swaps', 'reached', 'newsChecked', 'warnings'])
       version[key] = made[key];
+    version.out = made.out?.length || 0;
+    await keepSlip(made.code, made);
   }
 
   /** What to cut down: each code that is long enough by itself, or else the
@@ -361,7 +442,9 @@ export function createTipsterFeed({
       url: made.url,
       odds: made.odds,
       legs: made.legs,
+      starts: made.starts || null,
     });
+    await keepSlip(made.code, made);
     whole.versions = targets
       .filter((target) => made.odds > target * 1.05)
       .map((target) => ({ target, state: 'waiting' }));
@@ -410,39 +493,101 @@ export function createTipsterFeed({
     }
   }
 
+  /** The code whose result is the result of this slip. A Bet9ja slip has one
+   * only when SportyBet took every game on it. */
+  const resultCode = (row) => {
+    if (row.state !== 'done') return null;
+    if (row.book === 'SportyBet') return row.code;
+    return row.sporty && !row.missing?.length ? row.sporty.code : null;
+  };
+
+  const recordDue = (state) =>
+    record &&
+    sources
+      .map((source) => ({ source, at: Date.parse(state.sources[source.id]?.recordAt || '') || 0 }))
+      .filter(({ at }) => now() - at >= limits.recordEveryMs)
+      .sort((a, b) => a.at - b.at)[0]?.source;
+
+  /** Reads one punter's results and puts them on the slips shown here. */
+  async function readRecord(state, source) {
+    const memory = (state.sources[source.id] ||= {});
+    memory.recordAt = iso();
+    const posts = state.posts.filter((post) => post.source === source.id);
+    try {
+      const { stats, results } = await record({
+        channel: source.channel,
+        name: source.name,
+        codes: posts.flatMap((post) =>
+          post.codes.map(resultCode).flatMap((code) => (code ? { code, postedAt: post.postedAt, url: post.url } : [])),
+        ),
+      });
+      memory.stats = stats;
+      for (const post of posts) {
+        for (const row of post.codes) {
+          const result = results[resultCode(row)];
+          if (!result) continue;
+          // Only a win seen here for the first time is news.
+          if (result.status === 'won' && row.result?.status === 'open') post.won = [...(post.won || []), row.code];
+          row.result = result;
+        }
+      }
+    } catch (error) {
+      onError(`Tipster feed: results of ${source.id} could not be read:`, error);
+    }
+  }
+
+  // A Bet9ja code that has its SportyBet copy can be used while we look again
+  // for the games that copy is missing.
+  const isRead = (row) => row.state === 'done' || Boolean(row.sporty);
   const finished = (post) => parts(post).every((row) => settled(row) || row.sporty);
+
+  const follows = (saved, source) => (saved.sources ? saved.sources.includes(source.id) : source.main);
+
+  async function push(source, alert) {
+    let sent = 0;
+    if (!send) return sent;
+    for (const id of await store.members(SUBS_KEY)) {
+      const saved = await store.getJson(subKey(id));
+      if (!saved?.subscription) {
+        await store.removeMember(SUBS_KEY, id);
+        continue;
+      }
+      if (!follows(saved, source)) continue;
+      try {
+        await send(saved.subscription, JSON.stringify({ ...alert, url: '/#alerts' }));
+        sent += 1;
+      } catch (error) {
+        // The browser dropped the subscription, so it will never work again.
+        if ([404, 410].includes(error?.statusCode)) {
+          await store.removeMember(SUBS_KEY, id);
+          await store.remove(subKey(id));
+        } else onError('Tipster alert failed:', error);
+      }
+    }
+    return sent;
+  }
 
   async function alertPosts(state) {
     let sent = 0;
     for (const post of state.posts) {
+      const source = sources.find((row) => row.id === post.source);
+      if (!source) continue;
+      for (const code of post.won || []) {
+        sent += await push(source, { title: `${source.name}'s slip won`, body: code, tag: `won:${code}` });
+      }
+      delete post.won;
       if (post.alerted) continue;
       if (!finished(post) && now() - Date.parse(post.seenAt) < limits.alertWaitMs) continue;
       post.alerted = true;
       const alert = postAlert(post, sources);
-      if (alert && announce) {
+      if (!alert) continue;
+      if (announce && source.main) {
         sent += await announce(alert).catch((error) => {
           onError('Telegram alerts failed:', error);
           return 0;
         });
       }
-      if (!alert || !send) continue;
-      for (const id of await store.members(SUBS_KEY)) {
-        const record = await store.getJson(subKey(id));
-        if (!record?.subscription) {
-          await store.removeMember(SUBS_KEY, id);
-          continue;
-        }
-        try {
-          await send(record.subscription, JSON.stringify({ ...alert, tag: post.id, url: '/#tipster-feed' }));
-          sent += 1;
-        } catch (error) {
-          // The browser dropped the subscription, so it will never work again.
-          if ([404, 410].includes(error?.statusCode)) {
-            await store.removeMember(SUBS_KEY, id);
-            await store.remove(subKey(id));
-          } else onError('Tipster alert failed:', error);
-        }
-      }
+      sent += await push(source, { ...alert, tag: post.id });
     }
     return sent;
   }
@@ -455,22 +600,26 @@ export function createTipsterFeed({
           id: source.id,
           name: source.name,
           url: source.url,
+          handle: source.channel.toLowerCase(),
+          main: Boolean(source.main),
           targets: source.targets,
+          followers: memory.followers || null,
+          stats: memory.stats || null,
           checkedAt: memory.checkedAt || null,
           problem: memory.problem || null,
         };
       }),
       // Posts that turned out to hold no slip are kept only to skip them next time.
       posts: state.posts
-        .filter((post) => post.codes.length || post.pictures.some((row) => row.state !== 'skipped'))
+        .filter((post) => shown(post.codes).length || shown(post.pictures).length)
         .map((post) => ({
           id: post.id,
           source: post.source,
           url: post.url,
           postedAt: post.postedAt,
           text: post.text,
-          codes: post.codes,
-          whole: post.whole || null,
+          codes: shown(post.codes),
+          whole: post.whole ? { ...post.whole, result: wholeResult(post) } : null,
           ready: post.alerted || finished(post),
           working: !finished(post),
           pictureError: post.pictures.find((row) => row.state === 'failed')?.error || null,
@@ -481,9 +630,77 @@ export function createTipsterFeed({
     };
   }
 
+  /** Several codes are one slip: it wins when all of them do. */
+  function wholeResult(post) {
+    const results = post.codes.map((row) => row.result);
+    const lost = results.find((result) => result?.status === 'lost');
+    if (lost) return lost;
+    if (!results.every((result) => result?.status === 'won')) return null;
+    return {
+      status: 'won',
+      settledAt: results
+        .map((result) => result.settledAt)
+        .sort()
+        .at(-1),
+    };
+  }
+
+  /** The games on a code: as saved when it was read, or else read again. */
+  async function gamesOn(code) {
+    const saved = await store.getJson(slipKey(code));
+    const started = saved?.picks.some((pick) => Date.parse(pick.kickoff) < now());
+    if (saved && !started) return saved;
+    const slip = await readSlip(code).catch(() => null);
+    if (!slip?.ok) return saved;
+    if (!saved) return { picks: slip.picks || [], out: [], guessed: true };
+    // The saved prices are the ones from before kickoff; only results are new.
+    const fresh = new Map((slip.picks || []).map((pick) => [pick.id, pick]));
+    return {
+      ...saved,
+      picks: saved.picks.map((pick) => ({
+        ...pick,
+        result: fresh.get(pick.id)?.result || null,
+        score: fresh.get(pick.id)?.score || null,
+      })),
+    };
+  }
+
   return {
     async list() {
       return view(await load());
+    },
+
+    /** One slip as it was posted, then each edit of it, game by game. */
+    async slip(postId, code) {
+      const post = (await load()).posts.find((row) => row.id === postId);
+      const row = post && [post.whole, ...post.codes].find((one) => one && isRead(one) && one.code === code);
+      if (!row) return null;
+      const source = sources.find((one) => one.id === post.source);
+      const versions = (row.versions || []).filter((version) => version.state === 'done');
+      const [original, ...edits] = await Promise.all(
+        [(row.sporty || row).code, ...versions.map((version) => version.code)].map(gamesOn),
+      );
+      return {
+        name: source?.name || post.source,
+        postedAt: post.postedAt,
+        url: post.url,
+        original: {
+          code: row.code,
+          book: row.book || 'SportyBet',
+          copy: row.sporty || null,
+          from: row.from || null,
+          odds: row.odds,
+          legs: row.legs,
+          left: row.left ?? null,
+          result: row === post.whole ? wholeResult(post) : row.result || null,
+          missing: row.missing || [],
+          picks: original?.picks || [],
+        },
+        versions: versions.map((version, index) => ({
+          ...version,
+          ...changes(original?.picks || [], edits[index]),
+        })),
+      };
     },
 
     /** One round: look for new posts, then work through what is waiting. */
@@ -493,7 +710,8 @@ export function createTipsterFeed({
       const scanDue = sources.some(
         ({ id }) => !(now() - Date.parse(seen.sources[id]?.triedAt || '') < limits.scanEveryMs),
       );
-      if (!scanDue && !nextJob(seen) && seen.posts.every((post) => post.alerted || !finished(post))) return view(seen);
+      if (!scanDue && !nextJob(seen) && !recordDue(seen) && seen.posts.every((post) => post.alerted || !finished(post)))
+        return view(seen);
       const release = await acquire();
       if (!release) return { ...view(seen), busy: true };
       const state = await load();
@@ -510,6 +728,8 @@ export function createTipsterFeed({
           jobs += 1;
           await save(state);
         }
+        const source = now() < deadline && recordDue(state);
+        if (source) await readRecord(state, source);
         const sent = await alertPosts(state);
         await save(state);
         return { ...view(state), jobs, sent };
@@ -518,8 +738,10 @@ export function createTipsterFeed({
       }
     },
 
-    async subscribe(id, subscription) {
-      await store.setJson(subKey(id), { subscription, createdAt: iso() });
+    /** chosen: the ids of the punters to hear about, or null for the main ones. */
+    async subscribe(id, subscription, chosen = null) {
+      const known = Array.isArray(chosen) ? sources.map((row) => row.id).filter((row) => chosen.includes(row)) : null;
+      await store.setJson(subKey(id), { subscription, sources: known, createdAt: iso() });
       await store.addMember(SUBS_KEY, id);
     },
 
@@ -534,12 +756,49 @@ export function createTipsterFeed({
   };
 }
 
+const shown = (rows) => rows.filter((row) => row.state !== 'skipped');
+
+/** "42.3K subscribers" on a channel's page, as a number. */
+export function channelFollowers(html) {
+  const found = String(html || '').match(
+    /counter_value">\s*([\d.,]+)\s*([KM]?)\s*<\/span>\s*<span class="counter_type">\s*subscriber/i,
+  );
+  if (!found) return null;
+  const count = Number(found[1].replace(/,/g, '')) * { '': 1, K: 1000, M: 1_000_000 }[found[2].toUpperCase()];
+  return count > 0 ? Math.round(count) : null;
+}
+
+/**
+ * What an edit did to a slip: the picks it kept, the ones it swapped (with the
+ * old pick), and the games it took out. Edits made before their games were
+ * saved are compared by match instead.
+ */
+export function changes(before, edit) {
+  if (!edit) return { picks: [], removed: [] };
+  const old = new Map(before.map((pick) => [pick.id, pick]));
+  const same = (a, b) => a.market === b.market && a.pick === b.pick;
+  const picks = edit.picks.map((pick) => {
+    const was = old.get(pick.id);
+    if (pick.from || !edit.guessed || !was || same(was, pick)) return pick;
+    return { ...pick, from: { market: was.market, pick: was.pick, odds: was.odds } };
+  });
+  const kept = new Set(picks.map((pick) => pick.id));
+  const reasons = new Map((edit.out || []).map((row) => [row.id, row.reason]));
+  return {
+    picks,
+    removed: before
+      .filter((pick) => !kept.has(pick.id))
+      .map((pick) => ({ ...pick, reason: reasons.get(pick.id) || null })),
+  };
+}
+
 /** What a notification says about a post, or null when there is nothing to say. */
 export function postAlert(post, sources = FEED_SOURCES) {
   const source = sources.find((row) => row.id === post.source);
-  if (!source || (!post.codes.length && !post.pictures.some((row) => row.state === 'failed'))) return null;
-  if (!post.codes.length) return { title: `${source.name} posted a slip`, body: 'Its code could not be read.' };
-  const lines = post.codes.map((row) => {
+  const codes = shown(post.codes);
+  if (!source || (!codes.length && !post.pictures.some((row) => row.state === 'failed'))) return null;
+  if (!codes.length) return { title: `${source.name} posted a slip`, body: 'Its code could not be read.' };
+  const lines = codes.map((row) => {
     if (row.sporty) {
       return `${row.code} → SportyBet ${row.sporty.code} (${row.sporty.legs} of ${games(row.legs)}, ${odds(row.sporty.odds)} odds)`;
     }
@@ -547,7 +806,7 @@ export function postAlert(post, sources = FEED_SOURCES) {
     if (!row.left) return `${row.code} (its games have started)`;
     return `${row.code} (${games(row.legs)}, ${odds(row.odds)} odds)`;
   });
-  const versions = [...post.codes, post.whole]
+  const versions = [...codes, post.whole]
     .filter(Boolean)
     .flatMap((row) =>
       (row.versions || [])
@@ -555,7 +814,7 @@ export function postAlert(post, sources = FEED_SOURCES) {
         .map((version) => `${short(version.target)} odds: ${version.code}`),
     );
   return {
-    title: `${source.name} posted ${post.codes.length === 1 ? 'a code' : `${post.codes.length} codes`}`,
+    title: `${source.name} posted ${codes.length === 1 ? 'a code' : `${codes.length} codes`}`,
     body: [...versions, ...lines].join('\n').slice(0, 400),
   };
 }
