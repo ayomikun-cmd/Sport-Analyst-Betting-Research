@@ -6,7 +6,7 @@ export const PICTURE_LIMITS = {
   width: 1000,
   // The reader shrinks a tall picture until its text is too small, so a long
   // screenshot is sent in pieces about as tall as a phone screen.
-  height: 1300,
+  height: 1500,
   // More than one selection tall, so each is whole on at least one piece.
   overlap: 260,
 };

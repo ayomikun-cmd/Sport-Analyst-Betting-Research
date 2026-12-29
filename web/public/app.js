@@ -780,8 +780,8 @@ async function readPicture(image, say) {
     });
     const data = await response.json().catch(() => ({}));
     if (response.ok) return data;
-    if (response.status !== 429 || attempt >= 3) throw new Error(data.error || `HTTP ${response.status}`);
-    say('The picture reader is busy. Carrying on in a moment…');
+    if (response.status !== 429 || attempt >= 5) throw new Error(data.error || `HTTP ${response.status}`);
+    say('The free picture reader takes about two pieces a minute. Carrying on in a moment…');
     await new Promise((resolve) => setTimeout(resolve, 20_000));
   }
 }
