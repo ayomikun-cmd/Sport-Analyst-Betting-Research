@@ -189,7 +189,8 @@ Every leg the builder offers can be settled from the 90-minute score, so the
 track record and live tracker can follow all of them. Corners, bookings and
 other statistics markets are never picked: SportyBet's results carry only
 scores. The one exception is "three in a row", used only when asked for by
-name; it shows as unknown in the tracker.
+name; its result comes from the order of the goals when the score alone cannot
+tell.
 
 **3 goals in a row: No** takes the any-team market first, reads the closest
 games before one-sided ones, and leaves out two big clubs meeting. Smaller clubs

@@ -306,6 +306,50 @@ test('the ledger settles from the results list, adds form as of kickoff, and exp
   assert.match(csv[1], /,sr:match:1,10,,9,won,2,0$/);
 });
 
+test('a slip that runs over several days settles each kickoff day, not only its first', async () => {
+  let clock = NOW;
+  const calls = [];
+  const ledger = createLedger({
+    store: createMemoryStore(),
+    now: () => clock,
+    fetchResults: async (start, end, wanted) => {
+      calls.push({ start, wanted: [...wanted].sort() });
+      if (start === lagosDayWindow('2030-01-05')[0]) return [ended(1, ['1:0', '1:0'])];
+      if (start === lagosDayWindow('2030-01-06')[0]) return [ended(2, ['1:0', '1:0'])];
+      return [];
+    },
+  });
+  const day2 = new Date(Date.UTC(2030, 0, 6, 12)).toISOString();
+  await ledger.record({
+    code: 'WEEKEND',
+    picks: [option(1, 15, 1.5, 62), { ...option(2, 15, 1.5, 62), kickoff: day2 }],
+    candidates: [],
+    fixtures: [fixture(1, 15), { ...fixture(2, 15), kickoff: day2 }],
+  });
+  clock = Date.UTC(2030, 0, 5, 21);
+  await ledger.settle({ days: 4 });
+  assert.deepEqual(
+    calls.map((call) => call.wanted),
+    [['sr:match:1']],
+    'only the first day is due so far',
+  );
+  assert.deepEqual(
+    (await ledger.rows()).map((row) => row.result),
+    ['won', 'pending'],
+  );
+  clock = Date.UTC(2030, 0, 6, 21);
+  const second = await ledger.settle({ days: 4 });
+  assert.equal(second.lookups, 1);
+  assert.equal(second.settled, 1);
+  assert.equal(calls.at(-1).start, lagosDayWindow('2030-01-06')[0]);
+  assert.deepEqual(calls.at(-1).wanted, ['sr:match:2']);
+  assert.deepEqual(
+    (await ledger.rows()).map((row) => row.result),
+    ['won', 'won'],
+  );
+  assert.equal((await ledger.report()).slips.won, 1);
+});
+
 test('form only counts matches completed before kickoff', () => {
   const match = (id, date, homeId, homeScore, awayId, awayScore, completed = true) => ({
     id,

@@ -553,17 +553,30 @@ export function createLedger({
           }
         }
         if (due.size && lookups < dayBudget) {
-          lookups += 1;
-          const [start, end] = lagosDayWindow(day);
-          const raws = await fetchResults(start, end, due).catch(() => []);
-          for (const raw of raws) {
-            const id = String(raw?.eventId || '');
-            if (!due.has(id)) continue;
-            const result = resultFromSporty(raw);
-            if (!result) continue;
-            results.events[id] = result;
-            settled += 1;
-            changed = true;
+          // A weekend slip is logged on its first day but can run for a week.
+          // Ask the results list for each day a waiting leg kicks off on, not
+          // only the day the entry was filed under.
+          const dueByDay = new Map();
+          for (const id of due) {
+            const kickoff = Date.parse(fixtures.get(id)?.kickoff || '');
+            const kickoffDay = Number.isFinite(kickoff) ? ledgerDay(kickoff) : day;
+            if (!dueByDay.has(kickoffDay)) dueByDay.set(kickoffDay, new Set());
+            dueByDay.get(kickoffDay).add(id);
+          }
+          for (const [kickoffDay, ids] of dueByDay) {
+            if (lookups >= dayBudget) break;
+            lookups += 1;
+            const [start, end] = lagosDayWindow(kickoffDay);
+            const raws = await fetchResults(start, end, ids).catch(() => []);
+            for (const raw of raws) {
+              const id = String(raw?.eventId || '');
+              if (!ids.has(id)) continue;
+              const result = resultFromSporty(raw);
+              if (!result) continue;
+              results.events[id] = result;
+              settled += 1;
+              changed = true;
+            }
           }
         }
         if (fetchCards && cardIds.size && cardLookups < cardBudget) {

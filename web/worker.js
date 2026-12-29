@@ -4553,8 +4553,8 @@ async function handleLiveRead(request, env) {
   }
   const eventId = String(body.eventId || '');
   if (!/^sr:match:\d{1,20}$/.test(eventId)) return json({ error: 'Unknown match.' }, 400);
-  const { state, markets } = await liveMatch(eventId, body.kickoff || null);
-  if (!state) return json({ error: 'SportyBet no longer lists that match.' }, 404);
+  const { state: found, markets } = await liveMatch(eventId, body.kickoff || null);
+  if (!found) return json({ error: 'SportyBet no longer lists that match.' }, 404);
   const picks = (Array.isArray(body.picks) ? body.picks.slice(0, 10) : [])
     .map((pick) => ({
       key: String(pick?.key || ''),
@@ -4569,6 +4569,7 @@ async function handleLiveRead(request, env) {
       },
     }))
     .filter((pick) => pick.selection.marketId && pick.selection.outcomeId);
+  const state = await withGoalOrder(found, picks, body);
   let stats = null;
   if (apiFootballConfigured(env)) {
     try {
