@@ -3354,12 +3354,13 @@ const PICTURE_PROMPT = `This may be a screenshot of a SportyBet betting slip. Co
 {"code": "the Booking Code, or null", "odds": the Total Odds as a number or null, "teams": ["up to 6 team names you can read"]}
 If there is no booking code in the picture, reply {"code": null}.`;
 
-/** Models that can read a picture: Groq's, then Gemini when it has a key. */
+/** Models that can read a picture. Groq's free one takes about 100 a day, so
+ * the others carry on when it is used up, each only when it has a key. */
 function visionProviders(env) {
   const providers = aiProviders(env);
   const groq = providers.find((provider) => provider.id === 'groq');
-  const gemini = providers.find((provider) => provider.id === 'gemini');
-  return [groq && { ...groq, model: env.GROQ_VISION_MODEL || VISION_MODEL }, gemini].filter(Boolean);
+  const others = ['gemini', 'openrouter'].map((id) => providers.find((provider) => provider.id === id));
+  return [groq && { ...groq, model: env.GROQ_VISION_MODEL || VISION_MODEL }, ...others].filter(Boolean);
 }
 
 /** The slip in the model's reply. Only a code-shaped code and plain numbers and
@@ -3391,19 +3392,23 @@ async function askPicture(env, { type, data, prompt, maxTokens }) {
     { type: 'text', text: prompt },
     { type: 'image_url', image_url: { url: `data:${type};base64,${data}` } },
   ];
-  let lastError;
+  let failure;
   for (const provider of visionProviders(env)) {
+    // The others think before they answer, and that counts as answer too.
+    const settings =
+      provider.id === 'groq' ? { maxTokens, effort: 'none' } : { maxTokens: maxTokens + 2500, effort: 'low' };
     try {
-      return await chatCompletion(provider, { messages: [{ role: 'user', content }], maxTokens, effort: 'none' });
+      return await chatCompletion(provider, { messages: [{ role: 'user', content }], ...settings });
     } catch (error) {
-      lastError = error;
+      // "Busy, try again in a minute" is the more useful thing to pass on.
+      if (failure?.status !== 429) failure = error;
     }
   }
-  throw lastError;
+  throw failure;
 }
 
 /** POST { image: data URL }: the picks on one piece of a slip screenshot. The
- * picture is read and dropped; nothing is stored. */
+ * picture is read and dropped; only the picks read from it are kept, for two days. */
 async function handleSlipPicture(request, env) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   if (!visionProviders(env).length)
@@ -3418,8 +3423,16 @@ async function handleSlipPicture(request, env) {
     String(body.image || '').match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+=*)$/) || [];
   if (!data) return json({ error: 'Send a JPEG, PNG or WebP picture.' }, 400);
   try {
+    // The same screenshot again costs none of the day's readings. Only the picks
+    // are kept, under a mark of the picture.
+    const store = storeFromEnv(env);
+    const key = `sport-analyst:picture:${Buffer.from(await crypto.subtle.digest('SHA-256', Buffer.from(data))).toString('hex')}`;
+    const known = await store?.getJson(key).catch(() => null);
+    if (known) return json(known);
     const reply = await askPicture(env, { type, data, prompt: PICKS_PROMPT, maxTokens: 480 });
-    return json(readPicksReply(reply));
+    const picks = readPicksReply(reply);
+    if (picks.legs?.length) await store?.setJsonEx(key, picks, 2 * 86_400).catch(() => null);
+    return json(picks);
   } catch (error) {
     logError('Slip picture failed:', error);
     if (error?.status === 429) {

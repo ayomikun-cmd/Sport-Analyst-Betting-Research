@@ -9,6 +9,7 @@ import {
   setBusy,
 } from './ui-behavior.js';
 import { oddsSnapshot } from './feed-state.js';
+import { takeShared } from './shared.js';
 import { PICTURE_LIMITS, cutPictures, joinPieces, readingCheck } from './slip-picture.js';
 import { newsNames } from './slips-state.js';
 
@@ -1537,6 +1538,16 @@ function bind() {
     event.target.value = '';
     convertPictures(files);
   });
+
+  // The installed Android app can be sent a screenshot or a code to convert.
+  takeShared()
+    .then((shared) => {
+      if (!shared) return;
+      if (shared.files.length) convertPictures(shared.files);
+      else if (shared.code) convertCode(shared.code);
+      else showConversionNote('Nothing to convert was shared. Share a screenshot of the slip, or its booking code.');
+    })
+    .catch(() => showConversionNote('What you shared could not be opened. Add the screenshot here instead.'));
 
   $('#conversion-code').addEventListener('input', () => {
     pictureSlip = null;

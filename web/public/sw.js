@@ -4,6 +4,8 @@
  * (/api) are not saved: an old price is worse than none. */
 
 const CACHE = 'sport-analyst-v1';
+// What another app shared, until the Convert page takes it (see shared.js).
+const SHARED = 'sa-shared';
 const SHELL = ['/', '/style.css', '/design.css', '/img/logo.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -20,14 +22,42 @@ self.addEventListener('activate', (event) =>
   event.waitUntil(
     caches
       .keys()
-      .then((names) => Promise.all(names.filter((name) => name !== CACHE).map((name) => caches.delete(name))))
+      .then((names) =>
+        Promise.all(names.filter((name) => name !== CACHE && name !== SHARED).map((name) => caches.delete(name))),
+      )
       .then(() => self.clients.claim()),
   ),
 );
 
+/** Keeps a shared picture or text, then opens Convert. */
+async function takeShare(request) {
+  try {
+    const form = await request.formData();
+    await caches.delete(SHARED);
+    const cache = await caches.open(SHARED);
+    const pictures = form.getAll('pictures').filter((file) => file instanceof File && file.size);
+    await Promise.all(
+      pictures
+        .slice(0, 4)
+        .map((file, index) =>
+          cache.put(`/shared/${index}`, new Response(file, { headers: { 'content-type': file.type } })),
+        ),
+    );
+    const text = ['title', 'text', 'url'].map((name) => form.get(name) || '').join(' ');
+    await cache.put('/shared/text', new Response(text));
+  } catch {
+    /* Convert still opens, and says nothing usable was shared */
+  }
+  return Response.redirect('/?shared=1#scan', 303);
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
+  if (request.method === 'POST' && url.origin === self.location.origin && url.pathname === '/share') {
+    event.respondWith(takeShare(request));
+    return;
+  }
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
   if (/^\/(api|go|convert)\//.test(url.pathname)) return;
   // A shared slip has its own address, but it is the same page.
