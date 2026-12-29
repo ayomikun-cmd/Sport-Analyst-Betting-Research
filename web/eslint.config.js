@@ -17,6 +17,7 @@ export default [
     files: [
       'worker.js',
       'tipsters.js',
+      'tipster-feed.js',
       'ledger.js',
       'edit.js',
       'live.js',
@@ -24,6 +25,7 @@ export default [
       'streak.js',
       'bonus.js',
       'draws.js',
+      'cards.js',
       'nba.js',
       'value.js',
       'team-news.js',

@@ -34,6 +34,7 @@ export function createProxyHandler({
       GROQ_API_KEY: environment.GROQ_API_KEY,
       GROQ_MODEL: environment.GROQ_MODEL,
       GROQ_FALLBACK_MODEL: environment.GROQ_FALLBACK_MODEL,
+      GROQ_VISION_MODEL: environment.GROQ_VISION_MODEL,
       GEMINI_API_KEY: environment.GEMINI_API_KEY,
       GEMINI_MODEL: environment.GEMINI_MODEL,
       OPENROUTER_API_KEY: environment.OPENROUTER_API_KEY,

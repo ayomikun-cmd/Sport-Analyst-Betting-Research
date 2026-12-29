@@ -31,6 +31,7 @@
           <a href="#ask" class="active">Ask</a>
           <a href="#plan">Plan</a>
           <a href="#slips">My slips</a>
+          <a href="#tipster-feed">Tips</a>
           <a href="#edit">Edit</a>
           <a href="#scan">Convert</a>
           <a href="#feed">Fixtures</a>
@@ -213,9 +214,25 @@
         <div id="slips-overlap"></div>
       </section>
 
-      <section id="edit" class="section reveal">
+      <section id="tipster-feed" class="section reveal">
         <div class="section-head">
           <span class="sec-index" aria-hidden="true">04</span>
+          <h2>Tipster codes</h2>
+          <p class="hint">
+            New codes from Moore Tips, Sammy Odims and 39billion, soon after they post on Telegram. Bet9ja codes come with
+            a SportyBet copy, and long slips are cut to about 1,000 and 10,000 odds.
+          </p>
+        </div>
+        <div class="row feed-actions">
+          <button class="btn btn-red btn-sm" type="button" id="tipfeed-alert" hidden>Alert me when they post</button>
+          <span class="hint" id="tipfeed-note" aria-live="polite"></span>
+        </div>
+        <div id="tipfeed-list"><p class="empty-state">Loading codes…</p></div>
+      </section>
+
+      <section id="edit" class="section reveal">
+        <div class="section-head">
+          <span class="sec-index" aria-hidden="true">05</span>
           <h2>Edit my code</h2>
           <p class="hint">
             Paste your SportyBet code. Every match is checked for a pick where SportyBet keeps a smaller cut, then you
@@ -276,7 +293,7 @@
 
       <section id="scan" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">05</span>
+          <span class="sec-index" aria-hidden="true">06</span>
           <h2>Convert a booking code</h2>
           <p class="hint">Paste a code or slip link, then rebuild it on a supported book.</p>
         </div>
@@ -424,7 +441,7 @@
 
       <section id="feed" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">06</span>
+          <span class="sec-index" aria-hidden="true">07</span>
           <h2>Upcoming fixtures</h2>
           <p class="hint">Choose a price to add it to your slip, or open a match for research.</p>
           <div class="chips" id="league-chips"></div>
@@ -435,8 +452,8 @@
           </div>
         </div>
         <p class="feed-meta" id="feed-meta" aria-live="polite" aria-busy="true">
-          <span id="feed-count">loading fixtures…</span> ·
-          <time class="odds-snapshot" id="feed-snapshot" data-odds-snapshot="">Odds snapshot time unavailable</time>
+          <span id="feed-count">loading fixtures…</span>
+          <time class="odds-snapshot" id="feed-snapshot" data-odds-snapshot=""></time>
         </p>
         <div class="board" id="board">
           <div class="skeleton" style="height: 200px"></div>
@@ -450,7 +467,7 @@
 
       <section id="lab" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">07</span>
+          <span class="sec-index" aria-hidden="true">08</span>
           <h2>Slip lab</h2>
           <p class="hint">Audit a slip, calculate typed odds, and price a stake.</p>
         </div>
@@ -524,7 +541,7 @@
 
       <section id="record" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">08</span>
+          <span class="sec-index" aria-hidden="true">09</span>
           <h2>My record</h2>
           <p class="hint">Kept in this browser. Settle bets to keep the ROI honest.</p>
         </div>
@@ -571,7 +588,7 @@
               id="log-odds"
               type="number"
               min="1.01"
-              max="1000000"
+              max="1000000000"
               step="0.01"
               placeholder="Odds"
               aria-label="Decimal odds"
@@ -602,7 +619,7 @@
 
       <section id="tipsters" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">09</span>
+          <span class="sec-index" aria-hidden="true">10</span>
           <h2>Tipsters</h2>
           <p class="hint">
             Records kept honestly: a code counts only if it was posted before its first match kicked off, and it is
@@ -687,7 +704,7 @@
 
       <section id="methodology" class="section reveal">
         <div class="section-head">
-          <span class="sec-index" aria-hidden="true">08</span>
+          <span class="sec-index" aria-hidden="true">11</span>
           <h2>Methodology and evidence</h2>
           <p class="hint">
             What the numbers mean, how a future model evaluation will be checked, and what we cannot yet claim.
@@ -804,9 +821,10 @@
       <a href="#ask" class="active"><span aria-hidden="true">✦</span><small>Ask</small></a>
       <a href="#plan"><span aria-hidden="true">₦</span><small>Plan</small></a>
       <a href="#slips"><span aria-hidden="true">☰</span><small>Slips</small></a>
+      <a href="#tipster-feed"><span aria-hidden="true">★</span><small>Tips</small></a>
       <a href="#edit"><span aria-hidden="true">✎</span><small>Edit</small></a>
       <a href="#scan"><span aria-hidden="true">↗</span><small>Convert</small></a>
-      <a href="#feed"><span aria-hidden="true">⚽</span><small>Fixtures</small></a>
+      <a href="#feed"><span aria-hidden="true">⚽</span><small>Games</small></a>
       <a href="#record"><span aria-hidden="true">✓</span><small>Record</small></a>
       <a href="#live"><span aria-hidden="true">●</span><small>Live</small></a>
     </nav>
@@ -815,5 +833,6 @@
     <script type="module" src="/live-ui.js"></script>
     <script type="module" src="/edit-ui.js"></script>
     <script type="module" src="/slips-ui.js"></script>
+    <script type="module" src="/feed-ui.js"></script>
   </body>
 </html>

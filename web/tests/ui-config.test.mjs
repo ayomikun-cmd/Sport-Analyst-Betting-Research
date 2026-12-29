@@ -45,7 +45,7 @@ test('mobile and accessible navigation are present', async () => {
   assert.match(app, /data-ask-event=/);
   assert.match(app, /\/api\/ask/);
   assert.doesNotMatch(app, /\/api\/research|build-run|research-form/);
-  assert.match(app, /GROQ_API_KEY is not configured/);
+  assert.match(app, /AI chat is off right now/);
   assert.doesNotMatch(app, /OPENAI_API_KEY/);
 });
 

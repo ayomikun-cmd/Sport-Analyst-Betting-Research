@@ -68,6 +68,26 @@ come from SportyBet's own results list, which covers every league it sells.
 Recent form has no use (see above). Each pick is priced by SportyBet and
 DraftKings, the lower chance counts, and players listed out are shown.
 
+## Both teams to receive a card, and the first five minutes
+
+Checked by hand on 29 December 2026, 30 matches in ten leagues.
+
+- **SportyBet sells neither.** It used to sell both teams carded. It still
+  prices each team to get one card (markets 900304 and 900305), so the chance
+  of both can be worked out: 67% to 86% in the matches it covers, mostly the
+  Premier League and Championship.
+- **Bet9ja sells both.** "Both teams least Cards", pick 1, paid 1.12 to 1.30.
+  Tottenham v Brighton paid 1.12 where a fair price was about 1.20.
+- **A first-five-minutes draw is worth nothing at Bet9ja.** "1X2 - 5 Minutes"
+  paid 1.00 to 1.04 on the draw, and often was not offered. In 1,723 matches
+  this season (11 leagues, goal times from ESPN) the teams were level after five
+  minutes 89.4% of the time, so a fair price is 1.12. Ten such picks at 1.02 pay
+  1.22 and win about one time in three. Ten minutes is no better: level 78.1% of
+  the time, fair price 1.28, and Bet9ja paid 1.04 to 1.19.
+- **No automation there.** Bet9ja's terms forbid software that copies its odds
+  or fixtures and let it void bets and close accounts. GOKAbet's forbid bots,
+  automated software and AI tools. Slips on either are made by hand.
+
 ## 3 goals in a row: No
 
 SportyBet markets 60020 (any team), 60021 (home) and 60022 (away). It loses when

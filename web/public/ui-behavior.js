@@ -84,12 +84,10 @@ function storedBuild(value) {
         bookmakerCount: Number.isFinite(pick.bookmakerCount) ? pick.bookmakerCount : null,
         market: limitedText(pick.market, 80),
         pick: limitedText(pick.pick, 80),
-        price: Number.isFinite(Number(pick.price)) ? Number(pick.price) : null,
+        price: Number(pick.price) > 0 ? Number(pick.price) : null,
         fair: Number.isFinite(Number(pick.fair)) ? Number(pick.fair) : null,
         probabilityType: limitedText(pick.probabilityType, 100),
         oddsUpdated: limitedText(pick.oddsUpdated, 40),
-        slipShare: Number.isFinite(Number(pick.slipShare)) ? Number(pick.slipShare) : null,
-        slipSample: Number.isFinite(Number(pick.slipSample)) ? Number(pick.slipSample) : null,
         model:
           pick.model && typeof pick.model === 'object'
             ? {
@@ -121,6 +119,7 @@ function storedBuild(value) {
     marketPreference: limitedText(value.marketPreference, 32) || 'any',
     cardResults: storedCardResults(value.cardResults),
     marketLabel: limitedText(value.marketLabel, 80),
+    byHand: Boolean(value.byHand),
     combined: Number.isFinite(Number(value.combined)) ? Number(value.combined) : null,
     winChance: Number.isFinite(Number(value.winChance)) ? Number(value.winChance) : null,
     worth: storedWorth(value.worth),
@@ -150,7 +149,7 @@ function storedBuild(value) {
 function storedTrim(value) {
   if (!value || typeof value !== 'object') return null;
   const kept = Array.isArray(value.kept)
-    ? value.kept.slice(0, 20).map((leg) => ({
+    ? value.kept.slice(0, 50).map((leg) => ({
         event: limitedText(leg.event, 120),
         market: limitedText(leg.market, 80),
         selection: limitedText(leg.selection, 80),

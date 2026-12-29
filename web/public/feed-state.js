@@ -4,7 +4,7 @@ const FUTURE_CLOCK_SKEW_MS = 60 * 1000;
 export function oddsSnapshot(timestamp, now = Date.now()) {
   const parsed = typeof timestamp === 'string' ? Date.parse(timestamp) : NaN;
   if (!Number.isFinite(parsed) || parsed > now + FUTURE_CLOCK_SKEW_MS) {
-    return { state: 'unknown', stale: true, text: 'Odds snapshot time unavailable' };
+    return { state: 'unknown', stale: true, text: '' };
   }
 
   const captured = new Intl.DateTimeFormat('en-GB', {

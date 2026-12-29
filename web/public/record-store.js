@@ -26,7 +26,7 @@ export function normalizeRecords(value) {
       row.slip.length > 500 ||
       !Number.isFinite(row.odds) ||
       row.odds <= 1 ||
-      row.odds > 1_000_000 ||
+      row.odds > 1_000_000_000 ||
       !Number.isFinite(row.stake) ||
       row.stake <= 0 ||
       row.stake > 1_000_000_000_000 ||
