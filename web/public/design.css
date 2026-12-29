@@ -990,3 +990,4 @@ button.edit-chip:hover { border-color: var(--red); }
 #sync-code { display: block; margin: 10px 0; }
 #money h3 { margin-bottom: 10px; }
 #money .stat-row b { font-size: 16px; white-space: nowrap; }
+.punter-page .stat-row b { font-size: 16px; white-space: nowrap; }
