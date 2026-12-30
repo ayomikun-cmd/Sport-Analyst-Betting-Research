@@ -1,6 +1,6 @@
 /* Sport Analyst — track record page (client).
  * Reads GET /api/ledger and shows the settled record: slip win rate and ROI,
- * leg Brier score, calibration, streak slips, rule checks, stuck streak legs,
+ * what was learned from lost picks, leg Brier score, calibration, streak slips, rule checks, stuck streak legs,
  * closing prices and recent settled legs. No numbers are made up here. */
 
 const $ = (selector) => document.querySelector(selector);
@@ -50,6 +50,71 @@ function summaryHtml(report) {
     ${card('Leg ROI', signed(legs.roiPerLeg), `${legs.logged || 0} options logged`)}
   </div>
   <p class="hint">${escapeHtml(report.note || '')}</p>`;
+}
+
+const STATES = {
+  learned: ['Learned', 'good'],
+  watching: ['Watching', 'warn'],
+  cleared: ['Not a problem', ''],
+};
+
+function signHtml(sign) {
+  const [label, tone] = STATES[sign.state] || STATES.watching;
+  const points = (gap) =>
+    `${Math.abs(gap * 100).toFixed(1)} points ${gap < 0 ? 'less' : 'more'} often than the odds said`;
+  const research = sign.research
+    ? `In ${sign.research.matches.toLocaleString('en')} bets over five seasons, picks like this landed ${points(sign.research.gap)}.`
+    : 'Old results cannot test this one, so it depends on our own picks.';
+  const own = sign.picks
+    ? `Ours: ${sign.won} of ${sign.picks} won, ${pct(sign.expected, 0)} expected.`
+    : 'None of our settled picks had it yet.';
+  const next =
+    sign.state === 'learned'
+      ? sign.action
+      : sign.state === 'cleared'
+        ? 'Nothing changes because of it.'
+        : `Nothing changes yet: ${Math.min(sign.matches, sign.needed)} of ${sign.needed} matches needed to be sure.`;
+  return `<li class="lesson"><strong>${escapeHtml(sign.label)}</strong> <span class="tag ${tone}">${label}</span>
+    <p class="hint">${escapeHtml(`${research} ${own} ${next}`)}</p></li>`;
+}
+
+const VERDICTS = {
+  avoidable: ['We could have known', 'bad'],
+  watching: ['Maybe', 'warn'],
+  luck: ['Bad luck', ''],
+  unknown: ['Cannot say', ''],
+};
+
+function lostHtml(row) {
+  const [label, tone] = VERDICTS[row.verdict] || VERDICTS.unknown;
+  const pick = [row.market, row.pick].filter(Boolean).join(': ');
+  const score = row.score ? ` · ended ${row.score.home}–${row.score.away}` : '';
+  return `<li class="lesson"><strong>${escapeHtml(row.event || 'Game')}</strong> <span class="tag ${tone}">${label}</span>
+    <p class="hint">${escapeHtml(`${when(row.kickoff)} · ${pick} @ ${num(row.price)}${score}`)}<br />${escapeHtml(row.why)}</p></li>`;
+}
+
+function lessonsHtml(report) {
+  const lessons = report.lessons;
+  if (!lessons) return '<p class="hint">Nothing to learn from yet.</p>';
+  const { lost } = lessons;
+  const summary = lost.total
+    ? `Of ${lost.total} lost picks: ${lost.avoidable} we could have known, ${lost.luck} were bad luck, ${lost.watching} had a sign we are still watching, and ${lost.unknown} cannot be judged because their late odds were not saved.`
+    : 'No lost picks yet.';
+  const shared = (lessons.shared || []).slice(0, 5);
+  return `<p>${summary}</p>
+    <p class="hint">A likely pick still loses sometimes, so a loss alone teaches nothing. A warning sign only counts once picks with it land clearly less often than their odds said.</p>
+    <ul class="lessons">${lessons.signs.map(signHtml).join('')}</ul>
+    ${
+      shared.length
+        ? `<h4>Games that broke more than one slip</h4><ul class="lessons">${shared
+            .map(
+              (game) =>
+                `<li class="lesson"><strong>${escapeHtml(game.event || 'Game')}</strong><p class="hint">${escapeHtml(`${when(game.kickoff)} · ${game.codes.length} slips: ${game.codes.join(', ')}`)}</p></li>`,
+            )
+            .join('')}</ul>`
+        : ''
+    }
+    ${lessons.recent?.length ? `<details><summary>Lost picks, one by one</summary><ul class="lessons">${lessons.recent.map(lostHtml).join('')}</ul></details>` : ''}`;
 }
 
 function calibrationHtml(report) {
@@ -151,6 +216,7 @@ function render(report) {
   if (!out) return;
   out.className = '';
   out.innerHTML = `
+    <section class="panel" style="margin-bottom:12px"><h3>What it learned from lost picks</h3>${lessonsHtml(report)}</section>
     <section class="panel" style="margin-bottom:12px"><h3>Slips and legs</h3>${summaryHtml(report)}</section>
     <section class="panel" style="margin-bottom:12px"><h3>Calibration</h3>${calibrationHtml(report)}</section>
     <section class="panel" style="margin-bottom:12px"><h3>Streak slips</h3>${streakSlipsHtml(report)}</section>

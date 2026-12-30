@@ -1,7 +1,7 @@
 # Betting research notes
 
 What we have checked, with the evidence, so later slips and features start from
-it. Last updated 29 December 2026.
+it. Last updated 30 December 2026.
 
 ## Rules for building a slip
 
@@ -41,6 +41,41 @@ proven edge. Even at 34.5%, six draws in a row is about 1 in 590.
 
 Teams priced at 55-65% won 62.0% (271 cases) and at 65% or more won 81.4% (167).
 Teams priced at 45-55% won only 44.9% (472).
+
+## Learning from lost picks
+
+`web/lessons.js` asks one question of every lost pick: was there a warning
+before kickoff? A sign counts as learned only when picks with it land clearly
+less often than their price said, counting winners too. Each sign starts from
+five seasons of results and our own record takes over as it grows.
+
+Tested on 38,733 matches in 22 leagues, 2021 to 2026 (football-data.co.uk
+average prices, margin removed in proportion). "Gap" is how often the picks
+landed against what their price said, in points.
+
+| Picks                                       | Bets   | Gap  | Back per 100 | Sure? |
+| ------------------------------------------- | ------ | ---- | ------------ | ----- |
+| Odds rose 5% or more by kickoff (50%+ pick) | 7,136  | -4.8 | 86           | Yes   |
+| Team to win priced under 30%                | 27,255 | -1.8 | 84           | Yes   |
+| Draw when one side is 60% or more           | 6,524  | -1.2 | 88           | Not quite |
+| Draw when over 2.5 is 50% or more           | 19,433 | -0.1 | 93           | No gap |
+| Away team to win, 55% or more               | 2,377  | +4.3 | 101          | Fine  |
+| Team to win, 55% or more, in worse form     | 910    | +1.9 | 97           | Fine  |
+
+- The first two held in each of the five seasons on their own.
+- Our own away picks lost far more than they should have in December 2026 (55%
+  won, 69% expected, 33 matches). The five seasons say that was luck, so it is
+  not learned.
+- The odds at kickoff already include why they rose. The use of the first sign is
+  to drop the pick before betting, not to bet the other side.
+- Removing the margin in proportion makes favourites look slightly too unlikely
+  and long shots slightly too likely, so part of the long-shot gap is the method.
+  The money back per 100 does not depend on it.
+
+**29 December 2026.** Six first-half draws won together at 53.86. Over the five
+seasons a first half is level 47.5% of the time in close, low-scoring games
+(under 2.5 at 55% or more, favourite under 45%) against 31.6% in open games with
+a big favourite. Six in six was still about a 1 in 60 to 70 result.
 
 ## Finding draws
 
@@ -104,6 +139,11 @@ still win.
 - Use the one-team No when the news points one way, for example when a side has
   several defenders or its goalkeeper out.
 - Check team news for every game before making the code.
+- Prefer low-scoring games. On 28 and 29 December, picks with under 2.5 at 55% or
+  more won 16 of 18, the rest 27 of 40, a little below their price. When neither
+  side scored three, the bet won 44 of 44. A small sample, and the price already
+  knows most of it.
+- Fewer games: 20 picks at 30 to 50 odds in place of 50 at thousands.
 
 **Checked on 2026-27 league matches to 28 December, using the order of goals**
 

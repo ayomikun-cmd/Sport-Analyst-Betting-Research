@@ -527,7 +527,9 @@ export function createTipsterFeed({
   async function lastLook(post, from, version) {
     version.recheck ||= { state: 'waiting' };
     const look = version.recheck;
-    const options = { from: from.code, target: version.target, firstTry: !look.tries };
+    const picks = (await store.getJson(slipKey(version.code)).catch(() => null))?.picks || [];
+    const was = Object.fromEntries(picks.filter((pick) => pick.id).map((pick) => [pick.id, pick.odds]));
+    const options = { from: from.code, target: version.target, firstTry: !look.tries, was };
     const found = await attempt(look, () => recheck(version.code, options));
     if (!found) return;
     Object.assign(look, {

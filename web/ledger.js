@@ -25,6 +25,7 @@
 import { marketKey, marketLabel } from './public/market-name.js';
 import { isStreakMarket, streakHappened } from './streak.js';
 import { fitStreakModel } from './streak-model.js';
+import { gapByMatch, lessonsFrom } from './lessons.js';
 
 const KEY_PREFIX = 'sport-analyst:ledger';
 const DAYS_KEY = `${KEY_PREFIX}:days`;
@@ -35,6 +36,13 @@ const LAGOS_OFFSET_MS = 60 * 60 * 1000;
 
 const logKey = (day) => `${KEY_PREFIX}:log:${day}`;
 const resultsKey = (day) => `${KEY_PREFIX}:results:${day}`;
+// Picks whose price is read again before kickoff, by the day they kick off, and
+// the prices read, by the day the entry is filed under.
+const watchKey = (day) => `${KEY_PREFIX}:watch:${day}`;
+const watchedKey = (day) => `${KEY_PREFIX}:watched:${day}`;
+const closingKey = (day) => `${KEY_PREFIX}:closing:${day}`;
+const CLOSING_FROM_MS = 65 * 60_000;
+const CLOSING_TO_MS = 2 * 60_000;
 
 export function ledgerDay(ms) {
   return new Date(ms + LAGOS_OFFSET_MS).toISOString().slice(0, 10);
@@ -59,6 +67,27 @@ function specifierNumber(specifier, name) {
   return match ? Number(match[1]) : null;
 }
 
+// Half-time and second-half bets settle like their full-time twins, on the
+// goals of that half alone.
+const HALF_MARKETS = {
+  1: { 60: '1', 63: '10', 64: '11', 66: '16', 68: '18', 69: '19', 70: '20', 75: '29' },
+  2: { 83: '1', 85: '10', 86: '11', 88: '16', 90: '18', 91: '19', 92: '20', 95: '29' },
+};
+
+/** A bet on one half as { half, selection, score } on that half's own goals, or
+ * null for any other bet. score is null when the half-time score is not known. */
+export function halfPick(selection, score) {
+  for (const [half, markets] of Object.entries(HALF_MARKETS)) {
+    const marketId = markets[String(selection?.marketId)];
+    if (!marketId) continue;
+    const [home, away] = [score?.htHome, score?.htAway];
+    const known = Number.isInteger(home) && Number.isInteger(away);
+    const goals = half === '1' ? { home, away } : { home: score?.home - home, away: score?.away - away };
+    return { half: Number(half), selection: { ...selection, marketId }, score: known ? goals : null };
+  }
+  return null;
+}
+
 /**
  * Settles one SportyBet selection from a 90-minute score. Returns 'won',
  * 'lost', 'void' (a push or a draw-no-bet draw) or null for a market this
@@ -67,6 +96,8 @@ function specifierNumber(specifier, name) {
  */
 export function settleFromScore(selection, score) {
   if (!selection || !score) return null;
+  const part = halfPick(selection, score);
+  if (part) return part.score ? settleFromScore(part.selection, part.score) : null;
   const home = Number(score.home);
   const away = Number(score.away);
   if (!Number.isInteger(home) || !Number.isInteger(away)) return null;
@@ -181,6 +212,8 @@ function legRow(option, now, picked) {
     // The streak research rule that ranked this leg, for checking the rules.
     streakRule: isStreakMarket(option.sportySelection.marketId) ? option.streakRule || null : null,
     streakGoals: isStreakMarket(option.sportySelection.marketId) ? finite(option.streakGoals) : null,
+    // Whether team news was against the pick when it was chosen; null if unread.
+    newsAgainst: option.news?.checked ? Boolean(option.news.against) : null,
     picked,
   };
 }
@@ -390,28 +423,18 @@ export function resultAdjustments(rows) {
   const types = new Map();
   for (const row of rows) {
     if ((row.result !== 'won' && row.result !== 'lost') || !row.market || !(row.fair > 0)) continue;
-    const fair = row.fair > 1 ? row.fair / 100 : row.fair;
     const key = marketKey(row.market);
-    const matches = types.get(key) || new Map();
-    const eventId = row.selection?.eventId || row.key;
-    const match = matches.get(eventId) || { gap: 0, spread: 0, legs: 0 };
-    match.gap += (row.result === 'won' ? 1 : 0) - fair;
-    match.spread += fair * (1 - fair);
-    match.legs += 1;
-    matches.set(eventId, match);
-    types.set(key, matches);
+    if (!types.has(key)) types.set(key, []);
+    types.get(key).push(row);
   }
   return [...types.entries()]
-    .map(([key, matches]) => {
-      const list = [...matches.values()];
-      const gap = list.reduce((sum, match) => sum + match.gap / match.legs, 0) / list.length;
-      const variance = list.reduce((sum, match) => sum + match.spread / match.legs, 0);
-      const sureness = variance > 0 ? (gap * list.length) / Math.sqrt(variance) : 0;
-      const ready = list.length >= LEARNING.matches;
+    .map(([key, list]) => {
+      const { matches, gap, sureness } = gapByMatch(list);
+      const ready = matches >= LEARNING.matches;
       const clear = ready && Math.abs(sureness) >= LEARNING.sureness;
-      const share = list.length / (list.length + LEARNING.steadier);
+      const share = matches / (matches + LEARNING.steadier);
       const points = clear ? Math.max(-LEARNING.maxPoints, Math.min(LEARNING.maxPoints, gap * 100 * share)) : 0;
-      return { key, matches: list.length, gap: round(gap), sureness: round(sureness), ready, points: round(points) };
+      return { key, matches, gap: round(gap), sureness: round(sureness), ready, points: round(points) };
     })
     .sort((a, b) => b.matches - a.matches);
 }
@@ -577,8 +600,16 @@ export function createLedger({
   }
 
   async function loadDay(day) {
-    const [entries, results] = await Promise.all([store.list(logKey(day)), store.getJson(resultsKey(day))]);
-    return { day, entries: entries || [], results: { events: {}, form: {}, closing: {}, ...(results || {}) } };
+    const [entries, saved, closings] = await Promise.all([
+      store.list(logKey(day)),
+      store.getJson(resultsKey(day)),
+      store.list(closingKey(day)),
+    ]);
+    const results = { events: {}, form: {}, closing: {}, ...(saved || {}) };
+    for (const { id, at, prices } of closings || []) {
+      results.closing[id] = { at, prices: { ...results.closing[id]?.prices, ...prices } };
+    }
+    return { day, entries: entries || [], results };
   }
 
   function legResult(leg, results) {
@@ -632,7 +663,50 @@ export function createLedger({
       const day = ledgerDay(Date.parse(entry.firstKickoff));
       await store.append(logKey(day), entry);
       await store.addMember(DAYS_KEY, day);
+      const byDay = new Map();
+      for (const leg of entry.legs) {
+        if (!leg.picked) continue;
+        const kickoffDay = ledgerDay(Date.parse(leg.kickoff));
+        if (!byDay.has(kickoffDay)) byDay.set(kickoffDay, []);
+        byDay.get(kickoffDay).push({ kickoff: leg.kickoff, selection: leg.selection });
+      }
+      for (const [kickoffDay, legs] of byDay) await store.append(watchKey(kickoffDay), { day, legs });
       return entry;
+    },
+
+    /** Reads the price of our picks again in the last hour before kickoff. It
+     * only looks at that day's short list, so it can run every few minutes. */
+    async closings({ limit = 6 } = {}) {
+      if (!fetchClosing) return 0;
+      let read = 0;
+      for (const day of new Set([ledgerDay(now()), ledgerDay(now() + CLOSING_FROM_MS)])) {
+        const due = new Map();
+        for (const row of (await store.list(watchKey(day))) || []) {
+          for (const leg of row.legs) {
+            const left = Date.parse(leg.kickoff) - now();
+            if (!(left > CLOSING_TO_MS && left <= CLOSING_FROM_MS)) continue;
+            const id = leg.selection.eventId;
+            const match = due.get(id) || { kickoff: leg.kickoff, days: new Set(), selections: new Map() };
+            match.days.add(row.day);
+            match.selections.set(selectionKey(leg.selection), leg.selection);
+            due.set(id, match);
+          }
+        }
+        if (!due.size) continue;
+        const done = new Set(await store.members(watchedKey(day)));
+        for (const [id, match] of due) {
+          if (done.has(id)) continue;
+          if (read >= limit) return read;
+          read += 1;
+          const fixture = { eventId: id, kickoff: match.kickoff };
+          const prices = await fetchClosing(fixture, [...match.selections.values()]).catch(() => null);
+          if (!prices || !Object.keys(prices).length) continue;
+          await store.addMember(watchedKey(day), id);
+          const at = new Date(now()).toISOString();
+          for (const filed of match.days) await store.append(closingKey(filed), { id, at, prices });
+        }
+      }
+      return read;
     },
 
     /**
@@ -808,8 +882,10 @@ export function createLedger({
 
     async report() {
       const { rows, slips } = await allRows();
-      const slipStats = { logged: slips.length, settled: 0, won: 0, profit: 0 };
-      for (const { legs } of slips) {
+      // Edited codes have a scorecard of their own, so they only count as picks.
+      const built = slips.filter(({ entry }) => entry.source !== 'edit');
+      const slipStats = { logged: built.length, settled: 0, won: 0, profit: 0 };
+      for (const { legs } of built) {
         if (!legs.length) continue;
         if (legs.some((leg) => leg.result === 'lost')) {
           slipStats.settled += 1;
@@ -824,7 +900,7 @@ export function createLedger({
       const all = scoreLegs(rows);
       const picked = scoreLegs(rows.filter((row) => row.picked));
       const markets = marketRecord(rows);
-      const streakSlips = slips.filter(
+      const streakSlips = built.filter(
         ({ legs }) => legs.length && legs.every((leg) => isStreakMarket(leg.selection.marketId)),
       );
       const streakStats = { logged: streakSlips.length, settled: 0, won: 0, lost: 0, profit: 0 };
@@ -895,6 +971,10 @@ export function createLedger({
         stuck: { count: stuck.length, legs: stuck },
         closing,
         streakModel,
+        lessons: lessonsFrom(
+          rows,
+          slips.map(({ entry, legs }) => ({ code: entry.code, legs })),
+        ),
         recentLegs,
         enoughData: all.legs >= 300,
         note:

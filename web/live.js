@@ -11,7 +11,7 @@
  *    with ratings and missing players.
  */
 
-import { settleFromScore } from './ledger.js';
+import { halfPick, settleFromScore } from './ledger.js';
 import { isStreakMarket, streakHappened } from './streak.js';
 
 /* ------------------------------------------------------------ live state */
@@ -60,6 +60,7 @@ export function liveStateFromSporty(raw) {
     score: shown || regulation || (status === 'pre' ? null : { home: 0, away: 0 }),
     regulation: regulation || (status === 'pre' ? null : { home: 0, away: 0 }),
     halfTime: periods[0] || null,
+    firstHalfOver: status === 'ht' || periods.length > 1,
     extraTime: periods.length > 2,
     home: raw.homeTeamName || null,
     away: raw.awayTeamName || null,
@@ -160,10 +161,24 @@ function decided(selection, score, result) {
 export function pickStatus(leg, state, stats = null) {
   if (!state || state.status === 'pre') return { status: 'pending' };
   if (state.status === 'void') return { status: 'void', final: true };
-  const score = state.regulation || state.score || { home: 0, away: 0 };
+  const now = state.regulation || state.score || { home: 0, away: 0 };
+  const score = { ...now, htHome: state.halfTime?.home, htAway: state.halfTime?.away };
+  const part = halfPick(leg.selection, score);
+  if (part && !state.firstHalfOver) {
+    // One set of goals for a finished game says nothing about its halves.
+    if (state.status === 'ended') return { status: 'unknown', final: true };
+    if (part.half === 2) return { status: 'pending' };
+  }
   let result = settleFromScore(leg.selection, score);
   let detail = null;
-  let locked = result !== null && decided(leg.selection, score, result);
+  let locked =
+    result !== null &&
+    (part
+      ? decided(part.selection, part.score, result) || (part.half === 1 && Boolean(state.firstHalfOver))
+      : decided(leg.selection, score, result));
+  if (part?.score && state.firstHalfOver) {
+    detail = `${part.half === 1 ? 'Half-time' : 'Second half'} ${part.score.home}–${part.score.away}`;
+  }
   if (locked && isStreakMarket(leg.selection.marketId)) detail = '3 in a row scored';
   if (result === null) {
     const corners = cornersResult(leg, stats);

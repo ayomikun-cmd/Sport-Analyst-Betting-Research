@@ -490,6 +490,11 @@ html { scroll-behavior: smooth; }
 .tag.src { color: var(--red-bright); border-color: rgba(227, 6, 19, 0.35); background: rgba(227, 6, 19, 0.08); }
 .tag.good { color: var(--good); border-color: rgba(43, 214, 123, 0.3); }
 .tag.warn { color: var(--warn); border-color: rgba(245, 165, 36, 0.3); }
+.tag.bad { color: var(--red-bright); border-color: rgba(227, 6, 19, 0.35); }
+.lessons { list-style: none; margin: 10px 0; padding: 0; }
+.lesson { padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.lesson .hint { margin: 4px 0 0; }
+.lesson .tag { white-space: nowrap; }
 
 /* ------------------------------------------------------------------- ui */
 
