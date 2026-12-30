@@ -51,6 +51,7 @@ import {
   settleFromScore,
 } from './ledger.js';
 import { fitStreakModel, streakModelChance } from './streak-model.js';
+import { lessonPoints, signPoints, signReport } from './lessons.js';
 import {
   bookChance,
   fitGoalRates,
@@ -3667,9 +3668,10 @@ async function editFeedCode(env, code, target, skip = []) {
 /** The last look at a slip before its first game, and a new code when it needs
  * one: to the same odds from the slip it was cut from, or else the same slip
  * without the bad picks. */
-function kickoffCheck(env, code, { from = null, target = null, firstTry = false } = {}) {
+function kickoffCheck(env, code, { from = null, target = null, firstTry = false, was = null } = {}) {
   return checkSlip({
     code,
+    was,
     firstTry,
     read: async () => {
       const { status, data } = await ownCall(handleSlipsCheck, env, { codes: [code] });
@@ -3707,7 +3709,7 @@ function kickoffWatch(env) {
   if (!store?.incr) return null;
   return createKickoffWatch({
     store,
-    check: (code, firstTry) => kickoffCheck(env, code, { firstTry }),
+    check: (code, firstTry, was) => kickoffCheck(env, code, { firstTry, was }),
     tell: pushConfigured(env) ? (ids, alert) => tipsterFeed(env).tell(ids, alert) : null,
     notify: env.TELEGRAM_BOT_TOKEN ? (alert) => telegramBot(env).announce(alert) : null,
     onError: logError,
@@ -3715,6 +3717,21 @@ function kickoffWatch(env) {
 }
 
 const siteSchedule = (env) => createSchedule({ store: storeFromEnv(env) });
+
+// How often finished games are settled, so lost picks are read the same day.
+const LEARN_EVERY_MS = 3 * 60 * 60_000;
+
+/** Reads prices again just before kickoff, and settles finished games every few
+ * hours. Both feed what the software learns from its lost picks. */
+async function learnRound(env) {
+  const ledger = ledgerService(env);
+  if (!ledger) return;
+  await ledger.closings();
+  const turn = Math.floor(Date.now() / LEARN_EVERY_MS);
+  const store = storeFromEnv(env);
+  if ((await store.incr(`sport-analyst:ledger:turn:${turn}`, (2 * LEARN_EVERY_MS) / 1000)) !== 1) return;
+  await ledger.settle({ days: 4, cards: 8, goals: 10 });
+}
 
 /** One round of everything that has to happen while nobody is on the site. */
 async function feedRound(env, feed, scheduled) {
@@ -3729,6 +3746,7 @@ async function feedRound(env, feed, scheduled) {
     await editScorecard(env)
       ?.settle({ limit: 2 })
       .catch((error) => logError('Edit scorecard settle failed:', error));
+    await learnRound(env).catch((error) => logError('Learning round failed:', error));
   }
   return { ...found, auto: await schedule.status() };
 }
@@ -5149,6 +5167,31 @@ async function closingPricesFor(fixture, selections) {
   return Object.keys(out).length ? out : null;
 }
 
+/** A pick being chosen, in the shape the warning signs read. */
+const signRow = (row, fixture) => ({
+  selection: row.sportySelection || row.selection,
+  fair: row.fair,
+  price: row.price,
+  newsAgainst: row.news?.checked ? Boolean(row.news.against) : null,
+  fixture,
+});
+
+/** A streak slip is priced from a feed with no goal lines, so the result, goals
+ * and both-to-score prices of its games are read by league, for the record. */
+async function addGoalContext(picked, events, contexts) {
+  const games = picked.map((row) => events.get(String(row.eventId))).filter((event) => event?.tournamentId);
+  const leagues = [...new Set(games.map((event) => event.tournamentId))];
+  const lists = [];
+  for (let at = 0; at < leagues.length; at += LEAGUES_PER_LIST) lists.push(leagues.slice(at, at + LEAGUES_PER_LIST));
+  const byId = new Map(games.map((event) => [String(event.id).replace(/^sporty:/, ''), event]));
+  await mapLimit(lists, 3, async (list) => {
+    const trees = await leagueTrees('sr:sport:1', list, ['1', '18', '29']).catch(() => []);
+    for (const [id, tree] of trees) {
+      if (byId.has(id) && tree.length) contexts.set(id, fixtureMarketContext(byId.get(id), tree));
+    }
+  });
+}
+
 /** The fixture-level market a builder option sits in, for the ledger. */
 function fixtureMarketContext(event, tree) {
   const nativeId = String(event.id || '').replace(/^sporty:/, '');
@@ -5213,12 +5256,12 @@ async function recordToLedger(env, input) {
 /** The card only needs the settled record per market, and it asks on every
  * render. Serve that from a cache that never settles anything: one Redis GET
  * after the first build of the window, one in-process read after that. */
-const MARKETS_CACHE_KEY = 'sport-analyst:cache:markets:v4';
+const MARKETS_CACHE_KEY = 'sport-analyst:cache:markets:v5';
 const MARKETS_MEMO_MS = 60_000;
 const MARKETS_REDIS_SECONDS = 600;
 
-/** Points each bet type's settled results move it up or down the order, by
- * bet type. Empty until a type has enough matches and a clear gap. */
+/** What settled results say while choosing: points by bet type, empty until a
+ * type has enough matches and a clear gap, and points by warning sign. */
 async function resultPoints(env) {
   let timer;
   const late = new Promise((resolve) => {
@@ -5226,7 +5269,11 @@ async function resultPoints(env) {
   });
   const record = await Promise.race([ledgerMarkets(env).catch(() => null), late]);
   clearTimeout(timer);
-  return new Map((record?.learning || []).filter((row) => row.points).map((row) => [row.key, row.points]));
+  return {
+    types: new Map((record?.learning || []).filter((row) => row.points).map((row) => [row.key, row.points])),
+    // The five seasons still count when our own record cannot be read.
+    signs: record?.signs || lessonPoints(signReport([])),
+  };
 }
 
 async function ledgerMarkets(env) {
@@ -5246,6 +5293,7 @@ async function ledgerMarkets(env) {
   const payload = {
     markets: marketRecord(rows, 60),
     learning: resultAdjustments(rows),
+    signs: lessonPoints(signReport(rows)),
     settled: rows.filter((row) => row.result === 'won' || row.result === 'lost').length,
     generatedAt: new Date().toISOString(),
   };
@@ -7537,6 +7585,7 @@ function pickForTarget(
       const score =
         row.fair +
         (row.resultPoints || 0) +
+        (row.signPoints || 0) +
         (row.marketRole === 'core' ? 1 : 0) +
         (usedFamilies.has(family) ? 0 : 10) +
         (row.leaguePriority === 0 ? 3 : 0);
@@ -9509,6 +9558,7 @@ async function handleSlipsCheck(request, env) {
             return {
               code: slip.code,
               starts: slip.firstKickoff,
+              prices: Object.fromEntries(slip.legs.map((leg) => [leg.eventId, leg.price])),
               streak: streakLegs.length
                 ? {
                     chance: slip.worth?.chance ?? null,
@@ -9895,10 +9945,14 @@ async function buildFootballSlip({
     return kept.length ? kept : rows;
   };
   candidates = withoutDepleted(await withTeamNews(env, candidates));
-  const learned = freeChoice ? await resultPoints(env) : new Map();
-  if (learned.size) {
-    candidates = candidates.map((row) => ({ ...row, resultPoints: learned.get(marketKey(row.market)) || 0 }));
-  }
+  const learned = await resultPoints(env);
+  // Bet types only compete when the builder chooses freely; warning signs are
+  // about the match, so they count whatever bet was asked for.
+  candidates = candidates.map((row) => ({
+    ...row,
+    resultPoints: (freeChoice && learned.types.get(marketKey(row.market))) || 0,
+    signPoints: signPoints(signRow(row, fixtureContexts.get(row.sportySelection?.eventId)), learned.signs),
+  }));
   // Walk the plausible leg counts and take the fewest that reach the target
   // while every leg still clears the quality floor, so a 5-odds ask is a short
   // slip rather than eight 1.20s. If no count clears the floor, fall back to
@@ -9941,7 +9995,7 @@ async function buildFootballSlip({
   let combined;
   if (legs) {
     const onePerEvent = new Map();
-    const rank = (row) => row.fair + (row.streakPoints || 0);
+    const rank = (row) => row.fair + (row.streakPoints || 0) + (row.signPoints || 0);
     for (const row of [...candidates].sort((a, b) => rank(b) - rank(a))) {
       if (row.eventId && !onePerEvent.has(row.eventId)) onePerEvent.set(row.eventId, row);
     }
@@ -9949,7 +10003,8 @@ async function buildFootballSlip({
     combined = picked.reduce((product, row) => product * row.price, 1);
   } else if (chanceMode) {
     const onePerEvent = new Map();
-    for (const row of [...candidates].sort((a, b) => b.fair - a.fair)) {
+    const rank = (row) => row.fair + (row.signPoints || 0);
+    for (const row of [...candidates].sort((a, b) => rank(b) - rank(a))) {
       if (row.eventId && !onePerEvent.has(row.eventId)) onePerEvent.set(row.eventId, row);
     }
     picked = [...onePerEvent.values()].slice(0, MAX_CARD_LEGS);
@@ -10193,6 +10248,7 @@ async function buildFootballSlip({
     const nativeId = String(event.id || '').replace(/^sporty:/, '');
     if (!fixtureContexts.has(nativeId)) fixtureContexts.set(nativeId, fixtureMarketContext(event, null));
   }
+  if (streakMode) await addGoalContext(picked, eventsByEvent, fixtureContexts);
   await recordToLedger(env, {
     source: 'build',
     code: bookingCode,
@@ -10259,7 +10315,7 @@ async function buildFootballSlip({
     reachedTarget,
     riskyFallback,
     winChance: Number((winChance * 100).toFixed(2)),
-    learnedFrom: [...learned.keys()],
+    learnedFrom: [...learned.types.keys(), ...Object.keys(learned.signs)],
     day: startDay === endDay ? startDay : null,
     startDay,
     endDay,
@@ -11591,6 +11647,44 @@ async function betLessons(env) {
   return lessons;
 }
 
+// Team news is worth a short wait, but an edit never fails for want of it.
+const EDIT_NEWS_MS = 6000;
+
+/** Team news for each match on a code, by match. A match with none is absent. */
+async function editNews(env, legs) {
+  const reader = newsReader(env);
+  const found = new Map();
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, EDIT_NEWS_MS);
+  });
+  const read = Promise.all(
+    legs
+      .filter((leg) => leg.sportId === 'sr:sport:1')
+      .map(async (leg) => {
+        const league = [leg.country, leg.league].filter(Boolean).join(' · ');
+        const news = await reader.forMatch({ home: leg.home, away: leg.away, league }).catch(() => null);
+        if (news) found.set(leg.eventId, news);
+      }),
+  );
+  await Promise.race([read, late]);
+  clearTimeout(timer);
+  return found;
+}
+
+const editFixture = (leg, tree) =>
+  fixtureMarketContext(
+    {
+      id: leg.eventId,
+      name: leg.event,
+      home: { name: leg.home },
+      away: { name: leg.away },
+      leagueLabel: [leg.country, leg.league].filter(Boolean).join(' · ') || null,
+      start: leg.kickoff,
+    },
+    tree,
+  );
+
 async function handleEdit(request, env) {
   if (!sameOrigin(request)) return json({ error: 'Cross-origin request rejected' }, 403);
   let body;
@@ -11661,7 +11755,9 @@ async function handleEdit(request, env) {
       503,
     );
   }
-  const lessons = await betLessons(env);
+  const [lessons, learned, news] = await Promise.all([betLessons(env), resultPoints(env), editNews(env, playable)]);
+  const contexts = new Map(playable.map((leg) => [leg.eventId, editFixture(leg, trees.get(leg.eventId))]));
+  const newsOn = (leg, pick) => newsForPick(pick.selection, news.get(leg.eventId));
   const priced = playable
     .map((leg) => {
       const tree = trees.get(leg.eventId);
@@ -11670,7 +11766,13 @@ async function handleEdit(request, env) {
         leave(leg, tree ? 'This pick is no longer offered.' : 'SportyBet returned no markets for this match.');
         return null;
       }
-      const options = swapOptions(leg, original, tree, { sameKind, likely, lessons });
+      const options = swapOptions(leg, original, tree, {
+        sameKind,
+        likely,
+        lessons,
+        lean: (pick) => signPoints(signRow(pick, contexts.get(leg.eventId)), learned.signs) / 100,
+        against: (pick) => Boolean(newsOn(leg, pick).against),
+      });
       if (likely && !options.length && !isLikely(original)) {
         leave(leg, 'No likely pick on this match.');
         return null;
@@ -11731,6 +11833,25 @@ async function handleEdit(request, env) {
           return null;
         })
     : null;
+  await recordToLedger(env, {
+    source: 'edit',
+    code: bookingCode.code,
+    target,
+    picks: kept
+      .filter((row) => row.leg.sportId === 'sr:sport:1' && row.pick.fair !== null)
+      .map((row) => ({
+        event: row.leg.event,
+        kickoff: row.leg.kickoff,
+        market: row.pick.market,
+        marketFamily: row.pick.family,
+        pick: row.pick.pick,
+        price: row.pick.price,
+        fair: row.pick.fair,
+        news: newsOn(row.leg, row.pick),
+        sportySelection: row.pick.selection,
+      })),
+    fixtures: kept.map((row) => contexts.get(row.leg.eventId)),
+  });
 
   const show = (pick) => ({
     market: pick.market,

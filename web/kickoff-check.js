@@ -1,9 +1,12 @@
 /* The last look at a slip, about an hour before its first game.
  *
  * Slips are often made in the morning for games in the evening. By then a pick
- * can be closed, or the side it needs can have lost several regulars. This
- * finds those picks while there is still time to use a different code.
+ * can be closed, the side it needs can have lost several regulars, or the odds
+ * can have moved against it. This finds those picks while there is still time to
+ * use a different code.
  */
+
+import { LESSONS } from './lessons.js';
 
 const MINUTE = 60_000;
 
@@ -23,17 +26,24 @@ export function isDue(starts, now, limits = KICKOFF_LIMITS) {
   return left <= limits.fromMs && left >= limits.toMs;
 }
 
-/** What is wrong with a slip now: legs as /api/slips/check returns them. */
-export function slipProblems(legs) {
+/** Whether a pick's odds rose enough since it was made to be a bad sign: over
+ * five seasons such picks landed about 5 points less often than expected. */
+export const oddsRose = (was, now) => was > 1 && now >= was * LESSONS.oddsRose - 1e-9;
+
+/** What is wrong with a slip now: legs as /api/slips/check returns them, and
+ * the odds each match had when the slip was made, by match. */
+export function slipProblems(legs, was = {}) {
+  const why = (leg) => {
+    if (!leg.open) return 'SportyBet has closed this pick';
+    if (leg.news?.against) return 'the side it needs is missing several regulars';
+    const old = Number(was?.[leg.eventId]);
+    if (!oddsRose(old, leg.price)) return null;
+    return `its odds rose from ${old.toFixed(2)} to ${leg.price.toFixed(2)}, and picks like that lose more often`;
+  };
   return legs
-    .filter((leg) => !leg.started && (!leg.open || leg.news?.against))
-    .map((leg) => ({
-      id: leg.eventId,
-      event: leg.event,
-      pick: leg.label,
-      closed: !leg.open,
-      why: leg.open ? 'the side it needs is missing several regulars' : 'SportyBet has closed this pick',
-    }));
+    .filter((leg) => !leg.started)
+    .map((leg) => ({ id: leg.eventId, event: leg.event, pick: leg.label, closed: !leg.open, why: why(leg) }))
+    .filter((row) => row.why);
 }
 
 /**
@@ -43,10 +53,10 @@ export function slipProblems(legs) {
  * replace(problems)    → { code, url, odds, legs, chance } to the same odds, or null
  * without(goodLegs)    → the same slip without the bad picks, or null
  */
-export async function checkSlip({ code, firstTry = false, read, replace = null, without }) {
+export async function checkSlip({ code, firstTry = false, was = {}, read, replace = null, without }) {
   const slip = await read(code);
   if (!slip.ok) return { ok: false, retry: Boolean(slip.retry), error: slip.error || 'The slip could not be read.' };
-  const problems = slipProblems(slip.legs);
+  const problems = slipProblems(slip.legs, was);
   // SportyBet closes a pick for a minute or two while it changes the price.
   if (firstTry && problems.some((row) => row.closed)) {
     return { ok: false, retry: true, error: 'A pick is closed just now.' };
@@ -76,13 +86,14 @@ const WAITING = `${PREFIX}:waiting`;
 const resultKey = (code) => `${PREFIX}:result:${code}`;
 const phonesKey = (code) => `${PREFIX}:phones:${code}`;
 const streakKey = (code) => `${PREFIX}:streak:${code}`;
+const pricesKey = (code) => `${PREFIX}:prices:${code}`;
 const remindedKey = (code) => `${PREFIX}:reminded:${code}`;
 
 /**
  * Watches the slips people keep in My slips, with no page open. The list is one
  * set of "code|first game", so a round that finds nothing to do costs one read.
  *
- * check (code, firstTry) → as checkSlip returns it
+ * check (code, firstTry, was) → as checkSlip returns it
  * tell  (ids, alert)     sends a phone alert, or null when those are off
  */
 export function createKickoffWatch({
@@ -103,13 +114,15 @@ export function createKickoffWatch({
      * slip also keeps its chance and two riskiest games for a reminder. */
     async add(slips, phone = null) {
       const waiting = new Set(await store.members(WAITING));
-      for (const { code, starts, streak = null } of slips) {
+      for (const { code, starts, streak = null, prices = null } of slips) {
         const member = `${code}|${starts}`;
         if (!(Date.parse(starts || '') > now())) continue;
         if (!waiting.has(member)) {
           if (waiting.size >= limits.slips || (await result(code))) continue;
           await store.addMember(WAITING, member);
           waiting.add(member);
+          // The odds as they were when the slip was saved.
+          if (prices) await store.setJson(pricesKey(code), prices);
         }
         if (phone) await store.addMember(phonesKey(code), phone);
         if (streak) await store.setJsonEx(streakKey(code), streak, limits.keepSeconds);
@@ -123,6 +136,7 @@ export function createKickoffWatch({
         const drop = async () => {
           await store.removeMember(WAITING, member);
           await store.remove(phonesKey(code));
+          await store.remove(pricesKey(code));
         };
         if (!(Date.parse(starts) - now() >= limits.toMs)) {
           await drop();
@@ -144,7 +158,7 @@ export function createKickoffWatch({
         checked += 1;
         let found;
         try {
-          found = await check(code, tries === 1);
+          found = await check(code, tries === 1, await store.getJson(pricesKey(code)).catch(() => null));
         } catch (error) {
           onError('Kickoff check failed:', error);
           found = { ok: false, retry: true, error: 'The slip could not be read.' };

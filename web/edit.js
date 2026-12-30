@@ -131,14 +131,21 @@ export const isLikely = (pick) => pick.fair !== null && pick.fair >= EDIT_LIMITS
  * should land more often than not is never swapped for one that should not. With
  * `likely`, an unlikely pick is replaced by a likely one whatever its odds.
  * lessons: value to add by kind of bet, see kindLessons in slip-results.js.
+ * lean(pick): chance to add for the warning signs learned from lost picks.
+ * against(pick): true when team news is against it, so it is never swapped in.
  */
-export function swapOptions(leg, original, tree, { sameKind = false, likely = false, lessons = {} } = {}) {
+export function swapOptions(
+  leg,
+  original,
+  tree,
+  { sameKind = false, likely = false, lessons = {}, lean = () => 0, against = () => false } = {},
+) {
   if (sameKind && original.family === 'other') return [];
   const replace = likely && !isLikely(original);
   const low = replace ? EDIT_LIMITS.minPrice : Math.max(EDIT_LIMITS.minPrice, original.price * EDIT_LIMITS.priceBelow);
   const high = replace ? Infinity : original.price * EDIT_LIMITS.priceAbove;
   // What settled picks taught about each kind of bet, as a little extra value.
-  const learned = (pick) => pick.value + (lessons[pick.family] || 0);
+  const learned = (pick) => pick.value + (lessons[pick.family] || 0) + lean(pick) * pick.price;
   const floor = replace || original.value === null ? 0 : learned(original) + EDIT_LIMITS.minGain;
   const leastChance = likely ? EDIT_LIMITS.likelyChance : original.fair >= 0.5 ? 0.5 : 0;
   const mostChance = replace ? EDIT_LIMITS.likelyCeiling : 1;
@@ -151,7 +158,7 @@ export function swapOptions(leg, original, tree, { sameKind = false, likely = fa
       if (outcome.odds < low || outcome.odds > high) continue;
       const option = pickFrom(leg, market, outcome, tree);
       if (option.value === null || learned(option) < floor) continue;
-      if (option.fair >= leastChance && option.fair <= mostChance) options.push(option);
+      if (option.fair >= leastChance && option.fair <= mostChance && !against(option)) options.push(option);
     }
   }
   return options.sort((a, b) => learned(b) - learned(a));
@@ -168,6 +175,9 @@ function swapReason(original, option, likely) {
         ? "The old pick's chance cannot be worked out from its prices."
         : `The old pick had about a ${asPercent(original.fair)} chance.`;
     return `${old} This one has about ${asPercent(option.fair)}.`;
+  }
+  if (original.value !== null && option.value < original.value) {
+    return 'Picks like the old one have landed less often than their odds say they should.';
   }
   return original.value === null
     ? `The old pick's chance cannot be worked out from its prices. SportyBet keeps about ${cut(option.value)} on this one.`
