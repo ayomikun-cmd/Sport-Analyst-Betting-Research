@@ -1,5 +1,6 @@
 /* Sport Analyst — Edit my code and its scorecard (client) */
 
+import { request as api } from './request.js';
 import { editGamesHtml, editSummary, gamesHtml } from './slip-view.js';
 
 const HISTORY_KEY = 'sa.edits';
@@ -25,13 +26,6 @@ function toast(message) {
   el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
-}
-
-async function api(path, options) {
-  const res = await fetch(path, options);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return data;
 }
 
 function editIds() {
