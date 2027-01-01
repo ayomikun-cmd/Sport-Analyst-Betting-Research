@@ -255,3 +255,53 @@ test('a code shared from another app is converted', { skip: RECORD && 'nothing n
   assert.equal(await page.locator('#conversion-code').inputValue(), CODE);
   await done();
 });
+
+test(
+  'the app opens from its saved copy when the network hangs',
+  { skip: RECORD && 'nothing new to record' },
+  async () => {
+    const { page, open, done } = await visitor({ serviceWorkers: 'allow' });
+    await open();
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller) {
+        await new Promise((resolve) =>
+          navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }),
+        );
+      }
+    });
+    // A stopped server still accepts connections and never answers them, which is
+    // what a phone network did to the live site.
+    server.kill('SIGSTOP');
+    try {
+      await page.reload({ timeout: 20_000 });
+      await page.locator('.ticket').first().waitFor();
+    } finally {
+      server.kill('SIGCONT');
+    }
+    await done();
+  },
+);
+
+test('no box makes an iPhone zoom in', async () => {
+  const { page, open, done } = await visitor();
+  await open();
+  const small = await page
+    .locator('input, select, textarea')
+    .evaluateAll((boxes) =>
+      boxes.filter((box) => parseFloat(getComputedStyle(box).fontSize) < 16).map((box) => box.id),
+    );
+  assert.deepEqual(small, []);
+  await done();
+});
+
+test('the leagues on Fixtures do not lie over each other on a phone', async () => {
+  const { page, open, done } = await visitor();
+  await open('#feed');
+  await page.locator('#league-chips .chip-wrap').first().waitFor();
+  const edges = await page
+    .locator('#league-chips button')
+    .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect()).map(({ left, right }) => [left, right]));
+  edges.slice(1).forEach(([left], index) => assert.ok(left >= edges[index][1] - 3, `button ${index + 2} overlaps`));
+  await done();
+});

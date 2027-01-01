@@ -1,5 +1,6 @@
 /* Sport Analyst — client */
 
+import { NO_ANSWER, request as api } from './request.js';
 import { go } from './views.js';
 import {
   askConversationTitle,
@@ -259,13 +260,6 @@ function toast(message) {
   el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
-}
-
-async function api(path, options) {
-  const res = await fetch(path, options);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || data.detail || `HTTP ${res.status}`);
-  return data;
 }
 
 /* ----------------------------------------------------------------- boot */
@@ -692,6 +686,8 @@ async function runCodeConvert(swaps = codeConvertSwaps) {
         target: $('#conversion-target').value,
         swaps,
       }),
+    }).catch(() => {
+      throw new Error(NO_ANSWER);
     });
     const data = await response.json().catch(() => ({}));
     // A slip where nothing carried answers 422, but its per-leg report is still
@@ -785,6 +781,8 @@ async function readPicture(image, say) {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ image }),
+    }).catch(() => {
+      throw new Error(NO_ANSWER);
     });
     const data = await response.json().catch(() => ({}));
     if (response.ok) return data;

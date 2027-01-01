@@ -1,5 +1,6 @@
 /* Sport Analyst — Discover: punters, their records and who is followed (client) */
 
+import { request as api } from './request.js';
 import { avatar, followButton, followersText, follows, getPunters, punterByHandle, punterById } from './punters.js';
 import { killersText, scoreText } from './slip-view.js';
 import { go } from './views.js';
@@ -26,12 +27,6 @@ function toast(message) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 4000);
 }
 
-async function api(path, options) {
-  const res = await fetch(path, options);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return data;
-}
 const post = (path, body) =>
   api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 

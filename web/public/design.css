@@ -622,7 +622,7 @@ article.fx[data-reveal]:nth-child(3n + 2), article.fx[data-reveal]:nth-child(3n)
   .legs { gap: 5px; margin: 10px 0; }
   .leg { grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 8px; padding: 7px 9px; font-size: 12px; }
   .leg > span:first-child { min-width: 0; overflow-wrap: anywhere; }
-  .leg > span:first-child .hint { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .leg > span:first-child .hint { display: block; }
   .leg .tag { justify-self: end; padding: 2px 5px; font-size: 9px; }
   .leg .tag-label { display: none; }
   /* Three tags do not fit beside the fixture name on a phone, so they take
@@ -991,3 +991,13 @@ button.edit-chip:hover { border-color: var(--red); }
 #money h3 { margin-bottom: 10px; }
 #money .stat-row b { font-size: 16px; white-space: nowrap; }
 .punter-page .stat-row b { font-size: 16px; white-space: nowrap; }
+
+/* Phones. An iPhone zooms the page in when a box with letters under 16px is
+   tapped, and does not zoom back out. */
+@media (max-width: 880px) {
+  input, select, textarea { font-size: 16px !important; }
+  .chip { min-height: 36px; }
+  /* A league keeps its own width, so the row scrolls and nothing overlaps. */
+  .chip-wrap { flex: 0 0 auto; }
+  .chip-star { min-width: 32px; min-height: 36px; }
+}

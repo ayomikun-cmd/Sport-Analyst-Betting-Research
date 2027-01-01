@@ -1,5 +1,7 @@
 /* Sport Analyst — live tracker, match centre and alerts (client) */
 
+import { request as api } from './request.js';
+
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const escapeHtml = (value) =>
@@ -61,13 +63,6 @@ function writeStored(key, value) {
   } catch {
     /* private mode or blocked storage */
   }
-}
-
-async function api(path, options) {
-  const res = await fetch(path, options);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return data;
 }
 
 const postJson = (path, body) =>

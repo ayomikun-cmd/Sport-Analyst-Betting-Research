@@ -1,5 +1,6 @@
 /* Sport Analyst — keep an eye on open slips, and make shorter ones that pay the same (client) */
 
+import { requestJson as api } from './request.js';
 import { recheckHtml, worthText } from './slip-view.js';
 import { go } from './views.js';
 import {
@@ -63,16 +64,6 @@ function toast(message) {
   el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), 4000);
-}
-
-async function api(path, body) {
-  const res = await fetch(
-    path,
-    body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : undefined,
-  );
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return data;
 }
 
 function read(key, fallback) {
